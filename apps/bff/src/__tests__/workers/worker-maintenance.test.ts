@@ -17,7 +17,7 @@ const config = { assertValid: noop, worker: {
 }};
 mock.module(path('config.ts'), () => ({ config }));
 mock.module(path('db/client.ts'), () => ({ close: done, db: {}, schema: {} }));
-mock.module(path('db/maintenance.ts'), () => ({ purgeOldHostSamples: done, recoverAbandonedTasks: done, recoverTasksByIds: done }));
+mock.module(path('lib/maintenance.ts'), () => ({ purgeOldHostSamples: done, recoverAbandonedTasks: done, recoverTasksByIds: done }));
 mock.module(path('lib/analysis-tasks.ts'), () => ({ recoverAnalysisTasks: done }));
 mock.module(path('lib/auto-reconcile.ts'), () => ({ autoReconcileTasks: done }));
 mock.module(path('lib/capabilities.ts'), () => ({ isCapabilityEnabled: () => false }));

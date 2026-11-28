@@ -38,7 +38,7 @@ import { checkIdleSlot, lockIdleSlotClaims, providerConcurrencyLimit } from './i
  * 令牌、租约续期、失租即中止都是实现，调用方只看见 `signal` 与几个带 fence 的操作。
  *
  * 一次认领的一生：`claimTaskExecution` 登记进程内的在跑表 → 句柄按心跳续租 → `release()`
- * 停表并摘掉登记。没人续的租约到点之后，这一行交给回收扫描（`db/maintenance`）接手。
+ * 停表并摘掉登记。没人续的租约到点之后，这一行交给回收扫描（`lib/maintenance`）接手。
  *
  * 非 worker 的写入方（cancel route、回收扫描、对话轮结算）不经句柄，它们各自在
  * `modules/execution/task-transitions` 上显式给出归属范围，见那边的说明。

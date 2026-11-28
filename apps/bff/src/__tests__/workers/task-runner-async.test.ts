@@ -32,7 +32,7 @@ process.env.PORT = '0'
 await import('../../bootstrap/task-lifecycle')
 const { close: closeDb, db, schema } = await import('../../db/client')
 const { runTask } = await import('../../workers/task-runner')
-const { recoverTasksByIds } = await import('../../db/maintenance')
+const { recoverTasksByIds } = await import('../../lib/maintenance')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { setAsyncPollBackoffForTesting } = await import('../../lib/upstream')

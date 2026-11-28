@@ -4,7 +4,7 @@ import { resetTestDatabase } from '@image-playground/db/testing'
 process.env.DATABASE_URL = await resetTestDatabase('bff_operations_maintenance')
 // These singletons must load after the suite has bound its isolated database URL.
 const { db, schema, close } = await import('../../db/client')
-const { purgeOldHostSamples } = await import('../../db/maintenance')
+const { purgeOldHostSamples } = await import('../../lib/maintenance')
 const { purgeStaleHeartbeats } = await import('../../lib/heartbeat')
 const { createSharedMaintenance } = await import('../../lib/shared-maintenance')
 afterAll(close)

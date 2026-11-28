@@ -22,7 +22,7 @@ const billing = installRecordingTaskHooks()
 const { app } = await import('../../app')
 const { db, schema, close } = await import('../../db/client')
 const { runTask } = await import('../../workers/task-runner')
-const { recoverTasksByIds, purgeOldTasks } = await import('../../db/maintenance')
+const { recoverTasksByIds, purgeOldTasks } = await import('../../lib/maintenance')
 const { setUpstreamFetchForTesting, setAsyncPollBackoffForTesting } = await import(
   '../../lib/upstream'
 )

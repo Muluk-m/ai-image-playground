@@ -12,7 +12,7 @@ _setPrivateBffOverlayForTesting(EMPTY_PRIVATE_BFF_OVERLAY)
 
 // Dynamic imports keep environment setup ahead of modules that capture configuration.
 const { close: closeDb, db, schema } = await import('../../db/client')
-const { purgeOrphanedAssetObjects } = await import('../../db/maintenance')
+const { purgeOrphanedAssetObjects } = await import('../../lib/maintenance')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 
 let storage: InMemoryObjectStore
