@@ -70,7 +70,8 @@ describe('check-arch-boundaries', () => {
       'features/foo/bar.ts': 'export const bar = 1\n',
       'lib/bad-feature.ts': "import { bar } from '../features/foo/bar'\nexport const x = bar\n",
       'lib/bad-store.ts': "import { useStore } from '../store'\nexport const s = useStore\n",
-      'lib/bad-store-sub.ts': "import { useStore } from '../store/state'\nexport const s = useStore\n",
+      'lib/bad-store-sub.ts':
+        "import { useStore } from '../store/state'\nexport const s = useStore\n",
       'lib/cyc-a.ts': "import { b } from '@/lib/cyc-b'\nexport const a = b\n",
       'lib/cyc-b.ts': "import { a } from './cyc-a'\nexport const b = a\n",
     })
