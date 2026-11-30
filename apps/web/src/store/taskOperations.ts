@@ -10,6 +10,11 @@ import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
 import { deleteTask as dbDeleteTask, deleteImage, getAllTasks, putTask } from '../lib/db'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
+import {
+  deleteCachedImageAndThumbnail,
+  ensureImageCached,
+  storeGeneratedImages,
+} from '../lib/imageCache'
 import { normalizeParamsForSettings } from '../lib/paramCompatibility'
 import { placeCloudGeneration } from '../lib/placeCloudGeneration'
 import {
@@ -37,11 +42,6 @@ import {
   type WorkbenchVariant,
   workbenchSink,
 } from './generation'
-import {
-  deleteCachedImageAndThumbnail,
-  ensureImageCached,
-  storeGeneratedImages,
-} from './imageCache'
 import { imageIdsInUse, referencedNow, updateTaskInStore, useStore } from './state'
 import {
   builtinProfileId,
