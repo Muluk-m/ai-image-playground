@@ -58,3 +58,15 @@ export function writeProjectRoute(id: string, replace = false): void {
     `${path}${window.location.search}${window.location.hash}`,
   )
 }
+
+/** Project activation also corrects old URLs when the active ID has not changed. */
+export function projectActivated(projectId: string, replaceRoute = false): void {
+  if (readProjectRoute(globalThis.location?.pathname ?? '/') !== null)
+    writeProjectRoute(projectId, replaceRoute)
+}
+
+/** The caller owns whether its workspace has started; only a root address is published. */
+export function publishStartedProjectAddress(projectId: string): void {
+  if ((globalThis.location?.pathname ?? '/').replace(/\/+$/, '') === '')
+    writeProjectRoute(projectId)
+}

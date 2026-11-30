@@ -17,17 +17,16 @@ import {
 } from './canvasDoc'
 import { Box } from './geometry'
 import { loadImage } from './imageCache'
-import { arrowProps, freedrawProps, imageProps, textProps } from './konvaShapes'
+import {
+  arrowProps,
+  type CanvasTaskStatus,
+  freedrawProps,
+  imageProps,
+  STATUS_ACCENT,
+  textProps,
+} from './konvaShapes'
 
-/** 占位框的可视状态：运行中 / 失败 / 失效（不可恢复）。 */
-export type CanvasTaskStatus = 'loading' | 'error' | 'stale'
-
-/** 占位框各状态的主题色（画布元素描边 + overlay 内容共用同一单源）。 */
-export const STATUS_ACCENT: Record<CanvasTaskStatus, string> = {
-  loading: '#3b82f6',
-  error: '#ef4444',
-  stale: '#f59e0b',
-}
+export { type CanvasTaskStatus, STATUS_ACCENT }
 
 /**
  * 占位框的任务恢复元数据（决策 2）。存在占位框元素上、随画布持久化，
