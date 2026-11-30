@@ -6,6 +6,7 @@ import {
   checkBffBoundaries,
   checkDirAcyclic,
   checkReadModelsBoundaries,
+  checkWebBoundaries,
 } from '../../../../../scripts/check-arch-boundaries'
 
 const repoRoot = resolve(import.meta.dir, '../../../../..')
@@ -32,6 +33,7 @@ describe('check-arch-boundaries', () => {
   it('passes against the current repository baseline (with stale allowlist ratchet locked)', async () => {
     const [
       bffViolations,
+      webViolations,
       adminServerViolations,
       adminWebViolations,
       websiteViolations,
@@ -41,6 +43,7 @@ describe('check-arch-boundaries', () => {
       nodeKitViolations,
     ] = await Promise.all([
       checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
+      checkWebBoundaries(resolve(repoRoot, 'apps/web/src'), { checkStaleAllowlist: true }),
       checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
       checkDirAcyclic(resolve(repoRoot, 'apps/admin/src'), 'apps/admin/src', { rootAlias: '@/' }),
       checkDirAcyclic(resolve(repoRoot, 'apps/website/src'), 'apps/website/src'),
@@ -50,6 +53,7 @@ describe('check-arch-boundaries', () => {
       checkDirAcyclic(resolve(repoRoot, 'packages/node-kit/src'), 'packages/node-kit/src'),
     ])
     expect(bffViolations).toEqual([])
+    expect(webViolations).toEqual([])
     expect(adminServerViolations).toEqual([])
     expect(adminWebViolations).toEqual([])
     expect(websiteViolations).toEqual([])
@@ -57,6 +61,40 @@ describe('check-arch-boundaries', () => {
     expect(readModelsViolations).toEqual([])
     expect(sharedViolations).toEqual([])
     expect(nodeKitViolations).toEqual([])
+  })
+
+  it('enforces apps/web zero runtime cycles, lib -> features/store ratchets, and stale allowlist checks', async () => {
+    const dir = createTempTree({
+      'store.ts': 'export const useStore = {}\n',
+      'features/foo/bar.ts': 'export const bar = 1\n',
+      'lib/bad-feature.ts': "import { bar } from '../features/foo/bar'\nexport const x = bar\n",
+      'lib/bad-store.ts': "import { useStore } from '../store'\nexport const s = useStore\n",
+      'lib/cyc-a.ts': "import { b } from '@/lib/cyc-b'\nexport const a = b\n",
+      'lib/cyc-b.ts': "import { a } from './cyc-a'\nexport const b = a\n",
+    })
+
+    const violations = await checkWebBoundaries(dir)
+    expect(
+      violations.some((v) =>
+        v.includes('[import-cycle] runtime cycle in apps/web/src: lib/cyc-a.ts <-> lib/cyc-b.ts'),
+      ),
+    ).toBe(true)
+    expect(
+      violations.some((v) =>
+        v.includes('[web-lib -> features] lib/bad-feature.ts -> features/foo/bar.ts'),
+      ),
+    ).toBe(true)
+    expect(
+      violations.some((v) => v.includes('[web-lib -> store] lib/bad-store.ts -> store.ts')),
+    ).toBe(true)
+
+    const staleViolations = await checkWebBoundaries(dir, { checkStaleAllowlist: true })
+    expect(staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_FEATURES:'))).toBe(
+      true,
+    )
+    expect(staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_STORE:'))).toBe(
+      true,
+    )
   })
 
   it('detects runtime cycles routed through root path aliases only when rootAlias is explicitly configured', async () => {

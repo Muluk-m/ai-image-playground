@@ -815,10 +815,113 @@ export async function checkReadModelsBoundaries(rootDir: string): Promise<string
   return violations
 }
 
+export interface CheckWebBoundariesOptions {
+  /** 检查前端存量白名单中是否残留代码库已不再存在的陈旧条目。 */
+  readonly checkStaleAllowlist?: boolean
+}
+
+const ALLOWED_WEB_LIB_TO_FEATURES = new Set([
+  'lib/authClient.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/clearScopedStorage.ts -> features/agent/lib/conversationCache.ts',
+  'lib/db.ts -> features/library/types.ts',
+  'lib/db.ts -> features/video/types.ts',
+  'lib/navigation/address.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/navigation/address.ts -> features/canvas/projectStore.ts',
+  'lib/navigation/address.ts -> features/toolbox/lib/toolRoute.ts',
+  'lib/navigation/address.ts -> features/toolbox/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/agent/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/canvas/projectStore.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/library/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/toolbox/lib/toolRoute.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/toolbox/store.ts',
+  'lib/privateHost.ts -> features/pricing/pricingSheetState.ts',
+  'lib/privateOverlay.tsx -> features/billing/index.tsx',
+  'lib/sync/assetImages.ts -> features/library/lib/assetStore.ts',
+  'lib/sync/assetImages.ts -> features/library/lib/lookStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/assetStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/lookStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/templateStore.ts',
+  'lib/sync/engine.ts -> features/library/store.ts',
+  'lib/sync/engine.ts -> features/library/types.ts',
+  'lib/works.ts -> features/inspiration/lib/masonry.ts',
+])
+
+const ALLOWED_WEB_LIB_TO_STORE = new Set([
+  'lib/confirmImageBatch.ts -> store.ts',
+  'lib/imageSource.ts -> store.ts',
+  'lib/navigation/workbenchNavigation.ts -> store.ts',
+  'lib/sync/assetImages.ts -> store.ts',
+  'lib/sync/engine.ts -> store.ts',
+  'lib/sync/userSettings.ts -> store.ts',
+])
+
+/**
+ * 前端工作台架构边界棘轮（ADR 0036 Wave 4）：
+ * 1. `apps/web/src` 保持 0 运行时循环依赖（启用 `@/` 根别名解析）；
+ * 2. 锁死 `lib/ -> features/` 与 `lib/ -> store.ts` 存量反向边白名单——只减不增，并通过 `checkStaleAllowlist` 防止回流。
+ */
+export async function checkWebBoundaries(
+  webRoot: string,
+  options?: CheckWebBoundariesOptions,
+): Promise<string[]> {
+  const { files, runtimeAdjacency, allAdjacency } = await buildImportGraphs(webRoot, {
+    rootAlias: '@/',
+  })
+  const violations: string[] = findStronglyConnectedCycles(files, runtimeAdjacency).map(
+    (cycle) => `[import-cycle] runtime cycle in apps/web/src: ${cycle.join(' <-> ')}`,
+  )
+  const seenLibToFeatures = new Set<string>()
+  const seenLibToStore = new Set<string>()
+
+  for (const file of files) {
+    if (!file.startsWith('lib/')) continue
+    for (const target of allAdjacency.get(file) ?? []) {
+      const edge = `${file} -> ${target}`
+      if (target.startsWith('features/')) {
+        if (ALLOWED_WEB_LIB_TO_FEATURES.has(edge)) {
+          seenLibToFeatures.add(edge)
+        } else {
+          violations.push(
+            `[web-lib -> features] ${edge} is not allowed (keep lib/ free of upward feature deps)`,
+          )
+        }
+      } else if (target === 'store.ts') {
+        if (ALLOWED_WEB_LIB_TO_STORE.has(edge)) {
+          seenLibToStore.add(edge)
+        } else {
+          violations.push(
+            `[web-lib -> store] ${edge} is not allowed (use lib/appStorePort.ts or explicit parameters instead)`,
+          )
+        }
+      }
+    }
+  }
+
+  if (options?.checkStaleAllowlist) {
+    const allowlists: ReadonlyArray<readonly [string, ReadonlySet<string>, ReadonlySet<string>]> = [
+      ['ALLOWED_WEB_LIB_TO_FEATURES', ALLOWED_WEB_LIB_TO_FEATURES, seenLibToFeatures],
+      ['ALLOWED_WEB_LIB_TO_STORE', ALLOWED_WEB_LIB_TO_STORE, seenLibToStore],
+    ]
+    for (const [name, allowed, seen] of allowlists) {
+      for (const entry of allowed) {
+        if (!seen.has(entry)) {
+          violations.push(
+            `[stale-allowlist] ${name}: ${entry} no longer exists (remove from allowlist to lock ratchet)`,
+          )
+        }
+      }
+    }
+  }
+
+  return violations
+}
+
 if (import.meta.main) {
   const repoRoot = resolve(import.meta.dir, '..')
   const [
     bffViolations,
+    webViolations,
     adminServerViolations,
     adminWebViolations,
     websiteViolations,
@@ -828,6 +931,7 @@ if (import.meta.main) {
     nodeKitViolations,
   ] = await Promise.all([
     checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
+    checkWebBoundaries(resolve(repoRoot, 'apps/web/src'), { checkStaleAllowlist: true }),
     checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
     checkDirAcyclic(resolve(repoRoot, 'apps/admin/src'), 'apps/admin/src', { rootAlias: '@/' }),
     checkDirAcyclic(resolve(repoRoot, 'apps/website/src'), 'apps/website/src'),
@@ -838,6 +942,7 @@ if (import.meta.main) {
   ])
   const allViolations = [
     ...bffViolations,
+    ...webViolations,
     ...adminServerViolations,
     ...adminWebViolations,
     ...websiteViolations,

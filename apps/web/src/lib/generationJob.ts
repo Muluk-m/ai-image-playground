@@ -5,10 +5,10 @@ import type {
 } from '@image-playground/shared'
 import { requireAccount } from '../auth/loginPrompt'
 import { describeError, i18next } from '../i18n'
-import { useStore } from '../store'
 import type { AppSettings, TaskParams } from '../types'
 import { callImageApi, resumeQueueImageApi } from './api'
 import { clientProfileToApiProfile } from './apiProfiles'
+import { showAppToast } from './appStorePort'
 import { getModelCapabilities } from './channels/profileSelectors'
 import { getPublicChannels } from './channels/publicChannels'
 import type { ClientProfile } from './channels/types'
@@ -174,9 +174,7 @@ export function admitGeneration(
   if (source === 'builtin-edge' && !requireAccount()) return false
   const guard = getPrivateSubmissionGuard(charge)
   if (!guard.blocked) return true
-  useStore
-    .getState()
-    .showToast(guard.disabledReason ?? i18next.t('submit.blocked', { ns: 'store' }), 'error')
+  showAppToast(guard.disabledReason ?? i18next.t('submit.blocked', { ns: 'store' }), 'error')
   guard.blockedAction?.run()
   return false
 }

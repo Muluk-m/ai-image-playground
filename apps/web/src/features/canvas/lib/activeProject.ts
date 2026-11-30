@@ -1,5 +1,6 @@
 import type { AgentConversationView } from '@image-playground/shared'
 import { i18next } from '../../../i18n'
+import { registerCanvasWorkspaceProvider } from '../../../lib/appStorePort'
 import {
   AGENT_CONVERSATION_KEY,
   accountScope,
@@ -391,3 +392,8 @@ export async function copyCloudCanvasProject(id: string): Promise<CanvasProject>
   useCanvasProjectStore.getState().updateListed(project)
   return project
 }
+
+registerCanvasWorkspaceProvider({
+  currentWorkspace: currentCanvasWorkspace,
+  currentProjectId: () => currentCanvasProject()?.id,
+})

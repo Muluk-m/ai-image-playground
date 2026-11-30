@@ -16,7 +16,7 @@ import {
   scopedStorageName,
 } from '../../lib/authScope'
 import { reportRecoverableClientError } from '../../lib/errorReporting'
-import { projectActivated } from '../../lib/navigation/address'
+import { projectActivated } from './lib/projectRoute'
 import type { CanvasDoc } from './lib/canvasDoc'
 import { getLoadedImage } from './lib/imageCache'
 import { adjustProjectTotals } from './lib/projectCatalog'

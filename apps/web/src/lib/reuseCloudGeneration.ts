@@ -1,7 +1,7 @@
 import { PROMPT_REWRITE_GUARD_PREFIX } from '@image-playground/shared'
-import { useStore } from '../store'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
 import { createBuiltinEdgeProfile, normalizeSettings } from './apiProfiles'
+import { getAppStorePort } from './appStorePort'
 import { scopedStorageName } from './authScope'
 import { getPublicChannels } from './channels/publicChannels'
 import { resolveMediaSource } from './cloudMedia'
@@ -88,7 +88,8 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
     }
   }
   current()
-  const state = useStore.getState()
+  const storePort = getAppStorePort()
+  const state = storePort.getState()
   const settings = normalizeSettings(state.settings)
   const profile =
     settings.profiles.find(
@@ -102,7 +103,7 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
   })
   state.setParams(params)
   if (state.createTarget === 'batch') {
-    useStore.setState({ createTarget: 'generate', batchSharedImages: [], batchZoneNotice: null })
+    storePort.setState({ createTarget: 'generate', batchSharedImages: [], batchZoneNotice: null })
   }
   // 条与提示词一起换：这句话按这条记录自己的参考图序号写成，分两步写会按旧条把它重排坏。
   state.replaceInputImages(inputs, {

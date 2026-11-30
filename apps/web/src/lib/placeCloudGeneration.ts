@@ -3,9 +3,7 @@ import {
   type GenerationImage,
   projectArtifactId,
 } from '@image-playground/shared'
-import { currentCanvasWorkspace } from '../features/canvas/lib/activeProject'
-import { currentCanvasProject } from '../features/canvas/projectStore'
-import { useStore } from '../store'
+import { getAppStorePort, getCanvasWorkspaceProvider } from './appStorePort'
 import { accountScope } from './authScope'
 import { promptFromGeneration } from './platformGenerations'
 
@@ -16,13 +14,14 @@ export async function placeCloudGeneration(
   signal: AbortSignal,
 ) {
   const sameAccount = accountScope()
-  const workspace = currentCanvasWorkspace()
-  const projectId = currentCanvasProject()?.id
+  const canvasProvider = getCanvasWorkspaceProvider()
+  const workspace = canvasProvider.currentWorkspace()
+  const projectId = canvasProvider.currentProjectId()
   const isCurrent = () =>
     !signal.aborted &&
     sameAccount() &&
-    currentCanvasWorkspace() === workspace &&
-    currentCanvasProject()?.id === projectId
+    canvasProvider.currentWorkspace() === workspace &&
+    canvasProvider.currentProjectId() === projectId
   const artifactId = image.artifactId ?? projectArtifactId(detail.id, image.index)
   await workspace.ready
   if (!isCurrent()) return
@@ -43,5 +42,5 @@ export async function placeCloudGeneration(
   if (!(await workspace.flush())) throw new Error('save_failed')
   if (!isCurrent()) return
   workspace.sink.focus([artifactId])
-  useStore.getState().setAppMode('canvas')
+  getAppStorePort().getState().setAppMode('canvas')
 }
