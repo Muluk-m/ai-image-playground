@@ -4,7 +4,6 @@ import { i18next } from '../../../i18n'
 import { AGENT_CONVERSATION_KEY, safeLocalStorage, scopedStorageName } from '../../../lib/authScope'
 import { clampPanelWidth, PANEL_DEFAULT_WIDTH } from '../agentStyles'
 import { AgentRequestError, AgentTransportError } from '../lib/agentClient'
-import { readAutoSubmitPreference } from '../lib/autoSubmitPreference'
 import { TURN_FAILED } from '../lib/turnEvents'
 import { IDLE_TURN_FIELDS } from '../lib/turnSession'
 import type { ReturnedMessagesErrorCode } from '../types'
@@ -72,7 +71,8 @@ export function requestDiagnostic(
   }
 }
 
-export const REFERENCES_NOT_UPLOADED = () => i18next.t('error.referencesNotUploaded', { ns: 'agent' })
+export const REFERENCES_NOT_UPLOADED = () =>
+  i18next.t('error.referencesNotUploaded', { ns: 'agent' })
 
 /**
  * 最近一次没能发出去（服务端还没收下）的那条话，卡片上的「重试」按原样再发一次。

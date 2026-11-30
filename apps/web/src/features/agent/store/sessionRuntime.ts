@@ -12,7 +12,7 @@ import { UNTITLED_PROJECT } from '../../canvas/lib/projectRepository'
 import { currentCanvasProject, useCanvasProjectStore } from '../../canvas/projectStore'
 import { type AgentConversationState, fetchMessages } from '../lib/agentClient'
 import {
-  createArtifactDelivery,
+  type createArtifactDelivery,
   deliverable,
   type TurnArtifactDelivery,
 } from '../lib/artifactDelivery'
@@ -20,7 +20,7 @@ import { type AgentJobSession, createAgentBackgroundJobs } from '../lib/backgrou
 import { conversationCache } from '../lib/conversationCache'
 import { createConversationOpener } from '../lib/conversationOpener'
 import { agentDraft } from '../lib/drafts'
-import { createHistoryCacheWriter } from '../lib/historyCacheWriter'
+import type { createHistoryCacheWriter } from '../lib/historyCacheWriter'
 import { reduceMessageQueue } from '../lib/messageQueue'
 import { registerAgentNodeRunOrigin, releaseIdleAgentNodeRunOrigins } from '../lib/nodeRuns'
 import { forgetOutgoing, type OutgoingMessage, outgoingMessages } from '../lib/outgoingJournal'
@@ -34,7 +34,7 @@ import { promptAgentRecharge } from '../lib/toolFailure'
 import { failPatch, reduceTurnEvent } from '../lib/turnEvents'
 import { createTurnFollower } from '../lib/turnFollower'
 import { applyTurnSessionEvent } from '../lib/turnSession'
-import { requestDiagnostic, sessionReset } from './helpers'
+import { firstMessageTitle, requestDiagnostic, sessionReset } from './helpers'
 import type { AgentGet, AgentSet, AgentState } from './types'
 
 export interface AgentSessionRuntimeDeps {
@@ -42,7 +42,7 @@ export interface AgentSessionRuntimeDeps {
   get: AgentGet
   historyCache: ReturnType<typeof createHistoryCacheWriter>
   delivery: ReturnType<typeof createArtifactDelivery>
-  recoverReturnedMessages: (conversationId: string) => Promise<boolean>
+  recoverReturnedMessages: (conversationId: string) => Promise<void>
 }
 
 export function createAgentSessionRuntime(deps: AgentSessionRuntimeDeps) {

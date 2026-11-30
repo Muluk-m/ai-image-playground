@@ -1,5 +1,4 @@
 import type { ProjectKind } from '@image-playground/shared'
-import { create } from 'zustand'
 import { i18next } from '../../../i18n'
 import { accountScope, safeLocalStorage } from '../../../lib/authScope'
 import { getRuntimeConfig } from '../../../lib/runtimeConfig'
@@ -7,7 +6,6 @@ import { useStore } from '../../../store'
 import {
   currentCanvasWorkspace,
   importConversationProjects,
-  openProject,
   selectCanvasWorkspace,
 } from '../../canvas/lib/activeProject'
 import { cloudProjectsEnabled, getCloudProject } from '../../canvas/lib/projectClient'
@@ -19,7 +17,7 @@ import {
   useCanvasProjectStore,
 } from '../../canvas/projectStore'
 import { fetchConversations, removeConversation } from '../lib/agentClient'
-import { createHistoryCacheWriter } from '../lib/historyCacheWriter'
+import type { createHistoryCacheWriter } from '../lib/historyCacheWriter'
 import { releaseIdleAgentNodeRunOrigins } from '../lib/nodeRuns'
 import {
   currentProjectDraft,

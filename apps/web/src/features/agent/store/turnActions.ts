@@ -1,6 +1,5 @@
 import type { AgentActiveTurnView, AgentMode } from '@image-playground/shared'
 import { AGENT_QUEUE_MAX_PENDING, agentImageCount } from '@image-playground/shared'
-import { create } from 'zustand'
 import { requireAccount } from '../../../auth/loginPrompt'
 import { i18next } from '../../../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
@@ -29,7 +28,7 @@ import {
   withdrawQueuedMessage,
   withdrawSubmission,
 } from '../lib/agentClient'
-import { createArtifactDelivery, type TurnArtifactDelivery } from '../lib/artifactDelivery'
+import type { createArtifactDelivery, TurnArtifactDelivery } from '../lib/artifactDelivery'
 import type { DraftSubmissionDispatch } from '../lib/draftSubmission'
 import { agentDraft, bindNewAgentDraft, DraftSession } from '../lib/drafts'
 import { addQueuedMessage, removeQueuedMessage } from '../lib/messageQueue'
@@ -48,11 +47,11 @@ import {
   getTitleRewriteMs,
   nextPendingMessageId,
   REFERENCES_NOT_UPLOADED,
-  requestDiagnostic,
   ReturnedMessagesPersistenceError,
+  requestDiagnostic,
   returnedMessagesErrorText,
-  setUnsentRetry,
   STOP_ATTEMPTS,
+  setUnsentRetry,
   TURN_RATE_LIMITED,
 } from './helpers'
 import type { AgentSessionRuntime } from './sessionRuntime'
@@ -76,11 +75,7 @@ export interface AgentTurnActionsDeps {
 
 export type AgentTurnActionSet = Pick<
   AgentState,
-  | 'sendThroughAgent'
-  | 'abort'
-  | 'retryReturnedMessages'
-  | 'withdrawQueued'
-  | 'interjectQueued'
+  'sendThroughAgent' | 'abort' | 'retryReturnedMessages' | 'withdrawQueued' | 'interjectQueued'
 > & { send: DraftSubmissionDispatch }
 
 export function createAgentTurnActions(deps: AgentTurnActionsDeps) {
@@ -522,7 +517,8 @@ export function createAgentTurnActions(deps: AgentTurnActionsDeps) {
         fail(described?.message ?? fallback, thrown)
         const shown = get().error
         setUnsentRetry(
-          shown && (described ? described.retryable : true) ? { error: shown, run: resend } : null)
+          shown && (described ? described.retryable : true) ? { error: shown, run: resend } : null,
+        )
       }
       const sameAccount = accountScope()
       const turnParams = replay?.params ?? {

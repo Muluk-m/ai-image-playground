@@ -23,8 +23,8 @@ import {
   readModelAuto,
   readPanelWidth,
   readThinkingDepth,
-  takeUnsentRetry,
   THINKING_DEPTH_KEY,
+  takeUnsentRetry,
 } from './store/helpers'
 import { createAgentProjectSession } from './store/projectSession'
 import { createAgentSessionRuntime } from './store/sessionRuntime'
@@ -113,7 +113,7 @@ export const useAgentStore = create<AgentState>((set, get, store) => {
     if (sink && !get().historyCached) void delivery.redeliverUnavailable(get().messages)
   })
 
-  let recoverReturnedMessages: (conversationId: string) => Promise<boolean> = async () => false
+  let recoverReturnedMessages: (conversationId: string) => Promise<void> = async () => {}
   const sessionRuntime = createAgentSessionRuntime({
     set,
     get,

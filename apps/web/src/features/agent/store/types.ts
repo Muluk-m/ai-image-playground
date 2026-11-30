@@ -10,19 +10,18 @@ import type {
   AgentTurnReference,
   ProjectKind,
 } from '@image-playground/shared'
-import { type DraftSubmissionInput, submitDraft } from '../lib/draftSubmission'
-import { appendImageAction, patchImageAction } from '../lib/panelMessages'
-import { deleteProject } from '../lib/projectLifecycle'
+import type { StoreApi } from 'zustand'
+import type { DraftSubmissionInput } from '../lib/draftSubmission'
 import type { AgentRetryRefusal } from '../lib/retry'
 import type { TurnSubmissionReplay, UnsentTurnSubmission } from '../lib/turnSubmission'
 import type {
+  AgentImageActionStep,
   AgentPanelMessage,
   AgentPanelTab,
   AgentTurnFooter,
   AgentTurnStatus,
   ReturnedMessagesErrorCode,
 } from '../types'
-import type { StoreApi } from 'zustand'
 
 /**
  * 确认一张草稿卡的结局。界面只按它在卡上说一句话、给一个出路（ADR 0006），不读服务端文字：
@@ -166,11 +165,8 @@ export interface AgentState {
   interjectQueued(queueId: string): Promise<void>
   /** 产物没能落下去（画布已离开等）时，由用户把那张结果卡的产出放进画布。 */
   placeOnCanvas(messageId: string): Promise<void>
-  appendImageAction(step: import('./types').AgentImageActionStep): void
-  patchImageAction(
-    id: string,
-    patch: Partial<Omit<import('./types').AgentImageActionStep, 'kind' | 'id'>>,
-  ): void
+  appendImageAction(step: AgentImageActionStep): void
+  patchImageAction(id: string, patch: Partial<Omit<AgentImageActionStep, 'kind' | 'id'>>): void
   dismissImageAction(id: string): void
   /**
    * 单独取消这张结果卡提交的后台任务；服务端按原桶退回，卡随即换成取消后的结局。
