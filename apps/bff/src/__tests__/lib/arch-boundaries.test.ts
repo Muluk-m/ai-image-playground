@@ -66,9 +66,12 @@ describe('check-arch-boundaries', () => {
   it('enforces apps/web zero runtime cycles, lib -> features/store ratchets, and stale allowlist checks', async () => {
     const dir = createTempTree({
       'store.ts': 'export const useStore = {}\n',
+      'store/state.ts': 'export const useStore = {}\n',
       'features/foo/bar.ts': 'export const bar = 1\n',
       'lib/bad-feature.ts': "import { bar } from '../features/foo/bar'\nexport const x = bar\n",
       'lib/bad-store.ts': "import { useStore } from '../store'\nexport const s = useStore\n",
+      'lib/bad-store-sub.ts':
+        "import { useStore } from '../store/state'\nexport const s = useStore\n",
       'lib/cyc-a.ts': "import { b } from '@/lib/cyc-b'\nexport const a = b\n",
       'lib/cyc-b.ts': "import { a } from './cyc-a'\nexport const b = a\n",
     })
@@ -86,6 +89,11 @@ describe('check-arch-boundaries', () => {
     ).toBe(true)
     expect(
       violations.some((v) => v.includes('[web-lib -> store] lib/bad-store.ts -> store.ts')),
+    ).toBe(true)
+    expect(
+      violations.some((v) =>
+        v.includes('[web-lib -> store] lib/bad-store-sub.ts -> store/state.ts'),
+      ),
     ).toBe(true)
 
     const staleViolations = await checkWebBoundaries(dir, { checkStaleAllowlist: true })
