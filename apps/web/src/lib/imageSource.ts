@@ -1,5 +1,5 @@
-import { ensureImageCached, ensureImageThumbnailCached } from '../store'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
+import { ensureImageCached, ensureImageThumbnailCached } from './imageCache'
 
 export interface ImagePreview {
   url: string

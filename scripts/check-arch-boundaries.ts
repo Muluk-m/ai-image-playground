@@ -844,14 +844,10 @@ const ALLOWED_WEB_LIB_TO_FEATURES = new Set([
   'lib/sync/engine.ts -> features/library/lib/templateStore.ts',
   'lib/sync/engine.ts -> features/library/store.ts',
   'lib/sync/engine.ts -> features/library/types.ts',
-  'lib/works.ts -> features/inspiration/lib/masonry.ts',
 ])
 
 const ALLOWED_WEB_LIB_TO_STORE = new Set([
-  'lib/confirmImageBatch.ts -> store.ts',
-  'lib/imageSource.ts -> store.ts',
   'lib/navigation/workbenchNavigation.ts -> store.ts',
-  'lib/sync/assetImages.ts -> store.ts',
   'lib/sync/engine.ts -> store.ts',
   'lib/sync/userSettings.ts -> store.ts',
 ])

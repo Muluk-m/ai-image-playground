@@ -5,9 +5,9 @@
 
 import { assetStore } from '../../features/library/lib/assetStore'
 import { lookImageIds, lookStore } from '../../features/library/lib/lookStore'
-import { blobToDataUrl, refreshImageThumbnail } from '../../store'
 import { accountScope, scopedStorageName } from '../authScope'
 import { getImage, hasImage, putImage } from '../db'
+import { blobToDataUrl, refreshImageThumbnail } from '../imageCache'
 import {
   clearImageUnsynced,
   markImageUnsynced,

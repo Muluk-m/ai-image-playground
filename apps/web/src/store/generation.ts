@@ -38,6 +38,14 @@ import {
 } from '../lib/generationJob'
 import { markHistoryReady } from '../lib/historyReady'
 import { IMAGE_FETCH_CORS_HINT } from '../lib/imageApiShared'
+import {
+  cacheImage,
+  deleteCachedImage,
+  ensureImageCached,
+  mapActualParamsByImage,
+  scheduleThumbnailBackfill,
+  storeGeneratedImages,
+} from '../lib/imageCache'
 import { orderInputImagesForMask } from '../lib/mask'
 import { getChangedParams } from '../lib/paramCompatibility'
 import { loadPlatformGenerations } from '../lib/platformGenerations'
@@ -54,14 +62,6 @@ import { watchSubmissionContext } from '../lib/submissionContext'
 import { noteUserSubmittedTasks } from '../lib/submittedTaskAttention'
 import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
 import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
-import {
-  cacheImage,
-  deleteCachedImage,
-  ensureImageCached,
-  mapActualParamsByImage,
-  scheduleThumbnailBackfill,
-  storeGeneratedImages,
-} from './imageCache'
 import { clearPendingPersistedMaskDraft, getPendingPersistedMaskDraft } from './persistence'
 import { confirmDialogAsync, imageIdsInUse, updateTaskInStore, useStore } from './state'
 import {

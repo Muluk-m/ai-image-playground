@@ -1,15 +1,15 @@
 import { i18next, UserFacingError } from '../i18n'
-import { compressInputImageDataUrls } from '../lib/compressInputImage'
+import type { TaskParams, TaskRecord } from '../types'
+import { compressInputImageDataUrls } from './compressInputImage'
 import {
   CURRENT_THUMBNAIL_VERSION,
   getImage,
   getImageThumbnail,
   getStoredFreshImageThumbnail,
   storeImage,
-} from '../lib/db'
-import { compressUploadFiles } from '../lib/imageFiles'
-import { removeKeyedBackgroundFromDataUrl } from '../lib/transparentImage'
-import type { TaskParams, TaskRecord } from '../types'
+} from './db'
+import { compressUploadFiles } from './imageFiles'
+import { removeKeyedBackgroundFromDataUrl } from './transparentImage'
 
 // ===== Image cache =====
 // 内存缓存，id → dataUrl。只保留少量最近使用图片，避免大量 4K data URL 常驻内存。

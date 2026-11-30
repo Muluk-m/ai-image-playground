@@ -4,6 +4,20 @@ import type { PlatformGenerationRow } from './platformGenerations'
 
 export type AppToastType = 'info' | 'success' | 'error'
 
+export interface AppConfirmDialog {
+  title: string
+  message: string
+  confirmText?: string
+  cancelText?: string
+  showCancel?: boolean
+  icon?: 'info' | 'copy'
+  minConfirmDelayMs?: number
+  messageAlign?: 'left' | 'center'
+  tone?: 'danger' | 'warning'
+  action: () => void
+  cancelAction?: () => void
+}
+
 /**
  * `lib/` 访问主 store 与画布工作区的依赖反转端口（ADR 0036 Wave 4）：
  * 由 `store.ts` 与 `features/canvas/lib/activeProject.ts` 在模块加载时注册，
@@ -17,6 +31,7 @@ export interface AppStoreStatePort {
   readonly maskDraft: MaskDraft | null
   readonly platformGenerations: PlatformGenerationRow[]
   showToast: (message: string, type?: AppToastType) => void
+  setConfirmDialog: (dialog: AppConfirmDialog | null) => void
   setAppMode: (mode: AppMode) => void
   setSettings: (settings: Partial<AppSettings>) => void
   setParams: (params: Partial<TaskParams>) => void

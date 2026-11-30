@@ -12,13 +12,13 @@ import {
   putTask,
 } from '../lib/db'
 import { bytesToDataUrl as sharedBytesToDataUrl } from '../lib/imageApiShared'
-import { DEFAULT_PARAMS, type ExportData } from '../types'
 import {
   cacheImage,
   cacheThumbnail,
   clearImageCaches,
   scheduleThumbnailBackfill,
-} from './imageCache'
+} from '../lib/imageCache'
+import { DEFAULT_PARAMS, type ExportData } from '../types'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 

@@ -29,6 +29,7 @@ import { getPublicChannels } from '../lib/channels/publicChannels'
 import { composerMaskSession } from '../lib/composerMaskSession'
 import { getReferencedImageIds, putTask, storeImage } from '../lib/db'
 import { markFeatureSeen } from '../lib/featureDiscovery'
+import { deleteCachedImage } from '../lib/imageCache'
 import { writeModeAddress } from '../lib/navigation/address'
 import {
   isPlatformGeneration,
@@ -46,7 +47,6 @@ import {
 import { readRemoteGeneration } from '../lib/remoteGenerations'
 import { readPendingChanges, writePendingChanges } from '../lib/sync/pending'
 import { DEFAULT_PARAMS, type TaskParams, type TaskRecord } from '../types'
-import { deleteCachedImage } from './imageCache'
 import {
   clearPendingPersistedMaskDraft,
   currentSidebarExperience,
