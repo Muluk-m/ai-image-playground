@@ -3,11 +3,17 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { readProjectRoute } from '../features/canvas/lib/projectRoute'
 import { useCanvasProjectStore } from '../features/canvas/projectStore'
 import { i18next } from '../i18n'
-import { DEFAULT_SETTINGS, getActiveApiProfile, normalizeSettings } from '../lib/apiProfiles'
+import {
+  clientProfileToApiProfile,
+  DEFAULT_SETTINGS,
+  getActiveApiProfile,
+  normalizeSettings,
+} from '../lib/apiProfiles'
 import { isChangelogPath, isCliConnectPath, pathAppMode } from '../lib/appPaths'
 import { registerAppStorePort } from '../lib/appStorePort'
 import { STORE_PERSIST_KEY, scopedLocalStorage } from '../lib/authScope'
 import {
+  BATCH_GENERATE_MAX,
   batchSharedAdmission,
   clearBatchSharedImagesFromDraft,
   demoteSharedImageToLoop,
@@ -17,6 +23,9 @@ import {
   removeBatchSharedImageFromDraft,
   splitDraftForBatchMode,
 } from '../lib/batchGenerate'
+import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
+import { updateSelectedModel } from '../lib/channels/profileSelectors'
+import { getPublicChannels } from '../lib/channels/publicChannels'
 import { composerMaskSession } from '../lib/composerMaskSession'
 import { getReferencedImageIds, putTask, storeImage } from '../lib/db'
 import { markFeatureSeen } from '../lib/featureDiscovery'
@@ -36,7 +45,7 @@ import {
 } from '../lib/referenceDraft'
 import { readRemoteGeneration } from '../lib/remoteGenerations'
 import { readPendingChanges, writePendingChanges } from '../lib/sync/pending'
-import { DEFAULT_PARAMS, type TaskRecord } from '../types'
+import { DEFAULT_PARAMS, type TaskParams, type TaskRecord } from '../types'
 import { deleteCachedImage } from './imageCache'
 import {
   clearPendingPersistedMaskDraft,
@@ -563,6 +572,13 @@ export const useStore = create<AppState>()(
 )
 
 registerAppStorePort(useStore)
+
+subscribeChannels(() => {
+  if (!channelsSettled()) return
+  const current = useStore.getState().settings
+  const next = normalizeSettings(current)
+  if (next !== current) useStore.setState({ settings: next })
+})
 
 /**
  * 孤图判断要异步读库，判断完到真删之间新任务可能已经用上同一张图：真删之前再按此刻的

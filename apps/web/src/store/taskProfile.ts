@@ -1,9 +1,14 @@
 import { i18next } from '../i18n'
-import { createBuiltinEdgeProfile, normalizeSettings } from '../lib/apiProfiles'
+import {
+  clientProfileToApiProfile,
+  createBuiltinEdgeProfile,
+  normalizeSettings,
+} from '../lib/apiProfiles'
 import { getProfileModels } from '../lib/channels/profileSelectors'
 import { getPublicChannels } from '../lib/channels/publicChannels'
 import type { ClientProfile } from '../lib/channels/types'
 import { resolveMediaSource } from '../lib/cloudMedia'
+import { hashDataUrl, putImage } from '../lib/db'
 import {
   activityFromRecord,
   applyGenerationActivity,
@@ -99,7 +104,10 @@ export function getTaskApiProfile(settings: AppSettings, task: TaskRecord): Clie
   return candidates.length === 1 ? candidates[0].p : null
 }
 
-export function createSettingsForApiProfile(settings: AppSettings, profile: ClientProfile): AppSettings {
+export function createSettingsForApiProfile(
+  settings: AppSettings,
+  profile: ClientProfile,
+): AppSettings {
   const normalized = normalizeSettings(settings)
   const found = normalized.profiles.some((item) => item.id === profile.id)
   const nextProfiles = found

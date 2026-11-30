@@ -1,10 +1,16 @@
 import type { GenerationDetail } from '@image-playground/shared'
 import { i18next } from '../i18n'
-import { clientProfileToApiProfile, getActiveApiProfile } from '../lib/apiProfiles'
+import {
+  clientProfileToApiProfile,
+  getActiveApiProfile,
+  normalizeSettings,
+} from '../lib/apiProfiles'
 import { accountScope } from '../lib/authScope'
 import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
-import { deleteTask as dbDeleteTask, deleteImage, putTask } from '../lib/db'
+import { deleteTask as dbDeleteTask, deleteImage, getAllTasks, putTask } from '../lib/db'
+import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
+import { normalizeParamsForSettings } from '../lib/paramCompatibility'
 import { placeCloudGeneration } from '../lib/placeCloudGeneration'
 import {
   cloudReuseSourceFromGeneration,
@@ -15,6 +21,7 @@ import {
   setPlatformFavorite,
 } from '../lib/platformGenerations'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
+import { referenceAdmission } from '../lib/referenceDraft'
 import {
   deleteRemoteGeneration,
   deleteRemoteGenerationOutput,
@@ -24,7 +31,12 @@ import {
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
 import { createTransparentOutputMeta } from '../lib/transparentImage'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
-import { loadTaskInputs, workbenchSink } from './generation'
+import {
+  loadTaskInputs,
+  type WorkbenchJob,
+  type WorkbenchVariant,
+  workbenchSink,
+} from './generation'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,

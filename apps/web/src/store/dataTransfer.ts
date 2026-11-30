@@ -1,12 +1,14 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describeError, i18next, UserFacingError } from '../i18n'
-import { DEFAULT_SETTINGS, mergeImportedSettings } from '../lib/apiProfiles'
+import { DEFAULT_SETTINGS, mergeImportedSettings, normalizeSettings } from '../lib/apiProfiles'
 import {
   clearImages,
   clearTasks as dbClearTasks,
   getAllImages,
   getAllTasks,
+  getImageThumbnail,
   putImage,
+  putImageThumbnail,
   putTask,
 } from '../lib/db'
 import { bytesToDataUrl as sharedBytesToDataUrl } from '../lib/imageApiShared'
@@ -83,7 +85,6 @@ function formatExportFileTime(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`
 }
-
 
 export async function exportData(
   options: ExportOptions = { exportConfig: true, exportTasks: true },
@@ -196,7 +197,6 @@ export async function exportData(
       )
   }
 }
-
 
 export async function importData(
   file: File,

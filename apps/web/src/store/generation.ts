@@ -1,10 +1,12 @@
 import { accountRequired, requireAccount } from '../auth/loginPrompt'
 import { discardPendingSubmission, queuePendingSubmission } from '../auth/pendingSubmission'
-import { i18next } from '../i18n'
+import { describeError, i18next, UserFacingError } from '../i18n'
 import {
+  type ApiProfile,
   clientProfileToApiProfile,
   getActiveApiProfile,
   normalizeSettings,
+  validateClientProfile,
 } from '../lib/apiProfiles'
 import {
   BATCH_GENERATE_CONCURRENCY,
@@ -16,17 +18,12 @@ import {
 import { validateMaskMatchesImage } from '../lib/canvasImage'
 import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
+import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
-import {
-  deleteImage,
-  getAllImageIds,
-  getAllTasks,
-  getImage,
-  putTask,
-  storeImage,
-} from '../lib/db'
+import { deleteImage, getAllImageIds, getAllTasks, getImage, putTask, storeImage } from '../lib/db'
 import {
   activityFromRecord,
+  applyGenerationActivity,
   type GenerationEvent,
   generationActivityMachine,
   isGenerationOpen,
@@ -51,11 +48,12 @@ import {
   getUnfilledPromptSlots,
   MAX_BATCH_IMAGES,
 } from '../lib/promptSlots'
+import { referenceAdmission, referenceRefusalMessage } from '../lib/referenceDraft'
 import { batchAttempts } from '../lib/setHistory'
 import { watchSubmissionContext } from '../lib/submissionContext'
 import { noteUserSubmittedTasks } from '../lib/submittedTaskAttention'
-import { createTransparentOutputMeta } from '../lib/transparentImage'
-import type { InputImage, TaskRecord } from '../types'
+import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
+import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
 import {
   cacheImage,
   deleteCachedImage,
@@ -571,7 +569,7 @@ interface WorkbenchSubmission {
 }
 
 /** 一次提交里这一份变体独有的：记进任务行的人话提示词，以及透明输出的改写本。 */
-interface WorkbenchVariant {
+export interface WorkbenchVariant {
   prompt: string
   transparent: TransparentOutputMeta | null
   /** 逐张生成时这一条只带自己那张参考图；缺席即整次提交的那一组。 */
@@ -581,7 +579,7 @@ interface WorkbenchVariant {
 }
 
 /** 一条任务行在工作台的身份。终局只认它，不必再把 task 对象带一路。 */
-interface WorkbenchJob {
+export interface WorkbenchJob {
   taskId: string
   createdAt: number
   inputImageIds: string[]
@@ -989,9 +987,6 @@ function transitionStoredTask(
 
 subscribeChannels(() => {
   if (!channelsSettled()) return
-  const current = useStore.getState().settings
-  const next = normalizeSettings(current)
-  if (next !== current) useStore.setState({ settings: next })
   if (pendingCatalogResumeIds.size === 0) return
   resumePendingCatalogTasks()
 })

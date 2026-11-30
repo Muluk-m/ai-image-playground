@@ -886,7 +886,7 @@ export async function checkWebBoundaries(
             `[web-lib -> features] ${edge} is not allowed (keep lib/ free of upward feature deps)`,
           )
         }
-      } else if (target === 'store.ts') {
+      } else if (target === 'store.ts' || target.startsWith('store/')) {
         if (ALLOWED_WEB_LIB_TO_STORE.has(edge)) {
           seenLibToStore.add(edge)
         } else {
