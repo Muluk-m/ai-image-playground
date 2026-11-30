@@ -213,7 +213,7 @@ it('升级前的带参考图任务也校验原参数并保留永久重试回执'
   // Simulate a task written before command receipts existed.
   await db.delete(schema.generation_commands)
   const { workerSettles } = await import('../helpers/taskWorker')
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   expect(await workerSettles(original.request_id, { status: 'failed' })).toBe(true)
   expect(await purgeOldTasks(-1)).toBe(0)
   const changed = await request('/v1/queue/openai-compat/gpt-image-2/submit', deviceB, {
@@ -383,7 +383,7 @@ it('完成记录与命令回执不会随临时任务过期而消失', async () =
       .png()
       .toBuffer()
   ).toString('base64')
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   setUpstreamFetchForTesting(
     (async () =>
       new Response(
@@ -592,7 +592,7 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   const { objectStore } = await import('../../lib/objectStore')
   await objectStore().deletePrefix(`${id}/`)
   expect((await request(`/v1/queue/requests/${id}/output/0`, deviceB)).status).toBe(200)
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   expect(await purgeOldTasks(-1)).toBe(1)
   const resumed = await request(`/v1/queue/requests/${id}/status`, deviceB)
   expect(resumed.status).toBe(200)
@@ -699,7 +699,7 @@ it('worker 重启遇到已发出但无结果凭据的生成不会盲目再次提
     .update(schema.tasks)
     .set({ status: 'in_progress', upstream_invocation_count: 1 })
     .where(eq(schema.tasks.id, id))
-  const { recoverTasksByIds } = await import('../../db/maintenance')
+  const { recoverTasksByIds } = await import('../../lib/maintenance')
   await recoverTasksByIds([id])
   expect((await (await request(`/api/generations/${id}`, deviceB)).json()).status).toBe('failed')
   const status = await request(`/v1/queue/requests/${id}/status`, deviceB)
@@ -744,7 +744,7 @@ it('临时数据清理后仍保留参考图、蒙版和可复用参数，不携�
     })
   ).json()
   await runTask(id)
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   expect(await purgeOldTasks(-1)).toBe(1)
   const detail = await (await request(`/api/generations/${id}`, deviceB)).json()
   expect(detail.inputs).toHaveLength(1)
@@ -792,7 +792,7 @@ it('归档重试下载成功后重启，即使原链接过期也能用已保存�
     try {
       await runTask(id)
       available = false
-      const { recoverTasksByIds } = await import('../../db/maintenance')
+      const { recoverTasksByIds } = await import('../../lib/maintenance')
       await recoverTasksByIds([id])
       await runTask(id)
     } finally {
@@ -912,7 +912,7 @@ it('归档读取先检查对象长度，拒绝超限原件时不整份缓冲且�
   }
   await runTask(id)
   durable.afterWrite = undefined
-  const { recoverTasksByIds } = await import('../../db/maintenance')
+  const { recoverTasksByIds } = await import('../../lib/maintenance')
   await recoverTasksByIds([id])
   durable.oversizedSpool = true
   await runTask(id)
@@ -950,7 +950,7 @@ it('原件已写入但完成凭据尚未提交时重启，按原任务找回而�
   }
   await runTask(id)
   durable.afterWrite = undefined
-  const { recoverTasksByIds } = await import('../../db/maintenance')
+  const { recoverTasksByIds } = await import('../../lib/maintenance')
   await recoverTasksByIds([id])
   await runTask(id)
   const detail = await (await request(`/api/generations/${id}`, deviceB)).json()
@@ -983,7 +983,7 @@ it('多图响应中途重启时保留已保存的原件，缺失部分明确失�
   await runTask(id)
   expect(calls).toBe(1)
   durable.afterWrite = undefined
-  const { recoverTasksByIds } = await import('../../db/maintenance')
+  const { recoverTasksByIds } = await import('../../lib/maintenance')
   await recoverTasksByIds([id])
   await runTask(id)
   const detail = await (await request(`/api/generations/${id}`, deviceB)).json()
@@ -1029,7 +1029,7 @@ it('混合内联和 URL 多图中断后恢复，第二张不会覆盖已经保�
   try {
     await runTask(id)
     durable.afterWrite = undefined
-    const { recoverTasksByIds } = await import('../../db/maintenance')
+    const { recoverTasksByIds } = await import('../../lib/maintenance')
     await recoverTasksByIds([id])
     await runTask(id)
     const detail = await (await request(`/api/generations/${id}`, deviceB)).json()
@@ -1090,7 +1090,7 @@ it('URL 原件已落盘后链接过期，恢复直接使用已保存原件', asy
     await runTask(id)
     durable.afterWrite = undefined
     firstAvailable = false
-    const { recoverTasksByIds } = await import('../../db/maintenance')
+    const { recoverTasksByIds } = await import('../../lib/maintenance')
     await recoverTasksByIds([id])
     await runTask(id)
     const detail = await (await request(`/api/generations/${id}`, deviceB)).json()
@@ -1354,7 +1354,7 @@ it('keeps node candidates uncharged and temporary while adopted main media survi
     owner_id: 'candidate-project',
     created_at: Date.now(),
   })
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   const cleanup = spyOn(durable, 'deletePrefix').mockRejectedValueOnce(
     new Error('temporary storage outage'),
   )
@@ -1384,7 +1384,7 @@ it('cleans more than one candidate batch while retaining a failed prefix for the
       request_payload: { prompt: 'fixture', output_retention: 'candidate' as const },
     })),
   )
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   const cleanup = spyOn(durable, 'deletePrefix').mockRejectedValueOnce(
     new Error('temporary storage outage'),
   )

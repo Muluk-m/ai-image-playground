@@ -352,7 +352,7 @@ it('settles detached unconfirmed batches and erases abandoned inputs even when e
 
 it('retains expired tasks when a non-null unknown snapshot cannot yet be reconciled', async () => {
   const { eq } = await import('drizzle-orm')
-  const { purgeOldTasks } = await import('../../db/maintenance')
+  const { purgeOldTasks } = await import('../../lib/maintenance')
   await seedDependencyBatch('purge-unknown', 'failed')
   const taskId = 'purge-unknown-first'
   await insertTestTasks(db, {

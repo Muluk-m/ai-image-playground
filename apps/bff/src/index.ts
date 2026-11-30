@@ -3,7 +3,6 @@ import { MODEL_CATALOG } from '@image-playground/shared/model-catalog'
 import './bootstrap/agent-runtime'
 import { config } from './config'
 import { close as closeDb, db, schema } from './db/client'
-import { purgeOldTasks, purgeOrphanedAssetObjects } from './db/maintenance'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
 import { canvasSyncRooms } from './lib/canvasSyncRooms'
 import { isCapabilityEnabled } from './lib/capabilities'
@@ -13,6 +12,7 @@ import { bffDrain } from './lib/drain'
 import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { startHttpServer } from './lib/httpServer'
 import { log } from './lib/logger'
+import { purgeOldTasks, purgeOrphanedAssetObjects } from './lib/maintenance'
 import {
   refreshOperatorConfig,
   refreshOperatorConfigIfChanged,

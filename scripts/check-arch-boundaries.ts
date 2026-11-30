@@ -18,15 +18,6 @@ const ALLOWED_ROUTE_TO_DB = new Set<string>([])
 
 const ALLOWED_DB_TO_OUTSIDE = new Set([
   'db/client.ts -> config.ts',
-  'db/maintenance.ts -> config.ts',
-  'db/maintenance.ts -> lib/durableMediaStore.ts',
-  'db/maintenance.ts -> lib/logger.ts',
-  'db/maintenance.ts -> lib/objectStore.ts',
-  'db/maintenance.ts -> lib/retry.ts',
-  'db/maintenance.ts -> lib/sync-assets.ts',
-  'db/maintenance.ts -> modules/agent/index.ts',
-  'db/maintenance.ts -> modules/agent/orchestration/index.ts',
-  'db/maintenance.ts -> modules/execution/index.ts',
   'db/migrate.ts -> lib/capabilities.ts',
   'db/migrate.ts -> lib/private-overlay.ts',
 ])

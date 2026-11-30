@@ -354,7 +354,7 @@ describe('生成改为后台任务', () => {
 
     // 用户关掉页面，任务跑完，过了保留期才被清：清之前没有任何人读过这个会话。
     await finishTask(task.id, 'completed')
-    const { purgeOldTasks } = await import('../../db/maintenance')
+    const { purgeOldTasks } = await import('../../lib/maintenance')
     expect(await purgeOldTasks(-1)).toBe(1)
     expect(await selectTestTasks(db)).toHaveLength(0)
 
@@ -380,7 +380,7 @@ describe('生成改为后台任务', () => {
     const task = await onlyTask()
     await finishTask(task.id, 'in_progress')
 
-    const { purgeOldTasks } = await import('../../db/maintenance')
+    const { purgeOldTasks } = await import('../../lib/maintenance')
 
     await silenceChatUpstream()
     expect(await purgeOldTasks(-1)).toBe(0)

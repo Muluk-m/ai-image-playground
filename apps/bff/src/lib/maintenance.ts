@@ -17,11 +17,7 @@ import {
   sql,
 } from 'drizzle-orm'
 import { config } from '../config'
-import { durableMediaStore } from '../lib/durableMediaStore'
-import { log } from '../lib/logger'
-import { objectStore } from '../lib/objectStore'
-import { planNextAttempt, type RetryPlan } from '../lib/retry'
-import { ASSET_OBJECT_ROOT, assetOwnerPrefix } from '../lib/sync-assets'
+import { db, schema } from '../db/client'
 import { settleAgentConversationJobs } from '../modules/agent'
 import { snapshotAgentBatchesBeforePurge } from '../modules/agent/orchestration'
 import {
@@ -31,7 +27,11 @@ import {
   requeueTaskArchive,
   requeueTasksForPolling,
 } from '../modules/execution'
-import { db, schema } from './client'
+import { durableMediaStore } from './durableMediaStore'
+import { log } from './logger'
+import { objectStore } from './objectStore'
+import { planNextAttempt, type RetryPlan } from './retry'
+import { ASSET_OBJECT_ROOT, assetOwnerPrefix } from './sync-assets'
 
 export interface RecoveredTasks {
   requeued: number

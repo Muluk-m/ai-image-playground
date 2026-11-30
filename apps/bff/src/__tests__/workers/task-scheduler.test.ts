@@ -21,7 +21,7 @@ process.env.PORT = '0'
 // Dynamic imports keep environment setup ahead of modules that capture configuration.
 const { close: closeDb, db, schema } = await import('../../db/client')
 const { purgeOldTasks, recoverAbandonedTasks, recoverTasksByIds } = await import(
-  '../../db/maintenance'
+  '../../lib/maintenance'
 )
 const { TaskScheduler } = await import('../../workers/task-scheduler')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
