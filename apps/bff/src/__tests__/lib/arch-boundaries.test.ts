@@ -6,6 +6,7 @@ import {
   checkBffBoundaries,
   checkDirAcyclic,
   checkReadModelsBoundaries,
+  checkWebBoundaries,
 } from '../../../../../scripts/check-arch-boundaries'
 
 const repoRoot = resolve(import.meta.dir, '../../../../..')
@@ -30,17 +31,106 @@ afterEach(() => {
 
 describe('check-arch-boundaries', () => {
   it('passes against the current repository baseline (with stale allowlist ratchet locked)', async () => {
-    const [bffViolations, adminServerViolations, dbViolations, readModelsViolations] =
-      await Promise.all([
-        checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
-        checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
-        checkDirAcyclic(resolve(repoRoot, 'packages/db/src'), 'packages/db/src'),
-        checkReadModelsBoundaries(resolve(repoRoot, 'packages/read-models/src')),
-      ])
+    const [
+      bffViolations,
+      webViolations,
+      adminServerViolations,
+      adminWebViolations,
+      websiteViolations,
+      dbViolations,
+      readModelsViolations,
+      sharedViolations,
+      nodeKitViolations,
+    ] = await Promise.all([
+      checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
+      checkWebBoundaries(resolve(repoRoot, 'apps/web/src'), { checkStaleAllowlist: true }),
+      checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
+      checkDirAcyclic(resolve(repoRoot, 'apps/admin/src'), 'apps/admin/src', { rootAlias: '@/' }),
+      checkDirAcyclic(resolve(repoRoot, 'apps/website/src'), 'apps/website/src'),
+      checkDirAcyclic(resolve(repoRoot, 'packages/db/src'), 'packages/db/src'),
+      checkReadModelsBoundaries(resolve(repoRoot, 'packages/read-models/src')),
+      checkDirAcyclic(resolve(repoRoot, 'packages/shared/src'), 'packages/shared/src'),
+      checkDirAcyclic(resolve(repoRoot, 'packages/node-kit/src'), 'packages/node-kit/src'),
+    ])
     expect(bffViolations).toEqual([])
+    expect(webViolations).toEqual([])
     expect(adminServerViolations).toEqual([])
+    expect(adminWebViolations).toEqual([])
+    expect(websiteViolations).toEqual([])
     expect(dbViolations).toEqual([])
     expect(readModelsViolations).toEqual([])
+    expect(sharedViolations).toEqual([])
+    expect(nodeKitViolations).toEqual([])
+  })
+
+  it('enforces apps/web zero runtime cycles, lib -> features/store ratchets, and stale allowlist checks', async () => {
+    const dir = createTempTree({
+      'store.ts': 'export const useStore = {}\n',
+      'store/state.ts': 'export const useStore = {}\n',
+      'features/foo/bar.ts': 'export const bar = 1\n',
+      'lib/bad-feature.ts': "import { bar } from '../features/foo/bar'\nexport const x = bar\n",
+      'lib/bad-store.ts': "import { useStore } from '../store'\nexport const s = useStore\n",
+      'lib/bad-store-sub.ts':
+        "import { useStore } from '../store/state'\nexport const s = useStore\n",
+      'lib/cyc-a.ts': "import { b } from '@/lib/cyc-b'\nexport const a = b\n",
+      'lib/cyc-b.ts': "import { a } from './cyc-a'\nexport const b = a\n",
+    })
+
+    const violations = await checkWebBoundaries(dir)
+    expect(
+      violations.some((v) =>
+        v.includes('[import-cycle] runtime cycle in apps/web/src: lib/cyc-a.ts <-> lib/cyc-b.ts'),
+      ),
+    ).toBe(true)
+    expect(
+      violations.some((v) =>
+        v.includes('[web-lib -> features] lib/bad-feature.ts -> features/foo/bar.ts'),
+      ),
+    ).toBe(true)
+    expect(
+      violations.some((v) => v.includes('[web-lib -> store] lib/bad-store.ts -> store.ts')),
+    ).toBe(true)
+    expect(
+      violations.some((v) =>
+        v.includes('[web-lib -> store] lib/bad-store-sub.ts -> store/state.ts'),
+      ),
+    ).toBe(true)
+
+    const staleViolations = await checkWebBoundaries(dir, { checkStaleAllowlist: true })
+    expect(
+      staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_FEATURES:')),
+    ).toBe(true)
+    expect(
+      staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_STORE:')),
+    ).toBe(true)
+  })
+
+  it('detects runtime cycles routed through root path aliases only when rootAlias is explicitly configured', async () => {
+    const dir = createTempTree({
+      'lib/a.ts': "import { b } from '@/features/b'\nexport const a = b\n",
+      'features/b.ts': "import { a } from '@/lib/a'\nexport const b = a\n",
+    })
+
+    expect(await checkDirAcyclic(dir, 'apps/example/src')).toEqual([])
+    expect(await checkDirAcyclic(dir, 'apps/example/src', { rootAlias: '@/' })).toEqual([
+      '[import-cycle] runtime cycle in apps/example/src: features/b.ts <-> lib/a.ts',
+    ])
+  })
+
+  it('rejects pure re-export shims recreated under lib/ targeting modules/ or @image-playground/shared', async () => {
+    const dir = createTempTree({
+      'modules/agent/orchestration/index.ts': 'export const batchPlan = 1\n',
+      'lib/agent/batch-plans.ts': "export { batchPlan } from '../../modules/agent/orchestration'\n",
+      'lib/agent/reply-script.ts': "export { stripInternalRefs } from '@image-playground/shared'\n",
+      'lib/agent/real-module.ts':
+        "import { batchPlan } from '../../modules/agent/orchestration'\nexport const wrapped = () => batchPlan\n",
+    })
+
+    const violations = await checkBffBoundaries(dir)
+    expect(violations).toEqual([
+      '[legacy-shim] lib/agent/batch-plans.ts -> modules/agent/orchestration/index.ts is a pure re-export shim under lib/ (import canonical target directly)',
+      '[legacy-shim] lib/agent/reply-script.ts -> @image-playground/shared is a pure re-export shim under lib/ (import canonical target directly)',
+    ])
   })
 
   it('flags stale allowlist entries when checkStaleAllowlist is enabled while allowing active ones', async () => {
@@ -194,9 +284,9 @@ describe('check-arch-boundaries', () => {
       'modules/agent/tools/web/bad-legacy-tools.ts':
         "import { helper } from '../../../../lib/agent/tools/helper'\nexport const badLT = helper\n",
       'modules/agent/tools/web/bad-shim.ts':
-        "import { ev } from '../../../../lib/agent/events'\nimport { qa } from '../../../../lib/agent/job-artifacts'\nexport const badShim = [ev, qa]\n",
+        "import { ev } from '../../../../lib/agent/events'\nimport { bg } from '../../../../lib/agent/background-jobs'\nexport const badShim = [ev, bg]\n",
       'lib/agent/events.ts': 'export const ev = 1\n',
-      'lib/agent/job-artifacts.ts': 'export const qa = 1\n',
+      'lib/agent/background-jobs.ts': 'export const bg = 1\n',
       'lib/agent/tools/index.ts': 'export const legacyTools = 1\n',
       'lib/agent/turn.ts':
         "import { legacyTools } from './tools'\nexport const badTurnCore = legacyTools\n",
@@ -223,9 +313,9 @@ describe('check-arch-boundaries', () => {
         "import { genTool } from '../../tools/generation/gen'\nexport const badOrchTools = genTool\n",
       'modules/agent/orchestration/production/bad-legacy.ts':
         "import { helper } from '../../../../lib/agent/tools/helper'\nimport { ev } from '../../../../lib/agent/events'\nexport const badOrchLegacy = [helper, ev]\n",
-      'lib/agent/batch-plans.ts': 'export const legacyBatchPlan = 1\n',
+      'lib/agent/inbox-pickup.ts': 'export const legacyPickup = 1\n',
       'modules/agent/runtime/bad-orch.ts':
-        "import { prodVal } from '../orchestration/production/prod-ok'\nimport { legacyBatchPlan } from '../../../lib/agent/batch-plans'\nexport const badRtOrch = [prodVal, legacyBatchPlan]\n",
+        "import { prodVal } from '../orchestration/production/prod-ok'\nimport { legacyPickup } from '../../../lib/agent/inbox-pickup'\nexport const badRtOrch = [prodVal, legacyPickup]\n",
     })
 
     const violations = await checkBffBoundaries(dir)
@@ -409,7 +499,7 @@ describe('check-arch-boundaries', () => {
     expect(
       violations.some((v) =>
         v.includes(
-          '[agent-tools -> legacy-agent-layer] modules/agent/tools/web/bad-shim.ts -> lib/agent/job-artifacts.ts',
+          '[agent-tools -> legacy-agent-layer] modules/agent/tools/web/bad-shim.ts -> lib/agent/background-jobs.ts',
         ),
       ),
     ).toBe(true)
@@ -507,7 +597,7 @@ describe('check-arch-boundaries', () => {
     expect(
       violations.some((v) =>
         v.includes(
-          '[agent-runtime -> legacy-agent-layer] modules/agent/runtime/bad-orch.ts -> lib/agent/batch-plans.ts',
+          '[agent-runtime -> legacy-agent-layer] modules/agent/runtime/bad-orch.ts -> lib/agent/inbox-pickup.ts',
         ),
       ),
     ).toBe(true)

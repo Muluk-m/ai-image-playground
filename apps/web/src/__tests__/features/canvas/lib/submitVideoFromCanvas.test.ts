@@ -49,6 +49,9 @@ vi.mock('../../../../lib/privateOverlay', () => ({
 vi.mock('../../../../store', () => ({
   useStore: { getState: () => ({ showToast: mocks.showToast, settings: {} }) },
 }))
+vi.mock('../../../../lib/appStorePort', () => ({
+  showAppToast: mocks.showToast,
+}))
 vi.mock('../../../../features/video/store', () => ({
   useVideoStore: {
     getState: () => ({

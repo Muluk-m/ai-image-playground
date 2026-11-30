@@ -9,7 +9,6 @@ import {
   QUEUE_TIMEOUTS,
   unshapeQueuePrompt,
 } from '@image-playground/shared'
-import { useStore } from '../store'
 import {
   DEFAULT_PARAMS,
   GEMINI_ASPECT_RATIOS,
@@ -19,6 +18,7 @@ import {
   type TaskRecord,
   type TaskStatus,
 } from '../types'
+import { getAppStorePort } from './appStorePort'
 import { getPublicChannels } from './channels/publicChannels'
 import { deleteCachedGeneration, getCachedGenerations, putCachedGeneration } from './db'
 import { activityFromServerStatus, projectGenerationActivity } from './generationActivity'
@@ -100,7 +100,7 @@ export function cloudReuseSourceFromGeneration(item: GenerationSummary): CloudRe
 /** 作品页第一帧要有东西可看，所以缓存落盘；启动时读回来。 */
 export async function loadPlatformGenerations(): Promise<void> {
   const rows = await getCachedGenerations().catch(() => [])
-  useStore.getState().setPlatformGenerations(sortRows(rows))
+  getAppStorePort().getState().setPlatformGenerations(sortRows(rows))
   for (const row of rows) {
     if (statusFromGeneration(row.record.status) === 'running') watchPlatformGeneration(row.id)
   }
@@ -123,7 +123,7 @@ export async function receivePlatformPage(
   const since = hasMore
     ? items.reduce((lowest, item) => Math.min(lowest, item.createdAt), Number.POSITIVE_INFINITY)
     : Number.NEGATIVE_INFINITY
-  const previous = useStore.getState().platformGenerations
+  const previous = getAppStorePort().getState().platformGenerations
   const kept: PlatformGenerationRow[] = []
   const dropped: string[] = []
   for (const row of previous) {
@@ -167,7 +167,7 @@ export async function receivePlatformPage(
 
 /** 详情读到的比列表全（产出是整组），照单更新这条缓存。 */
 export async function refreshPlatformGeneration(record: GenerationDetail): Promise<void> {
-  const rows = useStore.getState().platformGenerations
+  const rows = getAppStorePort().getState().platformGenerations
   const existing = rows.find((row) => row.id === record.id)
   const next: PlatformGenerationRow = {
     id: record.id,
@@ -183,7 +183,7 @@ export async function refreshPlatformGeneration(record: GenerationDetail): Promi
 
 /** 收藏是本机标注，写在缓存行上，刷新缓存时留着。 */
 export async function setPlatformFavorite(id: string, favorite: boolean): Promise<void> {
-  const rows = useStore.getState().platformGenerations
+  const rows = getAppStorePort().getState().platformGenerations
   const existing = rows.find((row) => row.id === id)
   if (!existing) return
   const { favorite: _previous, ...rest } = existing
@@ -197,7 +197,7 @@ export async function setPlatformFavorite(id: string, favorite: boolean): Promis
 
 /** 平台删成功之后把这行也丢了；本机丢不算删，删除的权威在平台。 */
 export async function dropPlatformGeneration(id: string): Promise<void> {
-  const rows = useStore.getState().platformGenerations
+  const rows = getAppStorePort().getState().platformGenerations
   await commit(
     rows.filter((row) => row.id !== id),
     [],
@@ -207,7 +207,7 @@ export async function dropPlatformGeneration(id: string): Promise<void> {
 
 /** 平台删掉一张产出之后，缓存行里也去掉那张；封面顺延到剩下的第一张。 */
 export async function dropPlatformGenerationOutput(id: string, position: number): Promise<void> {
-  const rows = useStore.getState().platformGenerations
+  const rows = getAppStorePort().getState().platformGenerations
   const existing = rows.find((row) => row.id === id)
   if (!existing) return
   const record = existing.record
@@ -227,7 +227,9 @@ export async function dropPlatformGenerationOutput(id: string, position: number)
 }
 
 export function isPlatformGeneration(id: string): boolean {
-  return useStore.getState().platformGenerations.some((row) => row.id === id)
+  return getAppStorePort()
+    .getState()
+    .platformGenerations.some((row) => row.id === id)
 }
 
 /**
@@ -310,7 +312,9 @@ async function pollPlatformGeneration(id: string): Promise<void> {
     await new Promise((resolve) =>
       setTimeout(resolve, POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]),
     )
-    const row = useStore.getState().platformGenerations.find((item) => item.id === id)
+    const row = getAppStorePort()
+      .getState()
+      .platformGenerations.find((item) => item.id === id)
     // 记录被删了，或者列表刷新 / 展开详情已经替它收过尾：这一轮就不用读了。
     if (!row || statusFromGeneration(row.record.status) !== 'running') return
     // 读不到（离线、5xx、临时 404）不算结论，下一轮再来。
@@ -327,7 +331,7 @@ async function commit(
   written: readonly PlatformGenerationRow[],
   removed: readonly string[],
 ): Promise<void> {
-  useStore.getState().setPlatformGenerations(rows)
+  getAppStorePort().getState().setPlatformGenerations(rows)
   await Promise.all([
     ...written.map((row) => putCachedGeneration(row).catch(() => undefined)),
     ...removed.map((id) => deleteCachedGeneration(id).catch(() => undefined)),

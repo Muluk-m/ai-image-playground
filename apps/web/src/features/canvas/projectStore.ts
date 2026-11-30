@@ -16,7 +16,6 @@ import {
   scopedStorageName,
 } from '../../lib/authScope'
 import { reportRecoverableClientError } from '../../lib/errorReporting'
-import { projectActivated } from '../../lib/navigation/address'
 import type { CanvasDoc } from './lib/canvasDoc'
 import { getLoadedImage } from './lib/imageCache'
 import { adjustProjectTotals } from './lib/projectCatalog'
@@ -28,7 +27,7 @@ import {
   PROJECT_REQUEST_TIMEOUT_MS,
 } from './lib/projectClient'
 import { type CanvasProject, projectRepository, UNTITLED_PROJECT } from './lib/projectRepository'
-import { readProjectRoute, resolveProjectRoute } from './lib/projectRoute'
+import { projectActivated, readProjectRoute, resolveProjectRoute } from './lib/projectRoute'
 import { canvasSceneKey } from './lib/workspaceKeys'
 
 interface ProjectState {

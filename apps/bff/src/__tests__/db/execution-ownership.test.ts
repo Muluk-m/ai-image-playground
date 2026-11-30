@@ -10,7 +10,7 @@ const { runPrivateMigrations } = await import('../../lib/private-overlay')
 await runPrivateMigrations(process.env.DATABASE_URL)
 await import('../../bootstrap/task-lifecycle')
 const { db, schema, close } = await import('../../db/client')
-const { recoverAbandonedTasks } = await import('../../db/maintenance')
+const { recoverAbandonedTasks } = await import('../../lib/maintenance')
 const {
   AGENT_EXECUTION_LEASE_MS,
   ConversationExecutionLost,
@@ -18,7 +18,7 @@ const {
   conversationExecution,
   releaseConversation,
   withConversationExecution,
-} = await import('../../lib/agent/execution')
+} = await import('../../modules/agent')
 
 beforeEach(async () => {
   await db.delete(schema.tasks)

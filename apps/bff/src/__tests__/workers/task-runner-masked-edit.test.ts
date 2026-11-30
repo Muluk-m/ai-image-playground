@@ -182,7 +182,7 @@ it('cloud archive resumes a saved masked candidate and keeps protected pixels un
   durable.stopAfterCandidate = id
   await runTask(id)
   durable.stopAfterCandidate = null
-  const { recoverTasksByIds } = await import('../../db/maintenance')
+  const { recoverTasksByIds } = await import('../../lib/maintenance')
   await recoverTasksByIds([id])
   const clock = spyOn(Date, 'now').mockReturnValue(Date.now() + 61000)
   try {

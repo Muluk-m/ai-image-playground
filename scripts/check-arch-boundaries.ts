@@ -18,15 +18,6 @@ const ALLOWED_ROUTE_TO_DB = new Set<string>([])
 
 const ALLOWED_DB_TO_OUTSIDE = new Set([
   'db/client.ts -> config.ts',
-  'db/maintenance.ts -> config.ts',
-  'db/maintenance.ts -> lib/durableMediaStore.ts',
-  'db/maintenance.ts -> lib/logger.ts',
-  'db/maintenance.ts -> lib/objectStore.ts',
-  'db/maintenance.ts -> lib/retry.ts',
-  'db/maintenance.ts -> lib/sync-assets.ts',
-  'db/maintenance.ts -> modules/agent/index.ts',
-  'db/maintenance.ts -> modules/agent/orchestration/index.ts',
-  'db/maintenance.ts -> modules/execution/index.ts',
   'db/migrate.ts -> lib/capabilities.ts',
   'db/migrate.ts -> lib/private-overlay.ts',
 ])
@@ -99,76 +90,15 @@ const AGENT_LAYER_RANK: Readonly<Record<string, number>> = {
 /** `modules/agent/orchestration/` 内部允许的跨子域方向（仅 `batch -> masked`）。 */
 const ALLOWED_ORCHESTRATION_SUBDOMAIN_EDGES = new Set(['batch -> masked'])
 
-/** 已迁入 `modules/agent/{contracts,conversation,inbox,runtime,orchestration}` 的旧 `lib/agent/*` 兼容壳，工具层与编排层禁止回流依赖。 */
+/**
+ * 已迁入 `modules/agent/*` 但仍保留运行时装配/兜底逻辑的 4 个过渡文件（ADR 0036 Wave 2 已清除其余 98 个
+ * `lib/agent/*` 纯重导出壳与 `lib/task-access.ts`），工具层、运行时与编排层禁止回流依赖。
+ */
 const LEGACY_AGENT_MIGRATED_SHIMS = new Set([
   'lib/agent/background-jobs.ts',
-  'lib/agent/background-work.ts',
-  'lib/agent/batch-analysis-limit.ts',
-  'lib/agent/batch-analysis-preparation.ts',
-  'lib/agent/batch-analysis-proposal.ts',
-  'lib/agent/batch-analysis-sources.ts',
-  'lib/agent/batch-analysis-summary.ts',
-  'lib/agent/batch-dependencies.ts',
-  'lib/agent/batch-execution.ts',
-  'lib/agent/batch-generation-proposal.ts',
-  'lib/agent/batch-items.ts',
-  'lib/agent/batch-phase-edit.ts',
-  'lib/agent/batch-plan-revision.ts',
-  'lib/agent/batch-plans.ts',
-  'lib/agent/batch-progress.ts',
-  'lib/agent/batch-wake.ts',
-  'lib/agent/compaction-transform.ts',
-  'lib/agent/conversation-images.ts',
-  'lib/agent/conversation-state.ts',
-  'lib/agent/conversations.ts',
   'lib/agent/events.ts',
-  'lib/agent/execution.ts',
-  'lib/agent/images.ts',
   'lib/agent/inbox-pickup.ts',
-  'lib/agent/inbox.ts',
-  'lib/agent/job-artifacts.ts',
-  'lib/agent/lifecycle.ts',
-  'lib/agent/mask-proposal.ts',
-  'lib/agent/mask-regions.ts',
-  'lib/agent/masked-alignment.ts',
-  'lib/agent/masked-boundary.ts',
-  'lib/agent/masked-edit-settings.ts',
-  'lib/agent/masked-edit.ts',
-  'lib/agent/masked-input.ts',
-  'lib/agent/masked-output.ts',
-  'lib/agent/masked-plan.ts',
-  'lib/agent/modelImage.ts',
-  'lib/agent/production-asset-validation.ts',
-  'lib/agent/production-assets.ts',
-  'lib/agent/production-clips.ts',
-  'lib/agent/production-dependencies.ts',
-  'lib/agent/production-dependency-refresh.ts',
-  'lib/agent/production-export.ts',
-  'lib/agent/production-generation-binding.ts',
-  'lib/agent/production-generation-validation.ts',
-  'lib/agent/production-generation.ts',
-  'lib/agent/production-references.ts',
-  'lib/agent/production-shot-validation.ts',
-  'lib/agent/production-storyboard.ts',
-  'lib/agent/production.ts',
-  'lib/agent/review-images.ts',
-  'lib/agent/runningTurns.ts',
-  'lib/agent/segment-rate-limit.ts',
-  'lib/agent/segmentation.ts',
-  'lib/agent/selection-preview.ts',
-  'lib/agent/selection-settings.ts',
-  'lib/agent/sse.ts',
-  'lib/agent/stage-authorizations.ts',
-  'lib/agent/stage-runs.ts',
-  'lib/agent/tool-gate-records.ts',
-  'lib/agent/turn-failure.ts',
-  'lib/agent/turn-summary.ts',
   'lib/agent/turn.ts',
-  'lib/agent/visual-input.ts',
-  'lib/agent/visual-resources.ts',
-  'lib/agent/visual-workset.ts',
-  'lib/agent/wake-prompt.ts',
-  'lib/agent/wake.ts',
 ])
 
 /** ADR 0034 Phase 4 PR-4.3：`modules/agent/runtime/` 单文件扇出硬上限（严格 < 12）。 */
@@ -180,18 +110,25 @@ function resolveInternalTarget(
   normalizedRoot: string,
   fromFile: string,
   specifier: string,
+  rootAlias?: string,
 ): string | null {
-  if (!specifier.startsWith('.')) return null
-  const baseDir = dirname(resolve(normalizedRoot, fromFile))
-  const stem = JS_EXTENSION_PATTERN.test(specifier)
-    ? specifier.replace(JS_EXTENSION_PATTERN, '')
-    : null
+  let baseDir: string
+  let rawSpec = specifier
+  if (specifier.startsWith('.')) {
+    baseDir = dirname(resolve(normalizedRoot, fromFile))
+  } else if (rootAlias && specifier.startsWith(rootAlias)) {
+    baseDir = normalizedRoot
+    rawSpec = `./${specifier.slice(rootAlias.length)}`
+  } else {
+    return null
+  }
+  const stem = JS_EXTENSION_PATTERN.test(rawSpec) ? rawSpec.replace(JS_EXTENSION_PATTERN, '') : null
   const candidates = [
-    resolve(baseDir, `${specifier}.ts`),
-    resolve(baseDir, `${specifier}.tsx`),
-    resolve(baseDir, specifier, 'index.ts'),
-    resolve(baseDir, specifier, 'index.tsx'),
-    resolve(baseDir, specifier),
+    resolve(baseDir, `${rawSpec}.ts`),
+    resolve(baseDir, `${rawSpec}.tsx`),
+    resolve(baseDir, rawSpec, 'index.ts'),
+    resolve(baseDir, rawSpec, 'index.tsx'),
+    resolve(baseDir, rawSpec),
     ...(stem ? [resolve(baseDir, `${stem}.ts`), resolve(baseDir, `${stem}.tsx`)] : []),
   ]
   for (const candidate of candidates) {
@@ -252,6 +189,40 @@ function scanAllSpecifiers(file: string, text: string): string[] {
   return [...specifiers]
 }
 
+function isPureLegacyReexportShim(
+  normalizedRoot: string,
+  file: string,
+  text: string,
+): string | null {
+  if (!file.startsWith('lib/')) return null
+  const sourceFile = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  )
+  if (sourceFile.statements.length === 0) return null
+  let shimTarget: string | null = null
+  for (const stmt of sourceFile.statements) {
+    if (
+      !ts.isExportDeclaration(stmt) ||
+      !stmt.moduleSpecifier ||
+      !ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      return null
+    }
+    const spec = stmt.moduleSpecifier.text
+    const resolved = resolveInternalTarget(normalizedRoot, file, spec)
+    const pointsToModule = resolved !== null && resolved.startsWith('modules/')
+    const pointsToShared =
+      spec === '@image-playground/shared' || spec.startsWith('@image-playground/shared/')
+    if (!pointsToModule && !pointsToShared) return null
+    shimTarget ??= resolved ?? spec
+  }
+  return shimTarget
+}
+
 interface ImportGraphs {
   files: string[]
   /** 仅运行时依赖（忽略纯类型导入），用于检测运行时循环依赖。 */
@@ -260,10 +231,21 @@ interface ImportGraphs {
   allAdjacency: Map<string, string[]>
   /** 每个源文件去重后的总导入模块数（含外部包与本地模块），用于单文件扇出门禁。 */
   specifierCounts: Map<string, number>
+  /** `lib/` 下仅包含指向 `modules/` 或 `@image-playground/shared` 的纯重导出壳及其目标。 */
+  pureLegacyShims: Map<string, string>
 }
 
-async function buildImportGraphs(rootDir: string): Promise<ImportGraphs> {
+export interface BuildImportGraphsOptions {
+  /** 可选根路径别名（如 `'@/'`），仅对该目录实际把该别名映射到自身根路径时开启。 */
+  readonly rootAlias?: string
+}
+
+async function buildImportGraphs(
+  rootDir: string,
+  options?: BuildImportGraphsOptions,
+): Promise<ImportGraphs> {
   const normalizedRoot = resolve(rootDir)
+  const rootAlias = options?.rootAlias
   const files: string[] = []
   if (!existsSync(normalizedRoot)) {
     return {
@@ -271,6 +253,7 @@ async function buildImportGraphs(rootDir: string): Promise<ImportGraphs> {
       runtimeAdjacency: new Map(),
       allAdjacency: new Map(),
       specifierCounts: new Map(),
+      pureLegacyShims: new Map(),
     }
   }
 
@@ -284,6 +267,7 @@ async function buildImportGraphs(rootDir: string): Promise<ImportGraphs> {
   const runtimeAdjacency = new Map<string, string[]>()
   const allAdjacency = new Map<string, string[]>()
   const specifierCounts = new Map<string, number>()
+  const pureLegacyShims = new Map<string, string>()
   for (const file of files) {
     const text = await Bun.file(resolve(normalizedRoot, file)).text()
     const transpiler = file.endsWith('.tsx') ? tsxTranspiler : tsTranspiler
@@ -296,20 +280,22 @@ async function buildImportGraphs(rootDir: string): Promise<ImportGraphs> {
       ) {
         continue
       }
-      const target = resolveInternalTarget(normalizedRoot, file, imp.path)
+      const target = resolveInternalTarget(normalizedRoot, file, imp.path, rootAlias)
       if (target && target !== file) runtimeTargets.add(target)
     }
     const allSpecifiers = scanAllSpecifiers(file, text)
     const allTargets = new Set<string>(runtimeTargets)
     for (const specifier of allSpecifiers) {
-      const target = resolveInternalTarget(normalizedRoot, file, specifier)
+      const target = resolveInternalTarget(normalizedRoot, file, specifier, rootAlias)
       if (target && target !== file) allTargets.add(target)
     }
     runtimeAdjacency.set(file, [...runtimeTargets].sort())
     allAdjacency.set(file, [...allTargets].sort())
     specifierCounts.set(file, allSpecifiers.length)
+    const shimTarget = isPureLegacyReexportShim(normalizedRoot, file, text)
+    if (shimTarget) pureLegacyShims.set(file, shimTarget)
   }
-  return { files, runtimeAdjacency, allAdjacency, specifierCounts }
+  return { files, runtimeAdjacency, allAdjacency, specifierCounts, pureLegacyShims }
 }
 
 export function findStronglyConnectedCycles(
@@ -387,9 +373,14 @@ export async function checkBffBoundaries(
   bffRoot: string,
   options?: CheckBffBoundariesOptions,
 ): Promise<string[]> {
-  const { files, runtimeAdjacency, allAdjacency, specifierCounts } =
+  const { files, runtimeAdjacency, allAdjacency, specifierCounts, pureLegacyShims } =
     await buildImportGraphs(bffRoot)
   const violations: string[] = []
+  for (const [shimFile, target] of pureLegacyShims) {
+    violations.push(
+      `[legacy-shim] ${shimFile} -> ${target} is a pure re-export shim under lib/ (import canonical target directly)`,
+    )
+  }
   const seenRouteToDb = new Set<string>()
   const seenDbToOutside = new Set<string>()
   const seenExecutionToLegacyLib = new Set<string>()
@@ -706,8 +697,12 @@ export async function checkBffBoundaries(
   return violations
 }
 
-export async function checkDirAcyclic(rootDir: string, label: string): Promise<string[]> {
-  const { files, runtimeAdjacency } = await buildImportGraphs(rootDir)
+export async function checkDirAcyclic(
+  rootDir: string,
+  label: string,
+  options?: BuildImportGraphsOptions,
+): Promise<string[]> {
+  const { files, runtimeAdjacency } = await buildImportGraphs(rootDir, options)
   return findStronglyConnectedCycles(files, runtimeAdjacency).map(
     (cycle) => `[import-cycle] runtime cycle in ${label}: ${cycle.join(' <-> ')}`,
   )
@@ -820,20 +815,137 @@ export async function checkReadModelsBoundaries(rootDir: string): Promise<string
   return violations
 }
 
+export interface CheckWebBoundariesOptions {
+  /** 检查前端存量白名单中是否残留代码库已不再存在的陈旧条目。 */
+  readonly checkStaleAllowlist?: boolean
+}
+
+const ALLOWED_WEB_LIB_TO_FEATURES = new Set([
+  'lib/authClient.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/clearScopedStorage.ts -> features/agent/lib/conversationCache.ts',
+  'lib/db.ts -> features/library/types.ts',
+  'lib/db.ts -> features/video/types.ts',
+  'lib/navigation/address.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/navigation/address.ts -> features/canvas/projectStore.ts',
+  'lib/navigation/address.ts -> features/toolbox/lib/toolRoute.ts',
+  'lib/navigation/address.ts -> features/toolbox/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/agent/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/canvas/lib/projectRoute.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/canvas/projectStore.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/library/store.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/toolbox/lib/toolRoute.ts',
+  'lib/navigation/workbenchNavigation.ts -> features/toolbox/store.ts',
+  'lib/privateHost.ts -> features/pricing/pricingSheetState.ts',
+  'lib/privateOverlay.tsx -> features/billing/index.tsx',
+  'lib/sync/assetImages.ts -> features/library/lib/assetStore.ts',
+  'lib/sync/assetImages.ts -> features/library/lib/lookStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/assetStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/lookStore.ts',
+  'lib/sync/engine.ts -> features/library/lib/templateStore.ts',
+  'lib/sync/engine.ts -> features/library/store.ts',
+  'lib/sync/engine.ts -> features/library/types.ts',
+])
+
+const ALLOWED_WEB_LIB_TO_STORE = new Set([
+  'lib/navigation/workbenchNavigation.ts -> store.ts',
+  'lib/sync/engine.ts -> store.ts',
+  'lib/sync/userSettings.ts -> store.ts',
+])
+
+/**
+ * 前端工作台架构边界棘轮（ADR 0036 Wave 4）：
+ * 1. `apps/web/src` 保持 0 运行时循环依赖（启用 `@/` 根别名解析）；
+ * 2. 锁死 `lib/ -> features/` 与 `lib/ -> store.ts` 存量反向边白名单——只减不增，并通过 `checkStaleAllowlist` 防止回流。
+ */
+export async function checkWebBoundaries(
+  webRoot: string,
+  options?: CheckWebBoundariesOptions,
+): Promise<string[]> {
+  const { files, runtimeAdjacency, allAdjacency } = await buildImportGraphs(webRoot, {
+    rootAlias: '@/',
+  })
+  const violations: string[] = findStronglyConnectedCycles(files, runtimeAdjacency).map(
+    (cycle) => `[import-cycle] runtime cycle in apps/web/src: ${cycle.join(' <-> ')}`,
+  )
+  const seenLibToFeatures = new Set<string>()
+  const seenLibToStore = new Set<string>()
+
+  for (const file of files) {
+    if (!file.startsWith('lib/')) continue
+    for (const target of allAdjacency.get(file) ?? []) {
+      const edge = `${file} -> ${target}`
+      if (target.startsWith('features/')) {
+        if (ALLOWED_WEB_LIB_TO_FEATURES.has(edge)) {
+          seenLibToFeatures.add(edge)
+        } else {
+          violations.push(
+            `[web-lib -> features] ${edge} is not allowed (keep lib/ free of upward feature deps)`,
+          )
+        }
+      } else if (target === 'store.ts' || target.startsWith('store/')) {
+        if (ALLOWED_WEB_LIB_TO_STORE.has(edge)) {
+          seenLibToStore.add(edge)
+        } else {
+          violations.push(
+            `[web-lib -> store] ${edge} is not allowed (use lib/appStorePort.ts or explicit parameters instead)`,
+          )
+        }
+      }
+    }
+  }
+
+  if (options?.checkStaleAllowlist) {
+    const allowlists: ReadonlyArray<readonly [string, ReadonlySet<string>, ReadonlySet<string>]> = [
+      ['ALLOWED_WEB_LIB_TO_FEATURES', ALLOWED_WEB_LIB_TO_FEATURES, seenLibToFeatures],
+      ['ALLOWED_WEB_LIB_TO_STORE', ALLOWED_WEB_LIB_TO_STORE, seenLibToStore],
+    ]
+    for (const [name, allowed, seen] of allowlists) {
+      for (const entry of allowed) {
+        if (!seen.has(entry)) {
+          violations.push(
+            `[stale-allowlist] ${name}: ${entry} no longer exists (remove from allowlist to lock ratchet)`,
+          )
+        }
+      }
+    }
+  }
+
+  return violations
+}
+
 if (import.meta.main) {
   const repoRoot = resolve(import.meta.dir, '..')
-  const [bffViolations, adminServerViolations, dbViolations, readModelsViolations] =
-    await Promise.all([
-      checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
-      checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
-      checkDirAcyclic(resolve(repoRoot, 'packages/db/src'), 'packages/db/src'),
-      checkReadModelsBoundaries(resolve(repoRoot, 'packages/read-models/src')),
-    ])
+  const [
+    bffViolations,
+    webViolations,
+    adminServerViolations,
+    adminWebViolations,
+    websiteViolations,
+    dbViolations,
+    readModelsViolations,
+    sharedViolations,
+    nodeKitViolations,
+  ] = await Promise.all([
+    checkBffBoundaries(resolve(repoRoot, 'apps/bff/src'), { checkStaleAllowlist: true }),
+    checkWebBoundaries(resolve(repoRoot, 'apps/web/src'), { checkStaleAllowlist: true }),
+    checkDirAcyclic(resolve(repoRoot, 'apps/admin/server'), 'apps/admin/server'),
+    checkDirAcyclic(resolve(repoRoot, 'apps/admin/src'), 'apps/admin/src', { rootAlias: '@/' }),
+    checkDirAcyclic(resolve(repoRoot, 'apps/website/src'), 'apps/website/src'),
+    checkDirAcyclic(resolve(repoRoot, 'packages/db/src'), 'packages/db/src'),
+    checkReadModelsBoundaries(resolve(repoRoot, 'packages/read-models/src')),
+    checkDirAcyclic(resolve(repoRoot, 'packages/shared/src'), 'packages/shared/src'),
+    checkDirAcyclic(resolve(repoRoot, 'packages/node-kit/src'), 'packages/node-kit/src'),
+  ])
   const allViolations = [
     ...bffViolations,
+    ...webViolations,
     ...adminServerViolations,
+    ...adminWebViolations,
+    ...websiteViolations,
     ...dbViolations,
     ...readModelsViolations,
+    ...sharedViolations,
+    ...nodeKitViolations,
   ]
   if (allViolations.length > 0) {
     console.error(

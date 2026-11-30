@@ -5,7 +5,6 @@ import './bootstrap/task-lifecycle'
 import './bootstrap/task-submission'
 import { config } from './config'
 import { close as closeDb } from './db/client'
-import { purgeOldHostSamples, recoverAbandonedTasks, recoverTasksByIds } from './db/maintenance'
 import { recoverAnalysisTasks } from './lib/analysis-tasks'
 import { autoReconcileTasks } from './lib/auto-reconcile'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
@@ -13,6 +12,7 @@ import { isCapabilityEnabled } from './lib/capabilities'
 import { initChannels, refreshChannelsIfChanged } from './lib/channels'
 import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { log } from './lib/logger'
+import { purgeOldHostSamples, recoverAbandonedTasks, recoverTasksByIds } from './lib/maintenance'
 import {
   refreshOperatorConfig,
   refreshOperatorConfigIfChanged,

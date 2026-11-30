@@ -1,7 +1,16 @@
 import Konva from 'konva'
 import { getStroke } from 'perfect-freehand'
 import type { ArrowEl, FreedrawEl, ImageEl, PlaceholderEl, TextEl } from './canvasDoc'
-import { STATUS_ACCENT } from './editor'
+
+/** 占位框的可视状态：运行中 / 失败 / 失效（不可恢复）。 */
+export type CanvasTaskStatus = 'loading' | 'error' | 'stale'
+
+/** 占位框各状态的主题色（画布元素描边 + overlay 内容共用同一单源）。 */
+export const STATUS_ACCENT: Record<CanvasTaskStatus, string> = {
+  loading: '#3b82f6',
+  error: '#ef4444',
+  stale: '#f59e0b',
+}
 
 /** 生成中占位的边框：主题绿的低透明度，深浅两套背景上都只是一道轮廓。 */
 const GENERATING_STROKE = 'rgba(143, 191, 90, 0.35)'

@@ -1,7 +1,7 @@
 import type { GenerationSummary, GenerationTotals } from '@image-playground/shared'
 import { parseImageSize } from '@image-playground/shared'
-import { clampRatio } from '../features/inspiration/lib/masonry'
 import type { TaskRecord } from '../types'
+import { clampRatio } from './masonry'
 import { parseRatio } from './size'
 
 /** 作品页签的来源筛选。历史上没记来源的平台记录只出现在「全部」里。 */

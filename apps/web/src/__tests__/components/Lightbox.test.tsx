@@ -30,6 +30,15 @@ vi.mock('../../store', async (importOriginal) => {
   }
 })
 
+vi.mock('../../lib/imageCache', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/imageCache')>()
+  return {
+    ...actual,
+    ensureImageCached,
+    ensureImageThumbnailCached,
+  }
+})
+
 vi.mock('../../lib/downloadImages', () => ({ downloadBlob }))
 
 let host: HTMLDivElement

@@ -7,7 +7,7 @@ process.env.DATABASE_URL = await resetTestDatabase('analysis_task_consumers')
 process.env.PORT = '0'
 const billing = installRecordingTaskHooks()
 const { db, schema, close } = await import('../db/client')
-const { recoverTasksByIds } = await import('../db/maintenance')
+const { recoverTasksByIds } = await import('../lib/maintenance')
 const { cancelAgentConversationJobs } = await import('../lib/agent/background-jobs')
 afterAll(close)
 

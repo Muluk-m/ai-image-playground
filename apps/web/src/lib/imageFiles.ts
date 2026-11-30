@@ -1,5 +1,5 @@
 import { i18next } from '../i18n'
-import { useStore } from '../store'
+import { showAppToast } from './appStorePort'
 import { fitUploadImageFile } from './fitUploadImage'
 import { isHeicFile } from './heicImage'
 import { IMAGE_PREPROCESSING } from './imagePreprocessing/policy'
@@ -46,9 +46,7 @@ export async function compressUploadFiles(
     fitted.push(result.file)
   }
   if (compressed > 0) {
-    useStore
-      .getState()
-      .showToast(i18next.t('image.compressed', { ns: 'lib', count: compressed }), 'info')
+    showAppToast(i18next.t('image.compressed', { ns: 'lib', count: compressed }), 'info')
   }
   return fitted
 }
@@ -79,21 +77,19 @@ export function acceptImageFiles(
   )
   const skipped = files.length - images.length
   if (skipped > 0) {
-    useStore
-      .getState()
-      .showToast(
-        images.length > 0
-          ? i18next.t('image.skippedNonImages', { ns: 'lib', count: skipped })
-          : i18next.t('image.onlyImages', { ns: 'lib' }),
-        'error',
-      )
+    showAppToast(
+      images.length > 0
+        ? i18next.t('image.skippedNonImages', { ns: 'lib', count: skipped })
+        : i18next.t('image.onlyImages', { ns: 'lib' }),
+      'error',
+    )
   }
   // keepOversized：调用方会把超限的图留在输入框里、就地标红并拦住发送（按服务端下发的单张上限判断），
   // 这里不再先丢掉——丢掉只弹一条一闪而过的提示，用户接着发出去的是一条没有图的消息。
   if (options.keepOversized) return images
   const sized = images.filter((file) => file.size <= MAX_IMAGE_BYTES)
   if (sized.length < images.length) {
-    useStore.getState().showToast(
+    showAppToast(
       i18next.t('image.tooLarge', {
         ns: 'lib',
         count: images.length - sized.length,

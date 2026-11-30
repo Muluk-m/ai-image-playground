@@ -48,13 +48,7 @@ export function writeModeAddress(
   } else window.history.pushState(null, '', `${APP_MODE_PATHS.image}${search}${hash}`)
 }
 
-/** Project activation also corrects old URLs when the active ID has not changed. */
-export function projectActivated(projectId: string, replaceRoute = false): void {
-  if (readProjectRoute(globalThis.location?.pathname ?? '/') !== null)
-    writeProjectRoute(projectId, replaceRoute)
-}
-
-/** The caller owns whether its workspace has started; only a root address is published. */
-export function publishStartedProjectAddress(projectId: string): void {
-  if (isRoot(globalThis.location?.pathname ?? '/')) writeProjectRoute(projectId)
-}
+export {
+  projectActivated,
+  publishStartedProjectAddress,
+} from '../../features/canvas/lib/projectRoute'

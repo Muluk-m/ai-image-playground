@@ -22,7 +22,7 @@ const { abortAllRunningTasks, abortRunningTask, runningTaskIds } = await import(
   '../../workers/task-execution'
 )
 const { runTask } = await import('../../workers/task-runner')
-const { recoverTasksByIds } = await import('../../db/maintenance')
+const { recoverTasksByIds } = await import('../../lib/maintenance')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { MAX_ATTEMPTS } = await import('../../lib/retry')

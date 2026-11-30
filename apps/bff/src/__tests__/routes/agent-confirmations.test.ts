@@ -43,7 +43,7 @@ const { _setChannelsForTesting } = await import('../../lib/channels')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 const { close: closeDb, db, schema } = await import('../../db/client')
-const { imageSelection } = await import('../../lib/agent/selection-preview')
+const { imageSelection } = await import('../../modules/agent')
 const { hydrateInputImages } = await import('../../lib/imageArchive')
 const { workerSettles } = await import('../helpers/taskWorker')
 const { pickUpStrandedInboxes } = await import('../../lib/agent/inbox-pickup')
@@ -641,7 +641,7 @@ describe('生成前确认', () => {
       expect(
         await workerSettles(task!.id, { status: 'completed', resultPayload: TEST_RESULT_PAYLOAD }),
       ).toBe(true)
-      const { purgeOldTasks } = await import('../../db/maintenance')
+      const { purgeOldTasks } = await import('../../lib/maintenance')
       await purgeOldTasks(-1)
       expect(await selectTestTasks(db).where(eq(schema.tasks.id, task!.id))).toHaveLength(1)
     } finally {

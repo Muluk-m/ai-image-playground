@@ -1,5 +1,5 @@
-import { useStore } from '../store'
 import type { MaskEditorSession } from '../types'
+import { getAppStorePort } from './appStorePort'
 import { replaceMaskTargetImage } from './maskPreprocess'
 
 /**
@@ -8,15 +8,15 @@ import { replaceMaskTargetImage } from './maskPreprocess'
  * 能拿同一台编辑器把遮罩存进自己的草稿。
  */
 export function composerMaskSession(imageId: string): MaskEditorSession {
-  const { maskDraft } = useStore.getState()
+  const { maskDraft } = getAppStorePort().getState()
   const existing = maskDraft?.targetImageId === imageId ? maskDraft.maskDataUrl : null
   return {
     maskDataUrl: existing,
     keepSemantics: false,
     // 还没画过就没什么可移除的，按钮也不该出现。
-    ...(existing ? { onRemove: () => useStore.getState().clearMaskDraft() } : {}),
+    ...(existing ? { onRemove: () => getAppStorePort().getState().clearMaskDraft() } : {}),
     onSave: ({ maskDataUrl, targetImageId, targetDataUrl }) => {
-      const store = useStore.getState()
+      const store = getAppStorePort().getState()
       store.replaceInputImages(
         replaceMaskTargetImage(store.inputImages, imageId, {
           id: targetImageId,

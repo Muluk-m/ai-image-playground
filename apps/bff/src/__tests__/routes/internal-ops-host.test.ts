@@ -14,7 +14,7 @@ process.env.INTERNAL_API_TOKEN = 'fixture-service-credential-alpha'
 
 const reader = createDb(databaseUrl)
 const { app } = await import('../../app')
-const { purgeOldHostSamples } = await import('../../db/maintenance')
+const { purgeOldHostSamples } = await import('../../lib/maintenance')
 const { close } = await import('../../db/client')
 
 afterAll(async () => {

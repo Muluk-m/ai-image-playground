@@ -47,7 +47,7 @@ const { scanDueAccounts } = await import('../../../modules/billing/entitlement')
 const { privateTaskHooks } = await import('../../../modules/billing/hooks')
 const { syncModelPricesFromChannels } = await import('../../../modules/billing/pricing')
 const { runTask } = await import('../../../workers/task-runner')
-const { recoverTasksByIds, purgeOldTasks } = await import('../../../db/maintenance')
+const { recoverTasksByIds, purgeOldTasks } = await import('../../../lib/maintenance')
 type TestFetch = NonNullable<Parameters<typeof setUpstreamFetchForTesting>[0]>
 interface BillingLedgerEntry {
   bucket: string
