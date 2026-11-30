@@ -1,6 +1,6 @@
 # 0036：全仓架构降熵、规范化归一与面向多 Agent 并行开发的复杂度治理
 
-日期：2026-11-28。状态：实施中（Wave 1 `#2053`、Wave 2 `#2054`、Wave 3 `#2056` 已合并，Wave 4 已落地）。关联：[ADR 0034](0034-modular-monolith-and-single-repo.md)、[#1848](https://github.com/Muluk-m/ai-image-playground/issues/1848)。
+日期：2026-11-28。状态：实施中（Wave 1 `#2053`、Wave 2 `#2054`、Wave 3 `#2056`、Wave 4 `#2057` 已合并，Wave 5 已落地）。关联：[ADR 0034](0034-modular-monolith-and-single-repo.md)、[#1848](https://github.com/Muluk-m/ai-image-playground/issues/1848)。
 
 ## 背景
 
@@ -53,6 +53,6 @@
 | Wave 1 | `packages/shared` 去环与 `agent.ts` 拆包、`check-arch-boundaries` 扩展至 shared/node-kit/admin/website | 已合并（#2053） |
 | Wave 2 | 移除 BFF 99 个纯重导出壳并归一导入路径，收窄 `LEGACY_AGENT_MIGRATED_SHIMS` 至 4 项并落地 `[legacy-shim]` 棘轮 | 已合并（#2054） |
 | Wave 3 | `db/maintenance.ts` 迁至 `lib/maintenance.ts`（`ALLOWED_DB_TO_OUTSIDE` 12→3）与 `routes/agent.ts` 5 子路由拆解 | 已合并（#2056） |
-| Wave 4 | `apps/web/src` 0 运行时循环依赖（含 26 文件巨型 SCC 彻底消除）与 `checkWebBoundaries` 棘轮（全仓 9 个包/应用 0 环） | 已落地 |
-| Wave 5 | `apps/web/src/store.ts` 按领域拆解 | 待开始 |
+| Wave 4 | `apps/web/src` 0 运行时循环依赖（含 26 文件巨型 SCC 彻底消除）与 `checkWebBoundaries` 棘轮（全仓 9 个包/应用 0 环） | 已合并（#2057） |
+| Wave 5 | `apps/web/src/store.ts`（3,649→62 行）按无环分层拆解为 `apps/web/src/store/*` 8 个领域模块 | 已落地 |
 | Wave 6 | `features/agent/store.ts` 拆解与存量白名单收紧 | 待开始 |

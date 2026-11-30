@@ -1,0 +1,285 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { describeError, i18next, UserFacingError } from '../i18n'
+import { DEFAULT_SETTINGS, mergeImportedSettings } from '../lib/apiProfiles'
+import {
+  clearImages,
+  clearTasks as dbClearTasks,
+  getAllImages,
+  getAllTasks,
+  putImage,
+  putTask,
+} from '../lib/db'
+import { bytesToDataUrl as sharedBytesToDataUrl } from '../lib/imageApiShared'
+import { DEFAULT_PARAMS, type ExportData } from '../types'
+import {
+  cacheImage,
+  cacheThumbnail,
+  clearImageCaches,
+  scheduleThumbnailBackfill,
+} from './imageCache'
+import { useStore } from './state'
+import type { ClearOptions, ExportOptions, ImportOptions } from './types'
+
+/** 清空数据 */
+export async function clearData(options: ClearOptions = { clearConfig: true, clearTasks: true }) {
+  const {
+    setTasks,
+    clearInputImages,
+    clearBatchSharedImages,
+    setBatchZoneNotice,
+    clearMaskDraft,
+    setSettings,
+    setParams,
+    showToast,
+  } = useStore.getState()
+
+  try {
+    if (options.clearTasks) {
+      await dbClearTasks()
+      await clearImages()
+      clearImageCaches()
+      setTasks([])
+      clearInputImages()
+      clearBatchSharedImages()
+      setBatchZoneNotice(null)
+      clearMaskDraft()
+    }
+
+    if (options.clearConfig) {
+      setSettings({ ...DEFAULT_SETTINGS })
+      setParams({ ...DEFAULT_PARAMS })
+    }
+
+    showToast(i18next.t('toast.dataCleared', { ns: 'store' }), 'success')
+  } catch {
+    showToast(i18next.t('common.fallback', { ns: 'errors' }), 'error')
+  }
+}
+
+/** 从 dataUrl 解析出 MIME 扩展名和二进制数据 */
+function dataUrlToBytes(dataUrl: string): { ext: string; bytes: Uint8Array } {
+  const match = dataUrl.match(/^data:image\/(\w+);base64,/)
+  const ext = match?.[1] ?? 'png'
+  const b64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
+  const binary = atob(b64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return { ext, bytes }
+}
+
+/** 将二进制数据还原为 dataUrl。chunked 编码委托 imageApiShared，防大图 stack overflow。 */
+function bytesToDataUrl(bytes: Uint8Array, filePath: string): string {
+  const ext = filePath.split('.').pop()?.toLowerCase() ?? 'png'
+  const mimeMap: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+  }
+  return sharedBytesToDataUrl(bytes, mimeMap[ext] ?? 'image/png')
+}
+
+function formatExportFileTime(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`
+}
+
+
+export async function exportData(
+  options: ExportOptions = { exportConfig: true, exportTasks: true },
+) {
+  try {
+    const tasks = options.exportTasks ? await getAllTasks() : []
+    const images = options.exportTasks ? await getAllImages() : []
+    const { settings } = useStore.getState()
+    const exportedAt = Date.now()
+    const imageCreatedAtFallback = new Map<string, number>()
+
+    if (options.exportTasks) {
+      for (const task of tasks) {
+        for (const id of [
+          ...(task.inputImageIds || []),
+          ...(task.maskImageId ? [task.maskImageId] : []),
+          ...(task.outputImages || []),
+        ]) {
+          const prev = imageCreatedAtFallback.get(id)
+          if (prev == null || task.createdAt < prev) {
+            imageCreatedAtFallback.set(id, task.createdAt)
+          }
+        }
+      }
+    }
+
+    const imageFiles: ExportData['imageFiles'] = {}
+    const thumbnailFiles: NonNullable<ExportData['thumbnailFiles']> = {}
+    const zipFiles: Record<string, Uint8Array | [Uint8Array, { mtime: Date }]> = {}
+
+    if (options.exportTasks) {
+      for (const img of images) {
+        const { ext, bytes } = dataUrlToBytes(img.dataUrl)
+        const path = `images/${img.id}.${ext}`
+        const createdAt = img.createdAt ?? imageCreatedAtFallback.get(img.id) ?? exportedAt
+        imageFiles[img.id] = {
+          path,
+          createdAt,
+          source: img.source,
+          width: img.width,
+          height: img.height,
+        }
+        zipFiles[path] = [bytes, { mtime: new Date(createdAt) }]
+
+        const thumbnail = await getImageThumbnail(img.id)
+        if (thumbnail?.thumbnailDataUrl) {
+          const { ext: thumbnailExt, bytes: thumbnailBytes } = dataUrlToBytes(
+            thumbnail.thumbnailDataUrl,
+          )
+          const thumbnailPath = `thumbnails/${img.id}.${thumbnailExt}`
+          imageFiles[img.id].width = imageFiles[img.id].width ?? thumbnail.width
+          imageFiles[img.id].height = imageFiles[img.id].height ?? thumbnail.height
+          thumbnailFiles[img.id] = {
+            path: thumbnailPath,
+            width: thumbnail.width,
+            height: thumbnail.height,
+            thumbnailVersion: thumbnail.thumbnailVersion,
+          }
+          zipFiles[thumbnailPath] = [thumbnailBytes, { mtime: new Date(createdAt) }]
+          cacheThumbnail(img.id, {
+            dataUrl: thumbnail.thumbnailDataUrl,
+            width: thumbnail.width,
+            height: thumbnail.height,
+            thumbnailVersion: thumbnail.thumbnailVersion,
+          })
+        }
+      }
+    }
+
+    const manifest: ExportData = {
+      version: 3,
+      exportedAt: new Date(exportedAt).toISOString(),
+    }
+
+    if (options.exportConfig) {
+      // 只导出使用习惯。平台渠道由服务端清单注入，不把模型选择写成可导入的密钥配置。
+      const {
+        profiles: _profiles,
+        activeProfileId: _active,
+        ...preferences
+      } = normalizeSettings(settings)
+      manifest.settings = { ...preferences, profiles: [], activeProfileId: '' }
+    }
+    if (options.exportTasks) {
+      manifest.tasks = tasks
+      manifest.imageFiles = imageFiles
+      manifest.thumbnailFiles = thumbnailFiles
+    }
+
+    zipFiles['manifest.json'] = [
+      strToU8(JSON.stringify(manifest, null, 2)),
+      { mtime: new Date(exportedAt) },
+    ]
+
+    const zipped = zipSync(zipFiles, { level: 6 })
+    const blob = new Blob([zipped.buffer as ArrayBuffer], { type: 'application/zip' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `image-playground-${formatExportFileTime(new Date(exportedAt))}.zip`
+    a.click()
+    URL.revokeObjectURL(url)
+    useStore.getState().showToast(i18next.t('toast.exported', { ns: 'store' }), 'success')
+  } catch (e) {
+    useStore
+      .getState()
+      .showToast(
+        i18next.t('toast.exportFailed', { ns: 'store', reason: describeError(e) }),
+        'error',
+      )
+  }
+}
+
+
+export async function importData(
+  file: File,
+  options: ImportOptions = { importConfig: true, importTasks: true },
+): Promise<boolean> {
+  try {
+    const buffer = await file.arrayBuffer()
+    const unzipped = unzipSync(new Uint8Array(buffer))
+
+    const manifestBytes = unzipped['manifest.json']
+    if (!manifestBytes)
+      throw new UserFacingError(i18next.t('error.manifestMissing', { ns: 'store' }))
+
+    const data: ExportData = JSON.parse(strFromU8(manifestBytes))
+
+    const importedImageIds: string[] = []
+    if (options.importTasks && data.tasks && data.imageFiles) {
+      // 还原图片
+      for (const [id, info] of Object.entries(data.imageFiles)) {
+        const bytes = unzipped[info.path]
+        if (!bytes) continue
+        const dataUrl = bytesToDataUrl(bytes, info.path)
+        await putImage({
+          id,
+          dataUrl,
+          createdAt: info.createdAt,
+          source: info.source,
+          width: info.width,
+          height: info.height,
+        })
+        cacheImage(id, dataUrl)
+        importedImageIds.push(id)
+      }
+
+      for (const [id, info] of Object.entries(data.thumbnailFiles ?? {})) {
+        const bytes = unzipped[info.path]
+        if (!bytes) continue
+        const thumbnailDataUrl = bytesToDataUrl(bytes, info.path)
+        await putImageThumbnail({
+          id,
+          thumbnailDataUrl,
+          width: info.width,
+          height: info.height,
+          thumbnailVersion: info.thumbnailVersion,
+        })
+        cacheThumbnail(id, {
+          dataUrl: thumbnailDataUrl,
+          width: info.width,
+          height: info.height,
+          thumbnailVersion: info.thumbnailVersion,
+        })
+      }
+
+      for (const task of data.tasks) {
+        await putTask(task)
+      }
+
+      const tasks = await getAllTasks()
+      useStore.getState().setTasks(tasks)
+      scheduleThumbnailBackfill(importedImageIds)
+    }
+
+    if (options.importConfig && data.settings) {
+      const state = useStore.getState()
+      state.setSettings(mergeImportedSettings(state.settings, data.settings))
+    }
+
+    let msg = i18next.t('toast.imported', { ns: 'store' })
+    if (options.importTasks && data.tasks) {
+      msg = i18next.t('toast.importedTasks', { ns: 'store', count: data.tasks.length })
+    } else if (options.importConfig && data.settings) {
+      msg = i18next.t('toast.importedConfig', { ns: 'store' })
+    }
+
+    useStore.getState().showToast(msg, 'success')
+    return true
+  } catch (e) {
+    useStore
+      .getState()
+      .showToast(
+        i18next.t('toast.importFailed', { ns: 'store', reason: describeError(e) }),
+        'error',
+      )
+    return false
+  }
+}
