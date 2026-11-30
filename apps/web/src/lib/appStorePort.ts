@@ -1,4 +1,5 @@
 import type { AppSettings, InputImage, MaskDraft, TaskParams } from '../types'
+import type { AppMode } from './appPaths'
 import type { PlatformGenerationRow } from './platformGenerations'
 
 export type AppToastType = 'info' | 'success' | 'error'
@@ -9,14 +10,14 @@ export type AppToastType = 'info' | 'success' | 'error'
  * 避免底层 `lib/*` 反向依赖 `store.ts` 或 `features/*` 形成循环依赖。
  */
 export interface AppStoreStatePort {
-  readonly appMode: string
+  readonly appMode: AppMode
   readonly createTarget: string
   readonly settings: AppSettings
   readonly inputImages: InputImage[]
   readonly maskDraft: MaskDraft | null
   readonly platformGenerations: PlatformGenerationRow[]
   showToast: (message: string, type?: AppToastType) => void
-  setAppMode: (mode: 'image' | 'video' | 'canvas' | 'explore' | 'assets' | 'tools') => void
+  setAppMode: (mode: AppMode) => void
   setSettings: (settings: Partial<AppSettings>) => void
   setParams: (params: Partial<TaskParams>) => void
   replaceInputImages: (
@@ -64,7 +65,7 @@ export interface CanvasWorkspaceProvider {
 let registeredStorePort: AppStorePort | null = null
 let registeredCanvasProvider: CanvasWorkspaceProvider | null = null
 
-export function registerAppStorePort(port: AppStorePort): void {
+export function registerAppStorePort(port: AppStorePort | null): void {
   registeredStorePort = port
 }
 
@@ -80,7 +81,7 @@ export function showAppToast(message: string, type: AppToastType = 'info'): void
   registeredStorePort?.getState().showToast(message, type)
 }
 
-export function registerCanvasWorkspaceProvider(provider: CanvasWorkspaceProvider): void {
+export function registerCanvasWorkspaceProvider(provider: CanvasWorkspaceProvider | null): void {
   registeredCanvasProvider = provider
 }
 

@@ -18,7 +18,13 @@ import {
   normalizeSettings,
   validateClientProfile,
 } from './lib/apiProfiles'
-import { isChangelogPath, isCliConnectPath, pathAppMode } from './lib/appPaths'
+import {
+  APP_MODES,
+  type AppMode,
+  isChangelogPath,
+  isCliConnectPath,
+  pathAppMode,
+} from './lib/appPaths'
 import { registerAppStorePort } from './lib/appStorePort'
 import { accountScope, STORE_PERSIST_KEY, scopedLocalStorage } from './lib/authScope'
 import {
@@ -456,9 +462,7 @@ function orderImagesWithMaskFirst(
   return next
 }
 
-/** 一级入口四个：创作、探索、项目、资产。画布是项目的实例，不是导航项。 */
-export const APP_MODES = ['image', 'canvas', 'explore', 'library', 'tools'] as const
-export type AppMode = (typeof APP_MODES)[number]
+export { APP_MODES, type AppMode }
 
 /**
  * 取值时才翻译：模块加载那一刻语言可能还没切完，而写死的字面量在切换后也不会跟着变。

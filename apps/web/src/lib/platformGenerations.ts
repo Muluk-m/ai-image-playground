@@ -227,7 +227,9 @@ export async function dropPlatformGenerationOutput(id: string, position: number)
 }
 
 export function isPlatformGeneration(id: string): boolean {
-  return getAppStorePort().getState().platformGenerations.some((row) => row.id === id)
+  return getAppStorePort()
+    .getState()
+    .platformGenerations.some((row) => row.id === id)
 }
 
 /**
@@ -310,7 +312,9 @@ async function pollPlatformGeneration(id: string): Promise<void> {
     await new Promise((resolve) =>
       setTimeout(resolve, POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]),
     )
-    const row = getAppStorePort().getState().platformGenerations.find((item) => item.id === id)
+    const row = getAppStorePort()
+      .getState()
+      .platformGenerations.find((item) => item.id === id)
     // 记录被删了，或者列表刷新 / 展开详情已经替它收过尾：这一轮就不用读了。
     if (!row || statusFromGeneration(row.record.status) !== 'running') return
     // 读不到（离线、5xx、临时 404）不算结论，下一轮再来。

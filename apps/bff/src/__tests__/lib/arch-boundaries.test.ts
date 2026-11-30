@@ -89,12 +89,12 @@ describe('check-arch-boundaries', () => {
     ).toBe(true)
 
     const staleViolations = await checkWebBoundaries(dir, { checkStaleAllowlist: true })
-    expect(staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_FEATURES:'))).toBe(
-      true,
-    )
-    expect(staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_STORE:'))).toBe(
-      true,
-    )
+    expect(
+      staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_FEATURES:')),
+    ).toBe(true)
+    expect(
+      staleViolations.some((v) => v.includes('[stale-allowlist] ALLOWED_WEB_LIB_TO_STORE:')),
+    ).toBe(true)
   })
 
   it('detects runtime cycles routed through root path aliases only when rootAlias is explicitly configured', async () => {

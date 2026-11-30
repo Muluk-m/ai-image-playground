@@ -1,3 +1,7 @@
+/** 一级入口四个：创作、探索、项目、资产。画布是项目的实例，不是导航项。 */
+export const APP_MODES = ['image', 'canvas', 'explore', 'library', 'tools'] as const
+export type AppMode = (typeof APP_MODES)[number]
+
 /** 除画布外每个入口的地址。画布用项目地址 `/p/<项目>`，没有项目时是 `/`。 */
 export const APP_MODE_PATHS = {
   image: '/image',
