@@ -27,9 +27,10 @@ vi.mock('../../../../lib/channels/queueClient', async (importOriginal) => ({
   submitVideoRequest: mocks.submitVideoRequest,
   awaitQueueOutputs: mocks.awaitQueueOutputs,
 }))
+const EMPTY_CHANNELS: never[] = []
 vi.mock('../../../../lib/channels/channelStore', () => ({
   getStoredChannel: (id: string) => ({ id, kind: 'openai-queue' }),
-  getStoredChannels: () => [],
+  getStoredChannels: () => EMPTY_CHANNELS,
   setChannels: () => {},
   channelsSettled: () => true,
   resetChannelCatalog: () => {},

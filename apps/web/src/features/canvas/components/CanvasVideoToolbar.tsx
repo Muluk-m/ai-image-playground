@@ -2,6 +2,7 @@ import type { VideoDeriveMode } from '@image-playground/shared'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
+import { getStoredChannels, subscribeChannels } from '../../../lib/channels/channelStore'
 import { isVideoModeAvailable, videoModelOptions } from '../../../lib/channels/videoChannels'
 import { useStore } from '../../../store'
 import DeriveVideoPopover from '../../video/components/DeriveVideoPopover'
@@ -37,6 +38,7 @@ const TOOLBAR_OFFSET = 44
 export default function CanvasVideoToolbar({ editor }: { editor: CanvasEditor }) {
   const { t } = useTranslation('canvas')
   useSyncExternalStore(editor.doc.subscribe, () => editor.doc.version)
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const [derive, setDerive] = useState<{
     node: CanvasVideoNode
     mode: VideoDeriveMode

@@ -438,8 +438,12 @@ export class CloudNodeProjectSession {
       })
       this.projectToEditor()
       if (this.remoteDeleted) this.status('deleted')
-      else if (this.deferredCreate) this.status('saved')
-      else this.start()
+      else if (this.deferredCreate) {
+        // 延迟上云阶段也监听联网事件，确保断网编辑后再联网能自动补建并同步。
+        window.removeEventListener('online', this.resume)
+        window.addEventListener('online', this.resume)
+        this.status('saved')
+      } else this.start()
     } catch (error) {
       this.stopUploadConflicts?.()
       this.stopUploadConflicts = undefined
@@ -523,8 +527,19 @@ export class CloudNodeProjectSession {
     window.addEventListener('online', this.resume)
     this.connect()
   }
+  private hasDeferredPendingWork(): boolean {
+    return (
+      this.deferredCreate &&
+      !this.quotaBlocked &&
+      (this.editVersion > 0 || Boolean(this.project.cloud?.nameDirty))
+    )
+  }
   private resume = () => {
     this.retries = 0
+    if (this.deferredCreate) {
+      if (this.hasDeferredPendingWork() && this.sameAccount()) this.requestSync()
+      return
+    }
     // 断网导致后台上传失败停下的：网络恢复时重新传一次（每次恢复在线只试一轮，不会循环重试）。
     // 换了账号的不传，send 里的 current() 也会拦下已关闭的会话。
     if (this.failedUploadVersion !== undefined && this.sameAccount()) {
@@ -1321,6 +1336,11 @@ export class CloudNodeProjectSession {
           this.rejectWaits(error)
           return
         }
+        if (this.deferredCreate && navigator.onLine === false) {
+          this.status('offline')
+          this.rejectWaits(error)
+          return
+        }
         this.status('media-local')
         this.rejectWaits(error)
       })
@@ -1386,7 +1406,10 @@ export class CloudNodeProjectSession {
   refresh = async (_force = false) => {
     await this.load()
     this.current()
-    if (this.deferredCreate) return
+    if (this.deferredCreate) {
+      if (this.hasDeferredPendingWork() && navigator.onLine !== false) this.requestSync()
+      return
+    }
     const response = await authenticatedBffFetch(
       `${bffBaseUrl()}/api/projects/${this.project.id}/canvas`,
       {

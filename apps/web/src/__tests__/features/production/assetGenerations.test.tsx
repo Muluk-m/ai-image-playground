@@ -16,8 +16,9 @@ vi.mock('../../../features/production/components/ProductionGenerations', () => (
     return null
   },
 }))
+const MOCK_CHANNELS = [{ models: [{ id: 'image-model' }] }]
 vi.mock('../../../lib/channels/channelStore', () => ({
-  getStoredChannels: () => [{ models: [{ id: 'image-model' }] }],
+  getStoredChannels: () => MOCK_CHANNELS,
   getStoredChannel: () => undefined,
   setChannels: () => {},
   channelsSettled: () => true,
