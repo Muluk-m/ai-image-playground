@@ -1193,6 +1193,17 @@ export class CloudNodeProjectSession {
     return (this.materializing ??= (async () => {
       this.current()
       if (!this.canvas) throw new Error('canvas_not_ready')
+      // 复用空项目时 projectStore.update 可能更新了 experience / sourceProjectId / name，落云端前同步最新元数据。
+      const latest = await projectRepository.get(this.project.id)
+      this.current()
+      if (latest) {
+        this.project = { ...this.project, ...latest }
+        this.identity = {
+          ...this.identity,
+          ...(latest.experience ? { experience: latest.experience } : {}),
+          ...(latest.sourceProjectId ? { sourceProjectId: latest.sourceProjectId } : {}),
+        }
+      }
       const nameAtCreate = this.project.name
       try {
         await putCloudProject(

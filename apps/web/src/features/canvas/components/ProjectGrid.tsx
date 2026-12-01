@@ -93,8 +93,13 @@ export default function ProjectGrid({
   const selecting = allowBulk && (selectingMode || activeSelectedIds.length > 0)
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id))
   const quotaLimit = cloudTotals?.limit ?? 0
-  const showQuotaBadge = showFilter && quotaLimit > 0 && counts.all >= Math.floor(quotaLimit * 0.8)
-  const quotaFull = quotaLimit > 0 && counts.all >= quotaLimit
+  const serverProjectCount = cloudTotals?.all ?? 0
+  const showQuotaBadge =
+    showFilter &&
+    cloudTotals !== null &&
+    quotaLimit > 0 &&
+    serverProjectCount >= Math.floor(quotaLimit * 0.8)
+  const quotaFull = quotaLimit > 0 && serverProjectCount >= quotaLimit
 
   const clearSelection = () => {
     setSelectedIds([])
@@ -134,24 +139,27 @@ export default function ProjectGrid({
           try {
             const result = await useAgentStore.getState().deleteProjects(targets)
             const deleted = new Set(result.deletedIds)
-            setSelectedIds((prev) => prev.filter((id) => !deleted.has(id)))
             if (result.deletedIds.length && !result.busyIds.length && !result.failedIds.length) {
+              setSelectedIds([])
               setSelectingMode(false)
               useStore
                 .getState()
                 .showToast(t('grid.bulkDeleteDone', { count: result.deletedIds.length }), 'success')
-            } else if (result.deletedIds.length) {
-              useStore.getState().showToast(
-                t('grid.bulkDeletePartial', {
-                  deleted: result.deletedIds.length,
-                  skipped: result.busyIds.length + result.failedIds.length,
-                }),
-                'error',
-              )
-            } else if (result.busyIds.length) {
-              useStore.getState().showToast(t('grid.bulkDeleteBusy'), 'error')
             } else {
-              useStore.getState().showToast(t('grid.bulkDeleteFailed'), 'error')
+              setSelectedIds((prev) => prev.filter((id) => !deleted.has(id)))
+              if (result.deletedIds.length) {
+                useStore.getState().showToast(
+                  t('grid.bulkDeletePartial', {
+                    deleted: result.deletedIds.length,
+                    skipped: result.busyIds.length + result.failedIds.length,
+                  }),
+                  'error',
+                )
+              } else if (result.busyIds.length) {
+                useStore.getState().showToast(t('grid.bulkDeleteBusy'), 'error')
+              } else {
+                useStore.getState().showToast(t('grid.bulkDeleteFailed'), 'error')
+              }
             }
           } finally {
             setBulkDeleting(false)
@@ -225,7 +233,7 @@ export default function ProjectGrid({
                   : 'border-warning/40 bg-warning/10 text-warning',
               )}
             >
-              {t('grid.quotaBadge', { count: counts.all, limit: quotaLimit })}
+              {t('grid.quotaBadge', { count: serverProjectCount, limit: quotaLimit })}
             </span>
           )}
           {allowBulk && visible.length > 0 && (

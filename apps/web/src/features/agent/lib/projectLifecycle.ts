@@ -131,8 +131,9 @@ export async function deleteProject(
   if (!(await saveCurrentProject(panel.conversationId)).ok)
     return { ok: false, reason: 'save_failed' }
   try {
-    // 画布那边只会抛，这里是把它翻成判别值的唯一一处；同样只停在 `prepareCanvasRemoval` 这一层。
-    await prepareCanvasRemoval(project.sceneKey)
+    // 画布那边只会抛，这里是把它翻成判别值的唯一一处；云端项目（含 revision === 0）只检查已打开工作区，避免删前误上云。
+    if (project.cloud) await prepareOpenCanvasRemoval(project.sceneKey)
+    else await prepareCanvasRemoval(project.sceneKey)
     if (project.cloud && project.cloud.revision > 0) {
       if (!isCurrent()) return { ok: false, reason: 'failed' }
       await deleteCloudProject(project.id)
@@ -212,7 +213,8 @@ export async function deleteProjects(
       }
     } else {
       try {
-        await prepareCanvasRemoval(project.sceneKey)
+        if (project.cloud) await prepareOpenCanvasRemoval(project.sceneKey)
+        else await prepareCanvasRemoval(project.sceneKey)
         localReady.push(project)
       } catch (error) {
         if (failureReason(error) === 'busy') busyIds.push(project.id)
@@ -221,7 +223,7 @@ export async function deleteProjects(
     }
   }
 
-  let activeDeleted = false
+  let activeReplaced = false
   if (cloudReady.length) {
     const byId = new Map(cloudReady.map((one) => [one.id, one]))
     for (let i = 0; i < cloudReady.length; i += PROJECT_BATCH_DELETE_MAX) {
@@ -235,11 +237,16 @@ export async function deleteProjects(
         if (!isCurrent()) break
         const confirmed = [...result.deletedIds, ...result.notFoundIds]
         if (confirmed.length) await useCanvasProjectStore.getState().markDeleted(confirmed)
+        if (!isCurrent()) break
+        if (!activeReplaced && activeId && confirmed.includes(activeId)) {
+          await panel.replaceCurrent()
+          activeReplaced = true
+        }
+        if (!isCurrent()) break
         for (const id of confirmed) {
           const project = byId.get(id)
           if (!project) continue
           deletedIds.push(id)
-          if (id === activeId) activeDeleted = true
           forgetCanvasWorkspace(project.sceneKey)
           panel.forgetConversation(project.conversationId)
           if (project.conversationId) await conversationCache(project.conversationId).remove()
@@ -261,7 +268,11 @@ export async function deleteProjects(
         busyIds.push(project.id)
         continue
       }
-      if (project.id === activeId) activeDeleted = true
+      // 先让新项目顶上再删除当前项目与销毁旧工作区，避免丢失当前入口类型或 flush 已销毁工作区。
+      if (!activeReplaced && project.id === activeId) {
+        await panel.replaceCurrent()
+        activeReplaced = true
+      }
       await removeProjectDraft(project.id, project.conversationId)
       await useCanvasProjectStore.getState().remove(project.id)
       forgetCanvasWorkspace(project.sceneKey)
@@ -274,7 +285,6 @@ export async function deleteProjects(
     }
   }
 
-  if (activeDeleted && isCurrent()) await panel.replaceCurrent()
   return { deletedIds, busyIds, failedIds }
 }
 

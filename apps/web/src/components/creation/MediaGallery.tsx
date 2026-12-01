@@ -103,19 +103,28 @@ export function ProjectCardSurface({
           <p>{date}</p>
         </div>
       </Button>
-      {onToggleSelect && (
-        <Button
-          variant="secondary"
-          type="button"
-          className="creation-project-select"
-          disabled={disabled}
-          aria-label={selectAriaLabel}
-          aria-pressed={selected}
-          onClick={onToggleSelect}
-        >
-          {selected && <Icon name="check" size="xs" />}
-        </Button>
-      )}
+      {onToggleSelect &&
+        (selecting ? (
+          <span
+            aria-hidden="true"
+            className="creation-project-select pointer-events-none inline-flex items-center justify-center"
+          >
+            {selected && <Icon name="check" size="xs" />}
+          </span>
+        ) : (
+          <Button
+            variant="secondary"
+            type="button"
+            autoTooltip={false}
+            className="creation-project-select"
+            disabled={disabled}
+            aria-label={selectAriaLabel}
+            aria-pressed={selected}
+            onClick={onToggleSelect}
+          >
+            {selected && <Icon name="check" size="xs" />}
+          </Button>
+        ))}
       {!selecting && menu}
     </article>
   )

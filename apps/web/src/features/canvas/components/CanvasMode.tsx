@@ -455,7 +455,6 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
   )
   const cloudSync = useSyncExternalStore(subscribeCloud, readCloudSnapshot)
   const cloudTotals = useCanvasProjectStore((state) => state.cloudTotals)
-  const projectDeletedSeq = useCanvasProjectStore((state) => state.projectDeletedSeq)
   const loadQuotaExceeded = loadFailed && loadErrorCode === 'project_quota_exceeded'
   const syncQuotaExceeded =
     !loadFailed &&
@@ -470,16 +469,6 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
   useEffect(() => {
     if (syncQuotaExceeded) setQuotaDismissed(false)
   }, [syncQuotaExceeded, workspace])
-  const lastDeletedSeq = useRef(projectDeletedSeq)
-  useEffect(() => {
-    if (projectDeletedSeq === lastDeletedSeq.current) return
-    lastDeletedSeq.current = projectDeletedSeq
-    if (loadQuotaExceeded) {
-      workspace.retryLoad()
-    } else if (syncQuotaExceeded && workspace.cloud) {
-      void workspace.cloud.sync().catch(() => {})
-    }
-  }, [projectDeletedSeq, loadQuotaExceeded, syncQuotaExceeded, workspace])
   const showRestoreMark = useHeldLoading(loading && !loadFailed)
   useEffect(() => {
     if (!import.meta.env.DEV) return
