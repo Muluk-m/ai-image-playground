@@ -3,7 +3,7 @@ set -eu
 
 # Builds and signs the Muvloom Android TWA APK, verifies its signature,
 # asset_statements JSON, and Digital Asset Links fingerprint consistency,
-# then writes both the APK and release metadata to apps/web/public/downloads/.
+# then atomically writes the APK and release metadata to apps/web/public/downloads/.
 #
 # Signing credentials live outside the repository:
 #   $XDG_CONFIG_HOME/ai-image-playground/android/signing.env
@@ -56,26 +56,75 @@ fi
 export ANDROID_HOME
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
+pick_latest_tool() {
+  tool_name=$1
+  BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools" TOOL_NAME="$tool_name" node -e '
+    const fs = require("node:fs")
+    const path = require("node:path")
+    const root = process.env.BUILD_TOOLS_DIR
+    const tool = process.env.TOOL_NAME
+    if (!fs.existsSync(root)) process.exit(0)
+    const parseVer = (name) => name.split(/[^0-9]+/).filter(Boolean).map((n) => Number.parseInt(n, 10))
+    const cmp = (a, b) => {
+      const va = parseVer(a)
+      const vb = parseVer(b)
+      const len = Math.max(va.length, vb.length)
+      for (let i = 0; i < len; i += 1) {
+        const diff = (va[i] || 0) - (vb[i] || 0)
+        if (diff !== 0) return diff
+      }
+      return a.localeCompare(b)
+    }
+    const dirs = fs.readdirSync(root).sort(cmp).reverse()
+    for (const dir of dirs) {
+      const candidate = path.join(root, dir, tool)
+      if (fs.existsSync(candidate)) {
+        process.stdout.write(candidate)
+        process.exit(0)
+      }
+    }
+  '
+}
+
 gradle_bin=${GRADLE_BIN:-}
 if [ -z "$gradle_bin" ]; then
-  if command -v gradle >/dev/null 2>&1; then
+  if [ -x "$twa_dir/gradlew" ]; then
+    gradle_bin="$twa_dir/gradlew"
+  elif command -v gradle >/dev/null 2>&1; then
     gradle_bin=$(command -v gradle)
   else
     gradle_bin=$(find "$HOME/.gradle/wrapper/dists" -path '*/bin/gradle' \( -type f -o -type l \) 2>/dev/null | sort | tail -n 1 || true)
   fi
 fi
 if [ -z "$gradle_bin" ] || [ ! -x "$gradle_bin" ]; then
-  echo "Gradle binary not found. Install gradle or set GRADLE_BIN." >&2
+  echo "Gradle binary not found. Install gradle >= 8.9 or set GRADLE_BIN." >&2
   exit 1
 fi
 
-apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner \( -type f -o -type l \) 2>/dev/null | sort | tail -n 1 || true)
+# Verify Gradle version compatibility with AGP 8.7.3 (requires Gradle >= 8.9).
+"$gradle_bin" --no-daemon --version | node -e '
+  const fs = require("node:fs")
+  const text = fs.readFileSync(0, "utf8")
+  const match = text.match(/Gradle\s+(\d+)\.(\d+)/)
+  if (!match) {
+    console.error("Unable to parse Gradle version from --version output.")
+    process.exit(1)
+  }
+  const major = Number.parseInt(match[1], 10)
+  const minor = Number.parseInt(match[2], 10)
+  if (major < 8 || (major === 8 && minor < 9)) {
+    console.error("Gradle " + major + "." + minor + " is too old for AGP 8.7.3 (require >= 8.9).")
+    process.exit(1)
+  }
+'
+
+apksigner=$(pick_latest_tool apksigner)
 if [ -z "$apksigner" ] || [ ! -x "$apksigner" ]; then
   echo "apksigner not found under $ANDROID_HOME/build-tools; refusing to ship unverified APK." >&2
   exit 1
 fi
 
-aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 \( -type f -o -type l \) 2>/dev/null | sort | tail -n 1 || true)
+aapt2=$(pick_latest_tool aapt2)
 if [ -z "$aapt2" ] || [ ! -x "$aapt2" ]; then
   echo "aapt2 not found under $ANDROID_HOME/build-tools; refusing to ship unverified APK." >&2
   exit 1
@@ -135,11 +184,12 @@ ASSETLINKS_FILE="$assetlinks_file" CERT_COLON="$cert_colon" node -e '
   const statements = JSON.parse(fs.readFileSync(file, "utf8"))
   const matched = Array.isArray(statements) && statements.some((entry) => {
     const rels = entry && Array.isArray(entry.relation) ? entry.relation : []
-    const target = entry && typeof entry.target === "object" ? entry.target : null
+    const target = entry && entry.target && typeof entry.target === "object" ? entry.target : null
     const fps = target && Array.isArray(target.sha256_cert_fingerprints)
       ? target.sha256_cert_fingerprints.map((s) => String(s).toUpperCase())
       : []
     return (
+      target !== null &&
       rels.includes("delegate_permission/common.handle_all_urls") &&
       target.namespace === "android_app" &&
       target.package_name === "online.muvloom.app" &&
@@ -153,15 +203,17 @@ ASSETLINKS_FILE="$assetlinks_file" CERT_COLON="$cert_colon" node -e '
 '
 
 # 2. Verify string/asset_statements inside the compiled APK is valid JSON pointing at muvloom.online.
-res_dump=$("$aapt2" dump resources "$apk_src")
-RES_DUMP="$res_dump" node -e '
-  const dump = process.env.RES_DUMP || ""
-  const match = dump.match(/string\/asset_statements[^\n]*\n\s*\(\)\s+"(.+)"\s*$/m)
+# Pipe via stdin to avoid execve E2BIG on large resource dumps, and accept any aapt2 value tag
+# such as () or (string8) / (string16).
+"$aapt2" dump resources "$apk_src" | node -e '
+  const fs = require("node:fs")
+  const dump = fs.readFileSync(0, "utf8")
+  const match = dump.match(/string\/asset_statements[^\n]*\n\s*(?:\([^)]*\)\s*)+"(.*)"\s*$/m)
   if (!match) {
     console.error("Could not find string/asset_statements in compiled APK resources.")
     process.exit(1)
   }
-  const raw = match[1].replace(/\\"/g, "\"")
+  const raw = match[1].includes("\\\"") ? match[1].replace(/\\"/g, "\"") : match[1]
   const parsed = JSON.parse(raw)
   if (!Array.isArray(parsed) || parsed[0]?.target?.site !== "https://muvloom.online") {
     console.error("Invalid asset_statements JSON in APK:", raw)
@@ -179,8 +231,7 @@ size_bytes=$(wc -c < "$apk_src" | tr -d ' ')
 filename="muvloom-android-v${version_name}.apk"
 mkdir -p "$out_dir"
 
-# Keep the immediately preceding release APK (if any) so cached download pages do not 404
-# across a version bump; prune only older versions beyond current + previous.
+# Read previous release filename before atomic replacement so cached pages keep working.
 prev_filename=""
 if [ -f "$out_dir/android.json" ]; then
   prev_filename=$(META_FILE="$out_dir/android.json" node -e '
@@ -194,17 +245,14 @@ if [ -f "$out_dir/android.json" ]; then
   ')
 fi
 
-cp "$apk_src" "$out_dir/$filename"
-for existing in "$out_dir"/muvloom-android-v*.apk; do
-  [ -e "$existing" ] || continue
-  base=$(basename -- "$existing")
-  if [ "$base" != "$filename" ] && [ "$base" != "$prev_filename" ]; then
-    rm -f "$existing"
-  fi
-done
+# Atomically stage APK and metadata in $out_dir, then rename into place before pruning old APKs.
+tmp_apk="$out_dir/.tmp-${filename}.$$"
+tmp_meta="$out_dir/.tmp-android.json.$$"
+trap 'rm -f "$tmp_apk" "$tmp_meta"' EXIT
 
+cp "$apk_src" "$tmp_apk"
 updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-OUT_META="$out_dir/android.json" \
+OUT_META="$tmp_meta" \
   META_VERSION="$version_name" \
   META_VERSION_CODE="$version_code" \
   META_FILENAME="$filename" \
@@ -226,5 +274,17 @@ OUT_META="$out_dir/android.json" \
     }
     fs.writeFileSync(process.env.OUT_META, JSON.stringify(payload, null, 2) + "\n", "utf8")
   '
+
+mv -f "$tmp_apk" "$out_dir/$filename"
+mv -f "$tmp_meta" "$out_dir/android.json"
+trap - EXIT
+
+for existing in "$out_dir"/muvloom-android-v*.apk; do
+  [ -e "$existing" ] || continue
+  base=$(basename -- "$existing")
+  if [ "$base" != "$filename" ] && [ "$base" != "$prev_filename" ]; then
+    rm -f "$existing"
+  fi
+done
 
 echo "Built and verified $out_dir/$filename (${size_bytes} bytes, sha256=${sha256}, cert=${cert_colon})"
