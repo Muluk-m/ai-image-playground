@@ -153,7 +153,12 @@
   },
   "loadError": {
     "message": "画布读取失败，原内容已保留，请重试。",
-    "retry": "重新读取"
+    "retry": "重新读取",
+    "quotaTitle": "项目数量已达上限",
+    "quotaTitleWithCount": "项目数量已达上限（{{count}} / {{limit}}）",
+    "quotaLocalKept": "当前内容已保留在本地，清理旧项目后将自动继续保存。",
+    "quotaManage": "管理项目",
+    "quotaDismiss": "关闭提示"
   },
   "loading": {
     "restoring": "正在恢复画布…"
@@ -223,7 +228,22 @@
     "noMatch": "没有找到匹配的项目",
     "renameTitle": "重命名项目",
     "renamePlaceholder": "给项目起个名字",
-    "renameFailed": "项目名称保存失败，请重试。"
+    "renameFailed": "项目名称保存失败，请重试。",
+    "quotaBadge": "{{count}} / {{limit}}",
+    "bulkManage": "批量管理",
+    "bulkDone": "完成",
+    "bulkCancel": "退出选择",
+    "bulkSelected": "已选 {{count}} 项",
+    "bulkSelectAll": "全选当前",
+    "bulkDeselectAll": "取消全选",
+    "bulkDelete": "删除",
+    "bulkSelectAria": "选择项目 {{name}}",
+    "bulkDeleteTitle": "删除所选项目",
+    "bulkDeleteMessage": "将选中的 {{count}} 个项目移到回收站？可在回收期内恢复。",
+    "bulkDeleteDone": "已将 {{count}} 个项目移至回收站",
+    "bulkDeletePartial": "已移至回收站 {{deleted}} 个，跳过 {{skipped}} 个",
+    "bulkDeleteBusy": "所选项目正在运行，请结束后再试。",
+    "bulkDeleteFailed": "批量删除失败，请重试。"
   },
   "imageName": {
     "video": "视频",

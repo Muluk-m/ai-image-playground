@@ -1,5 +1,6 @@
 import {
   isProjectWrite,
+  PROJECT_BATCH_DELETE_MAX,
   PROJECT_DOCUMENT_MAX_BYTES,
   PROJECT_PAGE_MAX_SIZE,
   PROJECT_PAGE_SIZE,
@@ -15,6 +16,7 @@ import {
   listRecycledProjects,
   readProject,
   recycleProject,
+  recycleProjectsBatch,
   writeProject,
 } from '../lib/projects'
 import { resolveAuthUser } from '../lib/user-auth'
@@ -100,6 +102,14 @@ export const projectRoutes = new Elysia()
       }),
     },
   )
+  .post(
+    '/api/projects/batch-delete',
+    async ({ authUser, body, status }) => {
+      if (!authUser) return status(401, { error: 'unauthorized' })
+      return recycleProjectsBatch(authUser.id, body.ids)
+    },
+    { body: t.Object({ ids: t.Array(id, { minItems: 1, maxItems: PROJECT_BATCH_DELETE_MAX }) }) },
+  )
   .delete(
     '/api/projects/:id',
     async ({ authUser, params, status }) => {
@@ -114,7 +124,12 @@ export const projectRoutes = new Elysia()
     async ({ authUser, params, status }) => {
       if (!authUser) return status(401, { error: 'unauthorized' })
       const result = await recycleProject(authUser.id, params.id, true)
-      return result.ok ? result : status(result.status, { error: result.error })
+      return result.ok
+        ? result
+        : status(result.status, {
+            error: result.error,
+            ...('count' in result ? { count: result.count, limit: result.limit } : {}),
+          })
     },
     { params: t.Object({ id }) },
   )
@@ -167,6 +182,7 @@ export const projectRoutes = new Elysia()
         : status(result.status, {
             error: result.error,
             ...('revision' in result ? { revision: result.revision } : {}),
+            ...('count' in result ? { count: result.count, limit: result.limit } : {}),
           })
     },
     { params: t.Object({ id }), parse: 'none' },

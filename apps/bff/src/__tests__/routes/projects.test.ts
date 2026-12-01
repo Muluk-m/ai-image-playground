@@ -10,6 +10,7 @@ process.env.DATABASE_URL = await resetTestDatabase('bff_cloud_projects')
 process.env.OPERATOR_CONFIG_FILE = resolve(import.meta.dir, '../projects-operator-config.json')
 
 const { app } = await import('../../app')
+const { config } = await import('../../config')
 const { close, db, schema } = await import('../../db/client')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 
@@ -494,7 +495,7 @@ it('按最近更新翻页：复合游标不重不漏，第一页带总数与增�
     .map((one) => one.id)
 
   const first = await (await request('?order=recent&limit=1', deviceB)).json()
-  expect(first.totals).toEqual({ all: 3, chat: 2 })
+  expect(first.totals).toEqual({ all: 3, chat: 2, limit: 3 })
   expect(first.deletedIds).toEqual([])
   expect(typeof first.deletedThrough).toBe('number')
   const seen = first.projects.map((one: { id: string }) => one.id)
@@ -524,7 +525,7 @@ it('按最近更新翻页：复合游标不重不漏，第一页带总数与增�
   expect((await remove(ids[0]!)).status).toBe(200)
   const all = await (await request('?order=recent', deviceB)).json()
   expect(all.deletedIds).toEqual([ids[0]])
-  expect(all.totals).toEqual({ all: 2, chat: 1 })
+  expect(all.totals).toEqual({ all: 2, chat: 1, limit: 3 })
   // 截止时间往回留了余量；把这条删除挪到余量之前，模拟「上次已经下发过」。
   await db
     .update(schema.canvas_projects)
@@ -665,4 +666,114 @@ it('没出图的对话卡带首条消息摘要；只出过视频的对话拿视�
   expect(find(video.id)).not.toHaveProperty('summary')
   expect(find(mixed.id).coverMediaId).toBe('mixed-image')
   expect(find(mixed.id)).not.toHaveProperty('coverIsVideo')
+})
+
+it('sync:user-projects 为 0 时不限制项目数；满额 413 附带当前数量与上限', async () => {
+  const quotas = config.operator.quotas as { 'sync:user-projects': number }
+  const previous = quotas['sync:user-projects']
+  try {
+    for (let i = 0; i < 3; i++) {
+      const created = await request(`/${crypto.randomUUID()}`, deviceA, {
+        requestId: crypto.randomUUID(),
+        baseRevision: 0,
+        name: `p-${i}`,
+        document,
+      })
+      expect(created.status).toBe(200)
+    }
+    const blocked = await request(`/${crypto.randomUUID()}`, deviceA, {
+      requestId: crypto.randomUUID(),
+      baseRevision: 0,
+      name: 'p-blocked',
+      document,
+    })
+    expect(blocked.status).toBe(413)
+    expect(await blocked.json()).toEqual({
+      error: 'project_quota_exceeded',
+      count: 3,
+      limit: 3,
+    })
+
+    quotas['sync:user-projects'] = 0
+    const unlimited = await request(`/${crypto.randomUUID()}`, deviceA, {
+      requestId: crypto.randomUUID(),
+      baseRevision: 0,
+      name: 'p-unlimited',
+      document,
+    })
+    expect(unlimited.status).toBe(200)
+    const page = await (await request('?order=recent', deviceA)).json()
+    expect(page.totals).toEqual({ all: 4, chat: 0, limit: 0 })
+  } finally {
+    quotas['sync:user-projects'] = previous
+  }
+})
+
+it('POST /api/projects/batch-delete 批量移入回收站：跳过运行中、幂等处理已删项并释放额度', async () => {
+  const now = Date.now()
+  const ids = Array.from({ length: 3 }, () => crypto.randomUUID())
+  for (const [n, id] of ids.entries()) {
+    const created = await request(`/${id}`, deviceA, {
+      requestId: crypto.randomUUID(),
+      baseRevision: 0,
+      name: `batch-${n}`,
+      document,
+    })
+    expect(created.status).toBe(200)
+  }
+  const busyConversationId = crypto.randomUUID()
+  await db.insert(schema.agent_conversations).values({
+    id: busyConversationId,
+    user_id: 'project-owner',
+    title: 'busy',
+    created_at: now,
+    updated_at: now,
+  })
+  await db
+    .update(schema.canvas_projects)
+    .set({ conversation_id: busyConversationId })
+    .where(eq(schema.canvas_projects.id, ids[1]!))
+  await db.insert(schema.tasks).values({
+    id: crypto.randomUUID(),
+    kind: 'queue',
+    provider: 'openai-compat',
+    model: 'gpt-image-2',
+    status: 'in_progress',
+    user_id: 'project-owner',
+    agent_conversation_id: busyConversationId,
+    submitted_at: now,
+  })
+
+  const missingId = crypto.randomUUID()
+  const res = await app.handle(
+    new Request('http://localhost/api/projects/batch-delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: deviceA },
+      body: JSON.stringify({ ids: [ids[0], ids[1], ids[2], ids[0], missingId] }),
+    }),
+  )
+  expect(res.status).toBe(200)
+  const body = await res.json()
+  expect(new Set(body.deletedIds)).toEqual(new Set([ids[0], ids[2]]))
+  expect(body.busyIds).toEqual([ids[1]])
+  expect(body.notFoundIds).toEqual([missingId])
+
+  // 重复批量删已删除的项目保持幂等，并立即释放名额允许新建。
+  const replay = await app.handle(
+    new Request('http://localhost/api/projects/batch-delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: deviceA },
+      body: JSON.stringify({ ids: [ids[0]] }),
+    }),
+  )
+  expect(replay.status).toBe(200)
+  expect(await replay.json()).toEqual({ deletedIds: [ids[0]], busyIds: [], notFoundIds: [] })
+
+  const createdAfter = await request(`/${crypto.randomUUID()}`, deviceA, {
+    requestId: crypto.randomUUID(),
+    baseRevision: 0,
+    name: 'after-batch',
+    document,
+  })
+  expect(createdAfter.status).toBe(200)
 })

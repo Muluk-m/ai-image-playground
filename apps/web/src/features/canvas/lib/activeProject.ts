@@ -222,6 +222,13 @@ export async function prepareCanvasRemoval(key: string): Promise<void> {
   if (!(await target.flush())) throw new Error('save_failed')
 }
 
+/** 批量删除云端项目时只检查本标签页已经打开的画布；未打开的云端项目不必为了删除而拉文档和建 WebSocket。 */
+export async function prepareOpenCanvasRemoval(key: string): Promise<void> {
+  ensureCurrentAccount()
+  if (!workspaces.has(key)) return
+  await prepareCanvasRemoval(key)
+}
+
 export function forgetCanvasWorkspace(key: string): void {
   if (workspaces.get(key) === current) {
     clearInterval(refreshTimer)

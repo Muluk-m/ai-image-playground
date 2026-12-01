@@ -27,6 +27,7 @@ function acceptedCopySuffix(suffix: string | undefined): string {
 }
 export const PROJECT_PAGE_SIZE = 30
 export const PROJECT_PAGE_MAX_SIZE = 100
+export const PROJECT_BATCH_DELETE_MAX = 100
 export const PROJECT_DOCUMENT_MAX_BYTES = 512 * 1024
 export const PROJECT_ELEMENT_MAX_COUNT = 1000
 export const PROJECT_RECEIPT_COUNT = 128
@@ -244,10 +245,17 @@ export interface ProjectPage {
   totals?: ProjectTotals
 }
 /** 对话卡摘要的长度上限（字符）。 */
-/** 账号下还在的项目数；`chat` 是对话项目，其余是画布。 */
+/** 账号下还在的项目数；`chat` 是对话项目，其余是画布。`limit` 为服务端项目数上限（0 表示不限制）。 */
 export interface ProjectTotals {
   all: number
   chat: number
+  limit?: number
+}
+
+export interface ProjectBatchDeleteResult {
+  deletedIds: string[]
+  busyIds: string[]
+  notFoundIds: string[]
 }
 
 export const PROJECT_SUMMARY_MAX_LENGTH = 80

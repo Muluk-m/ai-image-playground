@@ -165,7 +165,12 @@
   },
   "loadError": {
     "message": "Could not load the canvas. Your content is kept, please retry.",
-    "retry": "Reload"
+    "retry": "Reload",
+    "quotaTitle": "Project limit reached",
+    "quotaTitleWithCount": "Project limit reached ({{count}} / {{limit}})",
+    "quotaLocalKept": "Your changes are kept locally and will save automatically once you free up space.",
+    "quotaManage": "Manage projects",
+    "quotaDismiss": "Dismiss"
   },
   "loading": {
     "restoring": "Restoring the canvas…"
@@ -235,7 +240,22 @@
     "noMatch": "No matching projects",
     "renameTitle": "Rename project",
     "renamePlaceholder": "Give the project a name",
-    "renameFailed": "Could not save the project name. Please retry."
+    "renameFailed": "Could not save the project name. Please retry.",
+    "quotaBadge": "{{count}} / {{limit}}",
+    "bulkManage": "Select",
+    "bulkDone": "Done",
+    "bulkCancel": "Cancel selection",
+    "bulkSelected": "{{count}} selected",
+    "bulkSelectAll": "Select visible",
+    "bulkDeselectAll": "Clear selection",
+    "bulkDelete": "Delete",
+    "bulkSelectAria": "Select project {{name}}",
+    "bulkDeleteTitle": "Delete selected projects",
+    "bulkDeleteMessage": "Move {{count}} selected projects to the recycle bin? You can restore them before expiry.",
+    "bulkDeleteDone": "Moved {{count}} projects to the recycle bin",
+    "bulkDeletePartial": "Moved {{deleted}} to the recycle bin, skipped {{skipped}}",
+    "bulkDeleteBusy": "Selected projects are currently running. Wait for them to finish.",
+    "bulkDeleteFailed": "Could not delete selected projects. Please retry."
   },
   "imageName": {
     "video": "Video",

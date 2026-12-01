@@ -194,6 +194,7 @@ export const EXPECTED_INDEXES = [
   'project_generation_outputs_pkey',
   'idx_project_generation_objects',
   'idx_canvas_projects_owner_id',
+  'idx_canvas_projects_owner_active_updated',
   'idx_canvas_projects_conversation',
   'daily_quota_device_id_date_pk',
   'idx_agent_conversations_device_time',

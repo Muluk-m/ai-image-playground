@@ -12,6 +12,7 @@ import type {
 } from '@image-playground/shared'
 import type { StoreApi } from 'zustand'
 import type { DraftSubmissionInput } from '../lib/draftSubmission'
+import type { BatchDeleteProjectsResult } from '../lib/projectLifecycle'
 import type { AgentRetryRefusal } from '../lib/retry'
 import type { TurnSubmissionReplay, UnsentTurnSubmission } from '../lib/turnSubmission'
 import type {
@@ -129,6 +130,7 @@ export interface AgentState {
   ): Promise<boolean>
   selectProject(projectId: string, isCurrent?: () => boolean): Promise<boolean>
   deleteProject(projectId: string): Promise<boolean>
+  deleteProjects(projectIds: readonly string[]): Promise<BatchDeleteProjectsResult>
   /** onAccepted 只在服务端接收后触发，输入框此时才清掉已提交草稿。 */
   send(
     text: string,

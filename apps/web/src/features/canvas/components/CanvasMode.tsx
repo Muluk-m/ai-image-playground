@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import ProjectNavigation from '../../../components/ProjectNavigation'
 import { Button } from '../../../components/ui/button'
 import { Icon } from '../../../components/ui/icon'
@@ -38,6 +38,7 @@ import {
 } from '../lib/activeProject'
 import { useCanvasAssetsEntry } from '../lib/assetsEntry'
 import { clearProjectView, setProjectView as setShownProjectView } from '../lib/canvasView'
+import type { ProjectSyncSnapshot } from '../lib/cloudProjects'
 import type { CanvasEditor } from '../lib/editor'
 import { importImageFiles } from '../lib/importImages'
 import { shouldUseNodeCanvas } from '../lib/nodeCanvasGate'
@@ -70,6 +71,8 @@ const NodeCanvas = lazyWithReload(() => import('./NodeCanvas'))
  * - 持久化走自建 IndexedDB 场景快照（lib/persistence.ts），变更防抖落盘
  * - Agent 项目共用对话/画布双视图；占位框状态 UI 由 PlaceholderOverlay 浮层渲染
  */
+const EMPTY_CLOUD_SYNC: ProjectSyncSnapshot = { status: 'saved', message: null }
+
 export default function CanvasMode() {
   const { t } = useTranslation('canvas')
   const workspace = useSyncExternalStore(subscribeCanvasWorkspace, currentCanvasWorkspace)
@@ -441,6 +444,42 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
     workspace.subscribe,
     workspace.getSnapshot,
   )
+  const cloudSession = workspace.cloud
+  const subscribeCloud = useCallback(
+    (listener: () => void) => (cloudSession ? cloudSession.subscribe(listener) : () => {}),
+    [cloudSession],
+  )
+  const readCloudSnapshot = useCallback(
+    (): ProjectSyncSnapshot => (cloudSession ? cloudSession.getSnapshot() : EMPTY_CLOUD_SYNC),
+    [cloudSession],
+  )
+  const cloudSync = useSyncExternalStore(subscribeCloud, readCloudSnapshot)
+  const cloudTotals = useCanvasProjectStore((state) => state.cloudTotals)
+  const projectDeletedSeq = useCanvasProjectStore((state) => state.projectDeletedSeq)
+  const loadQuotaExceeded = loadFailed && loadErrorCode === 'project_quota_exceeded'
+  const syncQuotaExceeded =
+    !loadFailed &&
+    cloudSync.status === 'quota-error' &&
+    cloudSync.message === 'errors:projectSync.project_quota_exceeded'
+  const quotaCounts =
+    cloudSync.quota ??
+    (cloudTotals?.limit && cloudTotals.limit > 0
+      ? { count: cloudTotals.all, limit: cloudTotals.limit }
+      : null)
+  const [quotaDismissed, setQuotaDismissed] = useState(false)
+  useEffect(() => {
+    if (syncQuotaExceeded) setQuotaDismissed(false)
+  }, [syncQuotaExceeded, workspace])
+  const lastDeletedSeq = useRef(projectDeletedSeq)
+  useEffect(() => {
+    if (projectDeletedSeq === lastDeletedSeq.current) return
+    lastDeletedSeq.current = projectDeletedSeq
+    if (loadQuotaExceeded) {
+      workspace.retryLoad()
+    } else if (syncQuotaExceeded && workspace.cloud) {
+      void workspace.cloud.sync().catch(() => {})
+    }
+  }, [projectDeletedSeq, loadQuotaExceeded, syncQuotaExceeded, workspace])
   const showRestoreMark = useHeldLoading(loading && !loadFailed)
   useEffect(() => {
     if (!import.meta.env.DEV) return
@@ -959,31 +998,93 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
           </div>
         </>
       )}
-      {loadFailed ? (
-        <div role="alert" className="studio-canvas-status">
-          <div>
-            <p>
-              {loadErrorCode === 'project_quota_exceeded'
-                ? t('projectSync.project_quota_exceeded', { ns: 'errors' })
-                : t('loadError.message')}
-            </p>
-            <div className="mt-2 flex items-center justify-center gap-4">
-              {/* 上限只拦新建：已有项目照常打开、删掉一些之后回来重新读取（BUG-54 之后的死路）。 */}
-              {loadErrorCode === 'project_quota_exceeded' ? (
+      {syncQuotaExceeded && !quotaDismissed ? (
+        <div
+          role="alert"
+          className="pointer-events-none absolute inset-x-4 top-16 z-[420] flex justify-center md:top-[var(--studio-account-cluster-clearance)]"
+        >
+          <div className="pointer-events-auto flex w-full max-w-lg items-start gap-3 rounded-2xl border border-border bg-card p-4 shadow-popover ring-1 ring-hairline">
+            <Icon name="warning" className="mt-0.5 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1">
+              <p className="text-title font-semibold text-foreground">
+                {quotaCounts
+                  ? t('loadError.quotaTitleWithCount', quotaCounts)
+                  : t('loadError.quotaTitle')}
+              </p>
+              <p className="mt-1 text-body-sm text-muted-foreground">
+                {t('loadError.quotaLocalKept')}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
-                  variant="link"
                   size="sm"
                   type="button"
                   onClick={() => useLibraryStore.getState().openProjects()}
                 >
-                  {t('welcome.allProjects')}
+                  {t('loadError.quotaManage')}
                 </Button>
-              ) : null}
-              <Button variant="link" size="sm" type="button" onClick={workspace.retryLoad}>
-                {t('loadError.retry')}
-              </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => void workspace.cloud?.sync().catch(() => {})}
+                >
+                  {t('sync.retry')}
+                </Button>
+              </div>
             </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              type="button"
+              className="-mr-1 -mt-1 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t('loadError.quotaDismiss')}
+              onClick={() => setQuotaDismissed(true)}
+            >
+              <Icon name="close" />
+            </Button>
           </div>
+        </div>
+      ) : null}
+      {loadFailed ? (
+        <div role="alert" className="studio-canvas-status px-4">
+          {loadQuotaExceeded ? (
+            <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-dialog ring-1 ring-hairline">
+              <div className="flex items-start gap-3">
+                <Icon name="warning" className="mt-0.5 shrink-0 text-warning" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-title font-semibold text-foreground">
+                    {quotaCounts
+                      ? t('loadError.quotaTitleWithCount', quotaCounts)
+                      : t('loadError.quotaTitle')}
+                  </h2>
+                  <p className="mt-1.5 text-body-sm text-muted-foreground">
+                    {t('projectSync.project_quota_exceeded', { ns: 'errors' })}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      type="button"
+                      onClick={() => useLibraryStore.getState().openProjects()}
+                    >
+                      {t('loadError.quotaManage')}
+                    </Button>
+                    <Button variant="outline" size="sm" type="button" onClick={workspace.retryLoad}>
+                      {t('loadError.retry')}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <p>{t('loadError.message')}</p>
+              <div className="mt-2 flex items-center justify-center gap-4">
+                <Button variant="link" size="sm" type="button" onClick={workspace.retryLoad}>
+                  {t('loadError.retry')}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

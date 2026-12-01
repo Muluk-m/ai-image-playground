@@ -65,6 +65,10 @@ export function ProjectCardSurface({
   menu,
   disabled,
   label,
+  selected = false,
+  selecting = false,
+  onToggleSelect,
+  selectAriaLabel,
 }: {
   cover: ReactNode
   name: string
@@ -73,16 +77,25 @@ export function ProjectCardSurface({
   menu: ReactNode
   disabled?: boolean
   label?: string
+  selected?: boolean
+  selecting?: boolean
+  onToggleSelect?: () => void
+  selectAriaLabel?: string
 }) {
   return (
-    <article className="creation-project-card">
+    <article
+      className="creation-project-card"
+      data-selected={selected ? 'true' : undefined}
+      data-selecting={selecting ? 'true' : undefined}
+    >
       <Button
         variant="ghost"
         type="button"
         className="creation-project-open"
-        onClick={onOpen}
+        onClick={selecting && onToggleSelect ? onToggleSelect : onOpen}
         disabled={disabled}
-        aria-label={label}
+        aria-label={selecting && selectAriaLabel ? selectAriaLabel : label}
+        aria-pressed={selecting ? selected : undefined}
       >
         <div className="creation-project-cover">{cover}</div>
         <div className="creation-project-info">
@@ -90,7 +103,20 @@ export function ProjectCardSurface({
           <p>{date}</p>
         </div>
       </Button>
-      {menu}
+      {onToggleSelect && (
+        <Button
+          variant="secondary"
+          type="button"
+          className="creation-project-select"
+          disabled={disabled}
+          aria-label={selectAriaLabel}
+          aria-pressed={selected}
+          onClick={onToggleSelect}
+        >
+          {selected && <Icon name="check" size="xs" />}
+        </Button>
+      )}
+      {!selecting && menu}
     </article>
   )
 }

@@ -60,9 +60,10 @@ export interface ProjectSyncSnapshot {
   status: ProjectSyncStatus
   message: SyncMessage | null
   upload?: { done: number; total: number }
+  quota?: { count: number; limit: number }
 }
 
-type SyncMessage =
+export type SyncMessage =
   | 'errors:projectSync.project_deleted'
   | 'errors:projectSync.recovery_changed'
   | 'errors:projectSync.recovery_copy_failed'

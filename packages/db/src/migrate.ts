@@ -50,6 +50,14 @@ const concurrentIndexes: readonly ConcurrentIndexSpec[] = [
     createSql:
       'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "idx_media_objects_owner_asset_image" ON "media_objects" USING btree ("user_id","asset_image_id") WHERE "asset_image_id" IS NOT NULL',
   },
+  {
+    migrationTag: '0114_canvas_projects_owner_active_updated_index',
+    name: 'idx_canvas_projects_owner_active_updated',
+    table: 'canvas_projects',
+    requiredColumns: ['user_id', 'updated_at', 'id', 'deleted_at'],
+    createSql:
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_canvas_projects_owner_active_updated" ON "canvas_projects" USING btree ("user_id","updated_at" DESC,"id" DESC) WHERE "deleted_at" IS NULL',
+  },
 ]
 
 // Journal idx 13 and 80 were never issued. See packages/db/README.md before adding a migration.

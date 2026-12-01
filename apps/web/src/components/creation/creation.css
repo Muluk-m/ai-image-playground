@@ -68,6 +68,13 @@
 .creation-side-parameters { grid-column: 2; grid-row: 1 / 4; padding: 18px 14px; border-left: 1px solid hsl(var(--border) / .7); }
 .creation-project-card { position: relative; min-width: 0; border-radius: 16px; transition: background-color var(--motion-fast) var(--ease-out); }
 .creation-project-card:hover { background: hsl(var(--muted) / .45); }
+.creation-project-card[data-selected=true] { background: hsl(var(--primary) / .08); outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.creation-project-select { position: absolute; left: 14px; top: 14px; z-index: 2; width: 22px; height: 22px; min-width: 22px; min-height: 22px; padding: 0; border: 1px solid hsl(var(--on-media) / .55); border-radius: 50%; background: hsl(var(--scrim) / .7); color: hsl(var(--on-media)); opacity: 0; transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out); }
+.creation-project-card:hover .creation-project-select,
+.creation-project-card:focus-within .creation-project-select,
+.creation-project-card[data-selecting=true] .creation-project-select,
+.creation-project-card[data-selected=true] .creation-project-select { opacity: 1; }
+.creation-project-card[data-selected=true] .creation-project-select { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border-color: transparent; }
 .creation-project-open { height: auto; white-space: normal; display: block; width: 100%; text-align: left; padding: 6px; }
 .creation-project-cover { display: flex; align-items: center; justify-content: center; position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: hsl(var(--muted) / .5); }
 .creation-project-empty { color: hsl(var(--muted-foreground) / .45); }
@@ -149,7 +156,7 @@
 .creation-references [data-input-image-index] { width: 72px; height: 72px; }
 .creation-references [data-input-image-index] img { object-fit: cover; }
 
-@media (hover: none) { .creation-project-menu, .creation-asset-select { opacity: 1; } }
+@media (hover: none) { .creation-project-menu, .creation-project-select, .creation-asset-select { opacity: 1; } }
 
 /* The complete stack silhouette shares the add tile's 48px box, including rear cards. */
 .creation-reference-stack { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; }

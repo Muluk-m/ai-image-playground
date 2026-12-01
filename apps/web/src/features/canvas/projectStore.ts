@@ -45,6 +45,8 @@ interface ProjectState {
   /** 服务端数的项目总数（第一页带回）；页签上的数字照它，不照本机已经拉下来的那几页。 */
   cloudTotals: ProjectTotals | null
   cloudCatalog: Record<string, CloudProjectSummary>
+  /** 每次有项目被删除时递增，用于通知因上限受阻的工作区自动重试同步。 */
+  projectDeletedSeq: number
   refreshCloud(more?: boolean): Promise<void>
   load(): Promise<void>
   /** 画布类型建出来就定死；除了视频入口，其余新建都是图片画布。 */
@@ -117,6 +119,7 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
   cloudCursor: null,
   cloudTotals: null,
   cloudCatalog: {},
+  projectDeletedSeq: 0,
   async refreshCloud(more = false) {
     if (!cloudProjectsEnabled() || get().cloudLoading) return
     const isCurrent = accountScope()
@@ -340,6 +343,7 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
   },
   async markDeleted(ids) {
     const isCurrent = accountScope()
+    let deletedAny = false
     for (const id of ids) {
       const project = get().projects.find((one) => one.id === id)
       if (project?.cloud && !project.cloud.deleted) {
@@ -348,22 +352,31 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
         })
         if (!isCurrent()) return
         get().updateListed(updated)
+        deletedAny = true
       }
     }
     if (isCurrent())
-      set((state) => ({
-        cloudCatalog: Object.fromEntries(
-          Object.entries(state.cloudCatalog).filter(([id]) => !ids.includes(id)),
-        ),
-      }))
+      set((state) => {
+        const hadCatalogEntry = ids.some((id) => id in state.cloudCatalog)
+        return {
+          cloudCatalog: Object.fromEntries(
+            Object.entries(state.cloudCatalog).filter(([id]) => !ids.includes(id)),
+          ),
+          ...(deletedAny || hadCatalogEntry
+            ? { projectDeletedSeq: state.projectDeletedSeq + 1 }
+            : {}),
+        }
+      })
   },
   async remove(id) {
-    if (get().projects.find((one) => one.id === id)?.cloud)
+    const existing = get().projects.find((one) => one.id === id)
+    if (existing?.cloud && existing.cloud.revision > 0)
       throw new Error('cloud_project_delete_unavailable')
     await projectRepository.remove(id)
     set((state) => ({
       projects: state.projects.filter((one) => one.id !== id),
       activeId: state.activeId === id ? null : state.activeId,
+      projectDeletedSeq: state.projectDeletedSeq + 1,
     }))
   },
   async discardRejected(id) {

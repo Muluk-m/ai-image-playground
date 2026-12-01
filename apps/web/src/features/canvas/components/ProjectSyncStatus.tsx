@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from '../../../components/ui/button'
 import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
+import { useLibraryStore } from '../../library/store'
 import type { CanvasCloudSession } from '../lib/cloudNodeProjects'
 import type { ProjectSyncStatus } from '../lib/cloudProjects'
 
@@ -112,17 +113,31 @@ export default function ProjectSyncStatus({
       {(state.status.endsWith('error') ||
         state.status === 'pending' ||
         state.status === 'media-local') && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="ml-2"
-          onClick={() =>
-            void (state.status === 'load-error' ? session.reload() : session.sync()).catch(() => {})
-          }
-        >
-          {t('sync.retry')}
-        </Button>
+        <span className="ml-2 inline-flex items-center gap-2">
+          {state.status === 'quota-error' &&
+            state.message === 'errors:projectSync.project_quota_exceeded' && (
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                onClick={() => useLibraryStore.getState().openProjects()}
+              >
+                {t('loadError.quotaManage')}
+              </Button>
+            )}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            onClick={() =>
+              void (state.status === 'load-error' ? session.reload() : session.sync()).catch(
+                () => {},
+              )
+            }
+          >
+            {t('sync.retry')}
+          </Button>
+        </span>
       )}
       {(state.status === 'conflict' || state.status === 'deleted') && (
         <div className="mt-2 space-y-2">
