@@ -27,15 +27,18 @@ describe('download page and TWA package metadata', () => {
     expect(files['sitemap.xml']).toContain('https://muvloom.online/en/download/')
   })
 
-  it('renders direct APK download link, version, checksum, QR, and iOS steps in zh-CN and en', () => {
+  it('renders direct APK download link, version, checksum, locale QR, and iOS steps in zh-CN and en', () => {
     for (const locale of ['zh-CN', 'en'] as const) {
       const html = renderToStaticMarkup(createElement(DownloadPage, { locale }))
       expect(html).toContain(`href="${androidRelease.url}"`)
       expect(html).toContain(`download="${androidRelease.filename}"`)
       expect(html).toContain(`v${androidRelease.version}`)
       expect(html).toContain(formatBytes(androidRelease.sizeBytes))
-      expect(html).toContain('/downloads/download-qr.svg')
+      expect(html).toContain(
+        locale === 'en' ? '/downloads/download-qr-en.svg' : '/downloads/download-qr.svg',
+      )
       expect(html).toContain('href="/image"')
+      expect(html).toContain('aria-live="polite"')
     }
   })
 
