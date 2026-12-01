@@ -162,9 +162,27 @@ function storedNode(map: Y.Map<unknown>): CanvasNode {
   return raw as CanvasNode
 }
 
+/**
+ * Yjs 增量快照里，image/video 可能已有 type 但还没有 data。
+ * `storedNode` 只是 toJSON 断言，这时不能当完整节点读 fileId 或做主结果投影。
+ */
+export function canvasMediaData(node: CanvasNode): ImageNodeData | VideoNodeData | undefined {
+  if (node.type !== 'image' && node.type !== 'video') return undefined
+  const data: unknown = (node as { data?: unknown }).data
+  if (data == null || typeof data !== 'object') return undefined
+  return data as ImageNodeData | VideoNodeData
+}
+
+/** 同步路径记下「节点 → fileId」；缺 data 或 fileId 的不计入。 */
+export function canvasNodeFileRef(node: CanvasNode): string | undefined {
+  const fileId = canvasMediaData(node)?.fileId
+  return fileId ? `${node.id}\u0000${fileId}` : undefined
+}
+
 /** 主结果会改掉连线时看到的类型。只投影这一个节点，避免为了一条边扫完整份文档。 */
 function withMainResult(doc: Y.Doc, node: CanvasNode): CanvasNode {
-  if (node.type !== 'image' && node.type !== 'video') return node
+  const data = canvasMediaData(node)
+  if (!data) return node
   const result = canvasMainResult(doc, node.id)
   if (!result?.display) return node
   const {
@@ -172,9 +190,9 @@ function withMainResult(doc: Y.Doc, node: CanvasNode): CanvasNode {
     mediaId: _media,
     naturalWidth: _width,
     naturalHeight: _height,
-    ...data
-  } = node.data
-  const { video: _video, ...rest } = data as typeof data & { video?: ProjectVideoRef }
+    ...restData
+  } = data
+  const { video: _video, ...rest } = restData as typeof restData & { video?: ProjectVideoRef }
   return {
     ...node,
     type: result.kind,
@@ -214,6 +232,7 @@ export function readCanvasDocument(doc: Y.Doc): CanvasSnapshot {
       }
     }
     if (node.type === 'image' || node.type === 'video') {
+      if (!canvasMediaData(node)) return node
       const pending = canvasPendingJob(doc, node.id)
       if (pending) node.data = { ...node.data, pending }
       return withMainResult(doc, node)
