@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import {
   beginCanvasTimelineEdit,
   CANVAS_NODE_TYPES,
+  canvasNodeFileRef,
   canvasOrigin,
   connectCanvasNodes,
   createCanvasUndoManager,
@@ -957,5 +958,54 @@ it('applies a legacy timeline edit without rewriting its immutable imported slot
   expect(readCanvasDocument(doc).nodes[0].data).toEqual({ clips: next.clips })
   expect(doc.getMap<Y.Map<unknown>>('nodes').get('timeline')!.get('data')).toEqual({
     clips: timeline.clips,
+  })
+})
+
+function rawImageNode(doc: Y.Doc, fields: Record<string, unknown>): void {
+  const map = new Y.Map<unknown>()
+  for (const [key, value] of Object.entries(fields)) map.set(key, value)
+  doc.getMap<Y.Map<unknown>>('nodes').set(String(fields.id), map)
+}
+
+function noteReceivedFileRefs(doc: Y.Doc): string[] {
+  return readCanvasDocument(doc).nodes.flatMap((node) => {
+    const ref = canvasNodeFileRef(node)
+    return ref ? [ref] : []
+  })
+}
+
+describe('incomplete image/video nodes from incremental Yjs snapshots', () => {
+  it('does not throw when an image node has type and geometry but no data, and does not record a file ref', () => {
+    const doc = new Y.Doc()
+    rawImageNode(doc, { id: 'n1', type: 'image', x: 10, y: 20, width: 100, height: 80, z: 0 })
+    expect(() => {
+      readCanvasDocument(doc)
+    }).not.toThrow()
+    const snapshot = readCanvasDocument(doc)
+    const node = snapshot.nodes.find((item) => item.id === 'n1')
+    expect(node).toMatchObject({ id: 'n1', type: 'image', x: 10, y: 20, width: 100, height: 80 })
+    expect(canvasNodeFileRef(node!)).toBeUndefined()
+    expect(noteReceivedFileRefs(doc)).toEqual([])
+  })
+
+  it('records a file ref for a complete image node with data.fileId', () => {
+    const doc = new Y.Doc()
+    rawImageNode(doc, { id: 'n1', type: 'image', x: 10, y: 20, width: 100, height: 80, z: 0 })
+    rawImageNode(doc, {
+      id: 'n2',
+      type: 'image',
+      x: 0,
+      y: 0,
+      width: 64,
+      height: 64,
+      z: 1,
+      data: { fileId: 'file_ok' },
+    })
+    expect(noteReceivedFileRefs(doc)).toEqual(['n2\u0000file_ok'])
+    expect(
+      readCanvasDocument(doc)
+        .nodes.map((node) => node.id)
+        .sort(),
+    ).toEqual(['n1', 'n2'])
   })
 })

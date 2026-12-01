@@ -4,6 +4,8 @@ import {
   CANVAS_UPLOAD_CLOCK_SKEW_MS,
   CANVAS_UPLOAD_DEVICE_META,
   CANVAS_UPLOAD_STALE_MS,
+  canvasMediaData,
+  canvasNodeFileRef,
   canvasOrigin,
   canvasProjectDocument,
   canvasResults,
@@ -731,9 +733,10 @@ export class CloudNodeProjectSession {
     }
     if (this.serverSnapshot) {
       Y.applyUpdate(this.serverSnapshot, update)
-      for (const node of readCanvasDocument(this.serverSnapshot).nodes)
-        if ((node.type === 'image' || node.type === 'video') && node.data.fileId)
-          this.serverFiles.add(`${node.id}\u0000${node.data.fileId}`)
+      for (const node of readCanvasDocument(this.serverSnapshot).nodes) {
+        const ref = canvasNodeFileRef(node)
+        if (ref) this.serverFiles.add(ref)
+      }
       for (const result of canvasResults(this.serverSnapshot)) {
         const fileId =
           result.source.type === 'file'
@@ -749,14 +752,11 @@ export class CloudNodeProjectSession {
   /** 当前文档里 data 已在服务端的图片/视频节点，记下它们的 fileId 引用。 */
   private noteServerFiles() {
     if (!this.canvas || !this.serverVector) return
-    for (const node of readCanvasDocument(this.canvas.doc).nodes)
-      if (
-        (node.type === 'image' || node.type === 'video') &&
-        node.data.fileId &&
-        !node.data.mediaId &&
-        this.serverHoldsNodeData(node.id)
-      )
-        this.serverFiles.add(`${node.id}\u0000${node.data.fileId}`)
+    for (const node of readCanvasDocument(this.canvas.doc).nodes) {
+      const data = canvasMediaData(node)
+      if (data?.fileId && !data.mediaId && this.serverHoldsNodeData(node.id))
+        this.serverFiles.add(`${node.id}\u0000${data.fileId}`)
+    }
   }
   /**
    * 服务端是否已经存着这个节点现在的 data（data 这一项的 Yjs 记录在服务端状态向量之内，或是服务端推过来的）。
@@ -782,22 +782,18 @@ export class CloudNodeProjectSession {
     const device = getCanvasUploaderId()
     const now = Date.now()
     for (const node of readCanvasDocument(doc).nodes) {
-      if (
-        (node.type !== 'image' && node.type !== 'video') ||
-        !node.data.fileId ||
-        node.data.mediaId
-      )
-        continue
+      const data = canvasMediaData(node)
+      if (!data?.fileId || data.mediaId) continue
       nodes.push({
         nodeId: node.id,
-        fileId: node.data.fileId,
+        fileId: data.fileId,
         elsewhere: canvasUploadingElsewhere(
-          node.data,
+          data,
           device,
           now,
           canvasUploadNodeKey(this.canvas!.doc, node.id),
         ),
-        createdAt: node.data.createdAt,
+        createdAt: data.createdAt,
       })
     }
     // Previously chosen candidates remain durable even after another candidate becomes main.
@@ -857,7 +853,12 @@ export class CloudNodeProjectSession {
       for (const { nodeId, fileId } of nodes) {
         if (this.record.editor.doc.files[fileId] !== source) continue
         const current = readCanvasDocument(doc).nodes.find((n) => n.id === nodeId)
-        if (current && 'fileId' in current.data && current.data.fileId === fileId)
+        if (
+          current &&
+          canvasMediaData(current) &&
+          'fileId' in current.data &&
+          current.data.fileId === fileId
+        )
           promoteCanvasResultMedia(doc, nodeId, fileId, mediaId, legacyOrigin)
       }
       for (const { resultId, fileId } of results)
@@ -885,7 +886,13 @@ export class CloudNodeProjectSession {
           const kind = source ? rejected.get(source) : undefined
           if (!kind) continue
           const node = current.get(nodeId)
-          if (!node || !('fileId' in node.data) || node.data.fileId !== fileId) continue
+          if (
+            !node ||
+            !canvasMediaData(node) ||
+            !('fileId' in node.data) ||
+            node.data.fileId !== fileId
+          )
+            continue
           if (!dropCanvasNodeFile(doc, nodeId, fileId, legacyOrigin)) continue
           kinds.add(kind)
           if (node.data.name) names[kind].push(node.data.name)
@@ -902,7 +909,13 @@ export class CloudNodeProjectSession {
         for (const { nodeId, fileId } of lostNodes) {
           if (this.record.editor.doc.files[fileId]) continue
           const node = current.get(nodeId)
-          if (!node || !('fileId' in node.data) || node.data.fileId !== fileId) continue
+          if (
+            !node ||
+            !canvasMediaData(node) ||
+            !('fileId' in node.data) ||
+            node.data.fileId !== fileId
+          )
+            continue
           if (!dropCanvasNodeFile(doc, nodeId, fileId, legacyOrigin)) continue
           kinds.add('missing')
           if (node.data.name) names.missing.push(node.data.name)
