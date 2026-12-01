@@ -157,6 +157,7 @@ export function inspirationImageUrl(url: string, width: number): string {
 export function inspirationCoverReportSrc(src: string): string {
   try {
     const parsed = new URL(src)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '<invalid-url>'
     return `${parsed.origin}${parsed.pathname}`
   } catch {
     return '<invalid-url>'

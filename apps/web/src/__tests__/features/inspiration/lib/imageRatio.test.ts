@@ -104,5 +104,7 @@ describe('image ratios', () => {
       inspirationCoverReportSrc('https://example.com/covers/a.jpg?token=secret&sig=abc#x'),
     ).toBe('https://example.com/covers/a.jpg')
     expect(inspirationCoverReportSrc('not a url')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('data:image/jpeg;base64,abc')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('blob:https://test.muvloom.online/123')).toBe('<invalid-url>')
   })
 })
