@@ -1,5 +1,5 @@
 import { videoRateMultiplier } from '@image-playground/shared'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Hint } from '../../../components/assistant-ui/elements/tooltip-icon-button'
 import Credits from '../../../components/Credits'
 import {
@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '../../../components/ui/select'
 import { useTranslation } from '../../../i18n'
+import { getStoredChannels, subscribeChannels } from '../../../lib/channels/channelStore'
 import { videoModelOptions } from '../../../lib/channels/videoChannels'
 import { acceptImageFiles } from '../../../lib/imageFiles'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
@@ -81,6 +82,7 @@ export default function VideoNodeComposer({
   onMeta: (patch: Record<string, string>, trackUndo?: boolean) => void
 }) {
   const { t } = useTranslation('canvas')
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const globalDraft = useVideoStore((state) => state.draft)
   const options = videoModelOptions()
   const { option, mode, support, draft, legacyFirst, legacyLast } = nodeVideoConfiguration(

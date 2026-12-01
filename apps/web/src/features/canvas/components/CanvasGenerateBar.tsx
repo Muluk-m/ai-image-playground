@@ -1,5 +1,5 @@
 import { videoRateMultiplier } from '@image-playground/shared'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AttachmentTile } from '../../../components/assistant-ui/elements/attachment'
 import {
   CreationBody,
@@ -17,6 +17,7 @@ import { Icon } from '../../../components/ui/icon'
 import { Textarea } from '../../../components/ui/textarea'
 import { useTranslation } from '../../../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
+import { getStoredChannels, subscribeChannels } from '../../../lib/channels/channelStore'
 import { isVideoModeAvailable, videoModelOptions } from '../../../lib/channels/videoChannels'
 import { confirmImageBatch } from '../../../lib/confirmImageBatch'
 import { useGptPremiumLocked } from '../../../lib/gptPremium'
@@ -46,6 +47,7 @@ import CanvasVideoParams from './CanvasVideoParams'
 
 /** 部署关了视频（或没有视频 channel）就只剩图片档，记住的选择不作数。 */
 function useGenerateMode() {
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const mode = useCanvasComposer((state) => state.mode)
   return isVideoModeAvailable() ? mode : 'image'
 }

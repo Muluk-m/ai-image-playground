@@ -9,6 +9,7 @@ import {
   videoDurationsForResolution,
 } from '@image-playground/shared'
 import { create } from 'zustand'
+import { channelsSettled, subscribeChannels } from '../../lib/channels/channelStore'
 import { videoModelOptions } from '../../lib/channels/videoChannels'
 import { clampDraftToSupport } from './lib/draft'
 import type { VideoDraft } from './types'
@@ -47,7 +48,17 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     if (options.length === 0) return
     const draft = get().draft
     const option = options.find((item) => item.modelId === draft.model) ?? options[0]!
-    set({ draft: clampDraftToSupport({ ...draft, model: option.modelId }, option.support) })
+    const next = clampDraftToSupport({ ...draft, model: option.modelId }, option.support)
+    if (
+      next.model === draft.model &&
+      next.duration === draft.duration &&
+      next.aspectRatio === draft.aspectRatio &&
+      next.resolution === draft.resolution &&
+      (next.voices?.length ?? 0) === (draft.voices?.length ?? 0) &&
+      (next.voices ?? []).every((voice, index) => voice === draft.voices?.[index])
+    )
+      return
+    set({ draft: next })
   },
   setModel(model) {
     const support = supportFor(model)
@@ -95,3 +106,8 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     })
   },
 }))
+
+subscribeChannels(() => {
+  if (!channelsSettled()) return
+  useVideoStore.getState().syncModelOptions()
+})
