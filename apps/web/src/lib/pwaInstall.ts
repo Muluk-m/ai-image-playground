@@ -119,11 +119,6 @@ export function dismissPwaInstall(now: number = Date.now()): void {
   emitChange()
 }
 
-export function dismissPwaInstallForSession(): void {
-  dismissedInSession = true
-  emitChange()
-}
-
 export function getPwaInstallSnapshot(): PwaInstallSnapshot {
   if (cachedSnapshot) return cachedSnapshot
   const platform = detectPwaPlatform()
@@ -149,13 +144,13 @@ export function subscribePwaInstall(listener: () => void): () => void {
 
 function handleBeforeInstallPrompt(event: Event): void {
   if (detectPwaPlatform() !== 'android') return
-  // 宽屏 Android（平板/折叠屏展开态 ≥768px）不会渲染自定义移动端引导条，不拦截浏览器默认提示。
-  if (typeof window === 'undefined' || !window.matchMedia?.(PWA_MOBILE_VIEWPORT_QUERY).matches) {
-    return
-  }
   const promptEvent = event as BeforeInstallPromptEvent
   if (typeof promptEvent.prompt !== 'function') return
-  event.preventDefault()
+  // 宽屏 Android（平板/折叠屏展开态 ≥768px）不拦截浏览器默认提示，但仍缓存事件，
+  // 旋转或折叠切入窄屏后点击自定义安装按钮依然可直接拉起原生安装框。
+  if (typeof window !== 'undefined' && window.matchMedia?.(PWA_MOBILE_VIEWPORT_QUERY).matches) {
+    event.preventDefault()
+  }
   deferredPrompt = promptEvent
   // 浏览器再次发出可安装信号，说明当前未安装；清掉本会话的残留标记。
   installedInSession = false
@@ -194,8 +189,8 @@ export async function triggerNativePwaInstall(): Promise<'accepted' | 'dismissed
       emitChange()
       return 'accepted'
     }
-    dismissedInSession = true
-    emitChange()
+    // 用户在原生安装弹框中明确取消时，与关闭按钮统一走 7 天冷却，避免刷新后重复打扰。
+    dismissPwaInstall()
     return 'dismissed'
   } catch {
     // prompt() 抛错（如手势失效或事件已失效）时回退为 unavailable，让同一次点击直接弹出手动引导。
