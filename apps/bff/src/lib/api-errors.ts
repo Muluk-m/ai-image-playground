@@ -64,11 +64,12 @@ export function apiErrorHandler(
 ) {
   return new Elysia({ name: 'api-error-handler' }).onError(
     { as: 'global' },
-    ({ code, error, request }) => {
+    ({ code, error, request, set }) => {
       if (code !== 'UNKNOWN' && code !== 'INTERNAL_SERVER_ERROR') return
       const { pathname } = new URL(request.url)
       if (!isApiPath(pathname)) return
       if (error instanceof BatchAnalysisLimit) {
+        set.status = 422
         rememberRequestError(request, error.details.reason)
         return tagResponseError(
           Response.json(
