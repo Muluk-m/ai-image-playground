@@ -36,8 +36,9 @@ export async function unmeteredEntitlement(tx: Pick<typeof db, 'select'>, userId
   if (!entitlement) return null
   if (
     !entitlement.enabled ||
+    // daily_quota 不再用于拒单，仅校验非负安全整数以保持与既有账号快照契约兼容。
     !Number.isSafeInteger(entitlement.daily_quota) ||
-    entitlement.daily_quota <= 0 ||
+    entitlement.daily_quota < 0 ||
     !Number.isSafeInteger(entitlement.guaranteed_concurrency) ||
     entitlement.guaranteed_concurrency <= 0 ||
     !Number.isSafeInteger(entitlement.idle_concurrency) ||

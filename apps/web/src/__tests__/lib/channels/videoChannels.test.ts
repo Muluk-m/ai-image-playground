@@ -145,4 +145,16 @@ describe('Lite replacement', () => {
     expect(useVideoStore.getState().draft.model).toBe('grok-imagine-video-1.5-lite')
     useVideoStore.setState({ draft: INITIAL_VIDEO_DRAFT })
   })
+
+  it('syncs immediately when the store module loads after channels have already settled', async () => {
+    vi.resetModules()
+    const channelStore = await import('../../../lib/channels/channelStore')
+    const model = GROK_CHANNEL.models[0]!
+    channelStore.setChannels([
+      { ...GROK_CHANNEL, models: [{ ...model, id: 'grok-imagine-video-1.5-lite' }] },
+    ])
+    const freshStore = await import('../../../features/video/store')
+    expect(freshStore.useVideoStore.getState().draft.model).toBe('grok-imagine-video-1.5-lite')
+    channelStore.resetChannelCatalog()
+  })
 })

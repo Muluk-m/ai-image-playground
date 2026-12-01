@@ -111,3 +111,4 @@ subscribeChannels(() => {
   if (!channelsSettled()) return
   useVideoStore.getState().syncModelOptions()
 })
+if (channelsSettled()) useVideoStore.getState().syncModelOptions()
