@@ -62,7 +62,7 @@ const DOWNLOAD_COPY = {
     androidNotes: [
       'Direct first-party HTTPS download with no Play Store required.',
       'Allow installing unknown apps from your browser when prompted for the first time.',
-      'Runs full-screen without an address bar via Chrome / Edge, with automatic WebView fallback on other devices.',
+      'Runs full-screen without an address bar via Chrome / Edge, with automatic Custom Tabs / browser fallback on other devices.',
     ],
     shaLabel: 'SHA-256',
     copySha: 'Copy checksum',

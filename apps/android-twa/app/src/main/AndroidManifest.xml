@@ -66,7 +66,7 @@
                 android:value="${applicationId}.fileprovider" />
             <meta-data
                 android:name="android.support.customtabs.trusted.FALLBACK_STRATEGY"
-                android:value="webview" />
+                android:value="customtabs" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -83,12 +83,6 @@
                     android:scheme="https" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name="com.google.androidbrowserhelper.trusted.WebViewFallbackActivity"
-            android:configChanges="orientation|screenSize"
-            android:exported="false"
-            android:theme="@style/Theme.MuvloomFallback" />
 
         <activity
             android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
