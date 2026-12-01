@@ -11,10 +11,16 @@ import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
 import { modelLabel } from '../../../lib/channels/publicChannels'
 import { copyTextToClipboard, getClipboardFailureMessage } from '../../../lib/clipboard'
+import { reportClientError } from '../../../lib/errorReporting'
 import { useStore } from '../../../store'
 import { applyInspiration } from '../lib/applyInspiration'
 import { groupOf } from '../lib/groups'
-import { inspirationImageUrl, ratioForItem, rememberRatio } from '../lib/imageRatio'
+import {
+  inspirationCoverReportSrc,
+  inspirationImageUrl,
+  ratioForItem,
+  rememberRatio,
+} from '../lib/imageRatio'
 import { inspirationTitle } from '../lib/labels'
 import { plainPrompt } from '../lib/promptArgs'
 import type { InspirationItem } from '../types'
@@ -117,6 +123,15 @@ export default function InspirationCard({
               if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return
               rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
               onMeasured?.(image.naturalWidth, image.naturalHeight)
+            }}
+            onError={(event) => {
+              reportClientError('error', new Error('inspiration_cover_failed'), {
+                operation: 'inspiration.cover',
+                itemId: item.id,
+                src: inspirationCoverReportSrc(
+                  event.currentTarget.currentSrc || event.currentTarget.src,
+                ),
+              })
             }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 opacity-0 transition-opacity duration-fast ease-motion-out group-hover:opacity-100 group-focus-within:opacity-100 max-md:hidden" />

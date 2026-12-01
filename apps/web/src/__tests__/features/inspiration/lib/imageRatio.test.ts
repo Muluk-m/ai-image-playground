@@ -3,6 +3,7 @@ import {
   aspectLabel,
   clearRatioCache,
   dimensionsForItem,
+  inspirationCoverReportSrc,
   inspirationImageUrl,
   ratioForItem,
   rememberRatio,
@@ -51,7 +52,59 @@ describe('image ratios', () => {
     expect(aspectLabel(1000, 1000)).toBe('1:1')
     expect(
       inspirationImageUrl('https://cms-r2.deepclick.com/image-playground-banana/19778.jpg', 480),
-    ).toBe('https://cms-r2.deepclick.com/image-playground-banana/19778.jpg?w=480')
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/image-playground-banana/19778.jpg',
+    )
     expect(inspirationImageUrl('https://example.com/a.jpg', 480)).toBe('https://example.com/a.jpg')
+  })
+
+  it('forces jpeg via cdn-cgi for cms-r2 covers and leaves other hosts alone', () => {
+    expect(
+      inspirationImageUrl('https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg?w=320&q=85', 480),
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-25-c2dece10aadf.jpg',
+    )
+    expect(
+      inspirationImageUrl(
+        'https://cms-r2.deepclick.com/assets/i25-01-ed38ef508d5c.jpg?w=320&q=85',
+        1400,
+      ),
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=1400,quality=85,format=jpeg/assets/i25-01-ed38ef508d5c.jpg',
+    )
+    expect(
+      inspirationImageUrl(
+        'https://cms-r2.deepclick.com/cdn-cgi/image/width=320,quality=85,format=auto/r26-02-377418ba3149.jpg',
+        480,
+      ),
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-02-377418ba3149.jpg',
+    )
+    expect(
+      inspirationImageUrl(
+        'https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png',
+        480,
+      ),
+    ).toBe('https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png')
+    expect(inspirationImageUrl('not a url', 480)).toBe('not a url')
+    expect(inspirationImageUrl('https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg', 0)).toBe(
+      'https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg',
+    )
+  })
+
+  it('strips query and hash from cover error report URLs', () => {
+    expect(
+      inspirationCoverReportSrc(
+        'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-25-c2dece10aadf.jpg',
+      ),
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-25-c2dece10aadf.jpg',
+    )
+    expect(
+      inspirationCoverReportSrc('https://example.com/covers/a.jpg?token=secret&sig=abc#x'),
+    ).toBe('https://example.com/covers/a.jpg')
+    expect(inspirationCoverReportSrc('not a url')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('data:image/jpeg;base64,abc')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('blob:https://test.muvloom.online/123')).toBe('<invalid-url>')
   })
 })
