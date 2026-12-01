@@ -9,6 +9,7 @@ import {
   videoDurationsForResolution,
 } from '@image-playground/shared'
 import { create } from 'zustand'
+import { registerVideoDraftApplier } from '../../lib/appStorePort'
 import { videoModelOptions } from '../../lib/channels/videoChannels'
 import { clampDraftToSupport } from './lib/draft'
 import type { VideoDraft } from './types'
@@ -95,3 +96,15 @@ export const useVideoStore = create<VideoState>((set, get) => ({
     })
   },
 }))
+
+registerVideoDraftApplier((incoming) => {
+  const support = supportFor(incoming.model)
+  const draft: VideoDraft = {
+    model: incoming.model,
+    duration: incoming.duration,
+    aspectRatio: incoming.aspectRatio,
+    resolution: incoming.resolution,
+    ...(incoming.voices?.length ? { voices: [...incoming.voices] } : {}),
+  }
+  useVideoStore.setState({ draft: support ? clampDraftToSupport(draft, support) : draft })
+})

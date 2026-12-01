@@ -1,13 +1,24 @@
-import type { GenerationDetail } from '@image-playground/shared'
+import {
+  type GenerationDetail,
+  projectArtifactId,
+  type VideoDuration,
+} from '@image-playground/shared'
 import { i18next } from '../i18n'
 import {
   clientProfileToApiProfile,
   getActiveApiProfile,
   normalizeSettings,
 } from '../lib/apiProfiles'
+import { applyVideoDraftToStore, getCanvasWorkspaceProvider } from '../lib/appStorePort'
 import { accountScope } from '../lib/authScope'
 import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
-import { deleteTask as dbDeleteTask, deleteImage, getAllTasks, putTask } from '../lib/db'
+import {
+  deleteTask as dbDeleteTask,
+  deleteImage,
+  getAllTasks,
+  hashDataUrl,
+  putTask,
+} from '../lib/db'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
 import {
@@ -34,6 +45,13 @@ import {
   readRemoteGeneration,
 } from '../lib/remoteGenerations'
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
+import {
+  captureTaskVideoPoster,
+  fallbackVideoPoster,
+  isVideoTask,
+  taskVideoOutputUrl,
+  videoGenerationRecordFromTask,
+} from '../lib/taskVideo'
 import { createTransparentOutputMeta } from '../lib/transparentImage'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
 import {
@@ -53,6 +71,7 @@ import {
   resolveOutputId,
 } from './taskProfile'
 import type { CanvasProfileSnapshot } from './types'
+import { retryVideoTask, submitPreparedVideo } from './videoGeneration'
 
 /**
  * 把一条只在平台留有记录的生成搬到本机：产出、参考图、遮罩都下原图存进本机图库，id 换成本机 id，
@@ -107,6 +126,45 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
  * 重试失败的任务：创建新任务并执行。像素只在平台上的记录先搬回本机，重试和本机记录走同一条路。
  */
 export async function retryTask(task: TaskRecord) {
+  if (isVideoTask(task)) {
+    if (!task.remoteOnly) return retryVideoTask(task)
+    const { showToast } = useStore.getState()
+    if (!task.apiModel || !task.video) {
+      showToast(i18next.t('reject.modelUnsupported', { ns: 'video' }), 'error')
+      return
+    }
+    try {
+      const inputImages = await Promise.all(
+        task.inputImageIds.map(async (ref): Promise<InputImage> => {
+          const dataUrl = await resolveMediaSource(ref, 'original', true)
+          return { id: await hashDataUrl(dataUrl), dataUrl }
+        }),
+      )
+      let acknowledged: Promise<void> = Promise.resolve()
+      await submitPreparedVideo(
+        {
+          prompt: task.prompt,
+          video: {
+            model: task.apiModel,
+            duration: task.video.durationSeconds as VideoDuration,
+            aspectRatio: task.video.aspectRatio,
+            resolution: task.video.resolution,
+            ...(task.video.voices?.length ? { voices: [...task.video.voices] } : {}),
+          },
+          inputImages,
+        },
+        {
+          onAcknowledged: (ack) => {
+            acknowledged = ack
+          },
+        },
+      )
+      await acknowledged
+    } catch {
+      showToast(i18next.t('task.inputImageMissing', { ns: 'store' }), 'error')
+    }
+    return
+  }
   return retryLocalTask(await materializeRemoteTask(task))
 }
 
@@ -209,6 +267,30 @@ export async function reuseConfig(task: TaskRecord) {
 async function reuseLocalConfig(task: TaskRecord) {
   const { settings, setParams, replaceInputImages, setMaskDraft, clearMaskDraft, showToast } =
     useStore.getState()
+  // 恢复输入图片
+  const imgs: InputImage[] = []
+  for (const imgId of task.inputImageIds) {
+    const dataUrl = await ensureImageCached(imgId)
+    if (dataUrl) {
+      imgs.push({ id: imgId, dataUrl })
+    }
+  }
+  if (isVideoTask(task) && task.video && task.apiModel) {
+    applyVideoDraftToStore({
+      model: task.apiModel,
+      duration: task.video.durationSeconds as VideoDuration,
+      aspectRatio: task.video.aspectRatio,
+      resolution: task.video.resolution,
+      ...(task.video.voices?.length ? { voices: task.video.voices } : {}),
+    })
+    useStore.setState({ createTarget: 'video', batchSharedImages: [], batchZoneNotice: null })
+    replaceInputImages(imgs, { prompt: task.prompt })
+    clearMaskDraft()
+    useStore.getState().setAppMode('image')
+    showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
+    return
+  }
+
   const normalizedSettings = normalizeSettings(settings)
 
   setParams(
@@ -218,16 +300,11 @@ async function reuseLocalConfig(task: TaskRecord) {
   )
   clearMaskDraft()
 
-  // 恢复输入图片
-  const imgs: InputImage[] = []
-  for (const imgId of task.inputImageIds) {
-    const dataUrl = await ensureImageCached(imgId)
-    if (dataUrl) {
-      imgs.push({ id: imgId, dataUrl })
-    }
-  }
-  // 复用历史配置面向单次生图坐标系：若当前在批量模式先清掉共用参考并回到普通图片生成。
-  if (useStore.getState().createTarget === 'batch') {
+  // 复用历史配置面向单次生图坐标系：若当前在批量或视频模式先切回普通图片生成。
+  if (
+    useStore.getState().createTarget === 'batch' ||
+    useStore.getState().createTarget === 'video'
+  ) {
     useStore.setState({ createTarget: 'generate', batchSharedImages: [], batchZoneNotice: null })
   }
   // 条与提示词一起换：这句话是按这条记录自己的参考图序号写的，分两步写会按旧条重排坏。
@@ -275,6 +352,7 @@ export function editImageInComposer(image: InputImage): boolean {
 
 /** 对任务的某张输出图开启遮罩编辑（局部重绘）。不传 imageId 时默认取首张输出图。 */
 export async function editOutputImage(task: TaskRecord, imageId?: string) {
+  if (isVideoTask(task)) return
   const local = await materializeRemoteTask(task)
   const targetId = resolveOutputId(task, local, imageId)
   if (!targetId) return
@@ -362,6 +440,7 @@ export async function addCompletedCanvasTask(args: {
  */
 export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
   if (task.remoteOnly) return placeRemoteOutputOnCanvas(task, imageId)
+  if (isVideoTask(task)) return placeLocalVideoOnCanvas(task)
   const { queueCanvasImages, setAppMode, showToast } = useStore.getState()
   const targetId = imageId ?? task.outputImages?.[0]
   if (!targetId) return
@@ -384,6 +463,66 @@ export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
   }
   queueCanvasImages([dataUrl])
   setAppMode('canvas')
+}
+
+async function placeLocalVideoOnCanvas(task: TaskRecord) {
+  const { showToast, setAppMode } = useStore.getState()
+  const taskId = task.bffRequestId ?? task.id
+  const outputIndex = task.outputPositions?.[0] ?? 0
+  const videoUrl = taskVideoOutputUrl(task)
+  if (!videoUrl) {
+    showToast(i18next.t('toast.canvasPlaceFailed', { ns: 'store' }), 'error')
+    return
+  }
+  const sameAccount = accountScope()
+  try {
+    const canvasProvider = getCanvasWorkspaceProvider()
+    const workspace = canvasProvider.currentWorkspace()
+    const projectId = canvasProvider.currentProjectId()
+    const isCurrent = () =>
+      sameAccount() &&
+      canvasProvider.currentWorkspace() === workspace &&
+      canvasProvider.currentProjectId() === projectId
+    const artifactId = projectArtifactId(taskId, outputIndex)
+    const poster =
+      (await captureTaskVideoPoster(videoUrl)) ?? fallbackVideoPoster(task.video?.aspectRatio)
+    const generation = videoGenerationRecordFromTask(task)
+    await workspace.ready
+    if (!isCurrent()) return
+    if (workspace.getSnapshot().loadFailed) throw new Error('project_unavailable')
+    const result = await workspace.sink.place(
+      [
+        {
+          artifactId,
+          taskId,
+          name: task.prompt,
+          prompt: task.prompt,
+          dataUrl: poster,
+          video: {
+            taskId,
+            outputIndex,
+            ...(generation ? { generation } : {}),
+          },
+        },
+      ],
+      { isCurrent },
+    )
+    if (!isCurrent()) return
+    if (result !== 'placed') throw new Error('project_not_ready')
+    if (!(await workspace.flush())) throw new Error('save_failed')
+    if (!isCurrent()) return
+    workspace.sink.focus([artifactId])
+    setAppMode('canvas')
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : ''
+    showToast(
+      i18next.t(
+        reason === 'project_not_ready' ? 'toast.canvasNotReady' : 'toast.canvasPlaceFailed',
+        { ns: 'store' },
+      ),
+      'error',
+    )
+  }
 }
 
 /** 平台记录的输出按序号对回详情里的那一张，再交给显式放置；失败按原因给话说清。 */

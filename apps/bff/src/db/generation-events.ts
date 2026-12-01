@@ -17,7 +17,6 @@ export async function publishGenerations(tx: Transaction, taskIds: string[]) {
           inArray(schema.tasks.id, taskIds.slice(offset, offset + TASK_BATCH_SIZE)),
           isNotNull(schema.tasks.user_id),
           eq(schema.tasks.kind, 'queue'),
-          sql`${resolvedTaskRequestPayload} -> 'video' IS NULL`,
           // 画布候选只活在队列里，不进作品列表。已经写过的旧行由列表查询排除。
           sql`${resolvedTaskRequestPayload} ->> 'output_retention' IS DISTINCT FROM 'candidate'`,
         ),
@@ -47,7 +46,7 @@ export async function publishGenerations(tx: Transaction, taskIds: string[]) {
             WHEN ${schema.tasks.status} = 'completed' AND EXISTS (SELECT 1 FROM generation_images WHERE generation_id = ${schema.tasks.id} AND role = 'output') THEN 'ready'
             ELSE 'none' END,
           ${schema.tasks.error_type}, payload.request_payload ->> 'prompt',
-          jsonb_strip_nulls(jsonb_build_object('no_rewrite', payload.request_payload -> 'no_rewrite','size', payload.request_payload -> 'size','quality', payload.request_payload -> 'quality','output_format', payload.request_payload -> 'output_format','output_compression', payload.request_payload -> 'output_compression','moderation', payload.request_payload -> 'moderation','aspect_ratio', payload.request_payload -> 'aspect_ratio','image_size', payload.request_payload -> 'image_size','thinking_level', payload.request_payload -> 'thinking_level','n', payload.request_payload -> 'n','frame_count', payload.request_payload -> 'frame_count','frame_duration_ms', payload.request_payload -> 'frame_duration_ms')),
+          jsonb_strip_nulls(jsonb_build_object('no_rewrite', payload.request_payload -> 'no_rewrite','size', payload.request_payload -> 'size','quality', payload.request_payload -> 'quality','output_format', payload.request_payload -> 'output_format','output_compression', payload.request_payload -> 'output_compression','moderation', payload.request_payload -> 'moderation','aspect_ratio', payload.request_payload -> 'aspect_ratio','image_size', payload.request_payload -> 'image_size','thinking_level', payload.request_payload -> 'thinking_level','n', payload.request_payload -> 'n','frame_count', payload.request_payload -> 'frame_count','frame_duration_ms', payload.request_payload -> 'frame_duration_ms','video', CASE WHEN payload.request_payload -> 'video' IS NOT NULL THEN (payload.request_payload -> 'video') - 'source_video' ELSE NULL END)),
           jsonb_strip_nulls(jsonb_build_object('size', payload.result_payload -> 'size', 'quality', payload.result_payload -> 'quality', 'output_format', payload.result_payload -> 'output_format')),
           ${schema.tasks.submitted_at}, ${schema.tasks.started_at}, ${schema.tasks.completed_at}, ${head!.sequence.toString()}::bigint,
           CASE WHEN ${schema.tasks.agent_conversation_id} IS NOT NULL AND ${schema.tasks.agent_turn_id} IS NOT NULL THEN

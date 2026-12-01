@@ -125,5 +125,9 @@
   },
   "resolution": {
     "upscaled": "{{target}} 由 {{source}} 放大"
+  },
+  "home": {
+    "maxTwoFrames": "首页视频生成最多添加首帧、尾帧共 2 张参考图",
+    "swapFrames": "对调首尾帧"
   }
 }

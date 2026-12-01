@@ -1,3 +1,9 @@
+import type {
+  VideoAspectRatio,
+  VideoDuration,
+  VideoGenerationRecord,
+  VideoResolution,
+} from '@image-playground/shared'
 import type { AppSettings, InputImage, MaskDraft, TaskParams } from '../types'
 import type { AppMode } from './appPaths'
 import type { PlatformGenerationRow } from './platformGenerations'
@@ -47,11 +53,19 @@ export interface AppStoreStatePort {
 export interface AppStorePort {
   getState: () => AppStoreStatePort
   setState: (partial: {
-    createTarget?: 'generate' | 'batch'
+    createTarget?: 'generate' | 'batch' | 'video'
     batchSharedImages?: InputImage[]
     batchZoneNotice?: null
   }) => void
   subscribe: (listener: () => void) => () => void
+}
+
+export interface VideoDraftPatch {
+  readonly model: string
+  readonly duration: VideoDuration
+  readonly aspectRatio: VideoAspectRatio
+  readonly resolution: VideoResolution
+  readonly voices?: readonly string[]
 }
 
 export interface CanvasPlacementWorkspace {
@@ -64,6 +78,12 @@ export interface CanvasPlacementWorkspace {
         taskId: string
         name: string
         dataUrl: string
+        prompt?: string
+        video?: {
+          readonly taskId: string
+          readonly outputIndex: number
+          readonly generation?: VideoGenerationRecord
+        }
       }[],
       options?: { isCurrent?: () => boolean },
     ) => Promise<string>
@@ -79,6 +99,17 @@ export interface CanvasWorkspaceProvider {
 
 let registeredStorePort: AppStorePort | null = null
 let registeredCanvasProvider: CanvasWorkspaceProvider | null = null
+let registeredVideoDraftApplier: ((draft: VideoDraftPatch) => void) | null = null
+
+export function registerVideoDraftApplier(
+  applier: ((draft: VideoDraftPatch) => void) | null,
+): void {
+  registeredVideoDraftApplier = applier
+}
+
+export function applyVideoDraftToStore(draft: VideoDraftPatch): void {
+  registeredVideoDraftApplier?.(draft)
+}
 
 export function registerAppStorePort(port: AppStorePort | null): void {
   registeredStorePort = port

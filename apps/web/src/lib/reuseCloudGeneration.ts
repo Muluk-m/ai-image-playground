@@ -1,7 +1,7 @@
-import { PROMPT_REWRITE_GUARD_PREFIX } from '@image-playground/shared'
-import type { InputImage, TaskParams, TaskRecord } from '../types'
+import { PROMPT_REWRITE_GUARD_PREFIX, type VideoDuration } from '@image-playground/shared'
+import type { InputImage, TaskParams, TaskRecord, TaskVideoMeta } from '../types'
 import { createBuiltinEdgeProfile, normalizeSettings } from './apiProfiles'
-import { getAppStorePort } from './appStorePort'
+import { applyVideoDraftToStore, getAppStorePort } from './appStorePort'
 import { scopedStorageName } from './authScope'
 import { getPublicChannels } from './channels/publicChannels'
 import { resolveMediaSource } from './cloudMedia'
@@ -16,6 +16,7 @@ export interface CloudReuseSource {
   model: string
   prompt: string
   params: TaskParams
+  video?: TaskVideoMeta
   /** `aip-media:` 引用，像素仍在平台上。 */
   inputs: readonly string[]
   mask: string | null
@@ -29,6 +30,7 @@ export function cloudReuseSourceFromTask(task: TaskRecord): CloudReuseSource | n
     model: task.apiModel,
     prompt: task.prompt,
     params: task.params,
+    ...(task.video ? { video: task.video } : {}),
     inputs: task.inputImageIds,
     mask: task.maskImageId ?? null,
   }
@@ -90,6 +92,20 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
   current()
   const storePort = getAppStorePort()
   const state = storePort.getState()
+  if (source.video) {
+    applyVideoDraftToStore({
+      model: source.model,
+      duration: source.video.durationSeconds as VideoDuration,
+      aspectRatio: source.video.aspectRatio,
+      resolution: source.video.resolution,
+      ...(source.video.voices?.length ? { voices: source.video.voices } : {}),
+    })
+    storePort.setState({ createTarget: 'video', batchSharedImages: [], batchZoneNotice: null })
+    state.replaceInputImages(inputs, { prompt: source.prompt })
+    state.setMaskDraft(null)
+    state.setAppMode('image')
+    return
+  }
   const settings = normalizeSettings(state.settings)
   const profile =
     settings.profiles.find(
@@ -102,7 +118,7 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
     activeProfileId: profile.id,
   })
   state.setParams(params)
-  if (state.createTarget === 'batch') {
+  if (state.createTarget === 'batch' || state.createTarget === 'video') {
     storePort.setState({ createTarget: 'generate', batchSharedImages: [], batchZoneNotice: null })
   }
   // 条与提示词一起换：这句话按这条记录自己的参考图序号写成，分两步写会按旧条把它重排坏。

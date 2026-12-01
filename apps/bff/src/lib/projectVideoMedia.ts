@@ -65,28 +65,20 @@ export async function promoteQueueVideo(userId: string, taskId: string, outputIn
   return work
 }
 
-async function promote(userId: string, taskId: string, outputIndex: number) {
-  const [task] = await db
-    .select({
-      status: schema.tasks.status,
-      provider: schema.tasks.provider,
-      result_payload: resolvedTaskResultPayload,
-    })
-    .from(schema.tasks)
-    .leftJoin(schema.task_payloads, eq(schema.task_payloads.task_id, schema.tasks.id))
-    .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.user_id, userId)))
-  if (!task) throw new MediaError(404, 'task_not_found')
-  if (task.status !== 'completed') throw new MediaError(409, 'task_not_ready')
-  const provider = asQueueProvider(task.provider)
-  const ref = provider && resolveImageBytesRef(provider, task.result_payload, outputIndex)
-  if (!ref || ref.kind !== 'object' || ref.mime !== 'video/mp4')
-    throw new MediaError(404, 'video_output_not_found')
+export async function archiveVideoObjectRef(
+  userId: string,
+  ref: { object: string; mime: string; store?: string },
+  outerSignal?: AbortSignal,
+) {
+  if (ref.mime !== 'video/mp4') throw new MediaError(422, 'media_type_mismatch')
   const store = ref.store === 'durable' ? durableMediaStore() : objectStore()
-  const signal = AbortSignal.timeout(120_000)
+  const signal = outerSignal
+    ? AbortSignal.any([outerSignal, AbortSignal.timeout(120_000)])
+    : AbortSignal.timeout(120_000)
   let destination: string | undefined
   let published = false
   try {
-    const source = await store.open(ref.data, signal)
+    const source = await store.open(ref.object, signal)
     if (!Number.isSafeInteger(source.size) || source.size <= 0)
       throw new MediaError(422, 'media_size_mismatch')
     if (source.size > config.operator.quotas['sync:asset-video-bytes'])
@@ -119,7 +111,7 @@ async function promote(userId: string, taskId: string, outputIndex: number) {
       if (row.status !== 'pending') throw new MediaError(409, 'media_deleting')
       destination = `objects/${userId}/${row.id}/${crypto.randomUUID()}`
       const key = `${destination}/original`
-      const fresh = await store.open(ref.data, signal)
+      const fresh = await store.open(ref.object, signal)
       if (fresh.size !== source.size) throw new MediaError(422, 'media_size_mismatch')
       await durableMediaStore().writeStream(
         key,
@@ -171,6 +163,29 @@ async function promote(userId: string, taskId: string, outputIndex: number) {
       }
     }
   }
+}
+
+async function promote(userId: string, taskId: string, outputIndex: number) {
+  const [task] = await db
+    .select({
+      status: schema.tasks.status,
+      provider: schema.tasks.provider,
+      result_payload: resolvedTaskResultPayload,
+    })
+    .from(schema.tasks)
+    .leftJoin(schema.task_payloads, eq(schema.task_payloads.task_id, schema.tasks.id))
+    .where(and(eq(schema.tasks.id, taskId), eq(schema.tasks.user_id, userId)))
+  if (!task) throw new MediaError(404, 'task_not_found')
+  if (task.status !== 'completed') throw new MediaError(409, 'task_not_ready')
+  const provider = asQueueProvider(task.provider)
+  const ref = provider && resolveImageBytesRef(provider, task.result_payload, outputIndex)
+  if (!ref || ref.kind !== 'object' || ref.mime !== 'video/mp4')
+    throw new MediaError(404, 'video_output_not_found')
+  return archiveVideoObjectRef(userId, {
+    object: ref.data,
+    mime: ref.mime,
+    store: ref.store,
+  })
 }
 
 export async function serveMediaContent(userId: string, mediaId: string, request: Request) {

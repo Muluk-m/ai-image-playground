@@ -2,7 +2,8 @@
   "download": {
     "start": "开始下载",
     "failed": "下载失败",
-    "export": "导出图片"
+    "export": "导出图片",
+    "video": "下载视频"
   },
   "action": {
     "retryTask": "重试任务",
@@ -30,13 +31,17 @@
     "format": "格式",
     "moderation": "审核",
     "count": "数量",
-    "compression": "压缩率"
+    "compression": "压缩率",
+    "duration": "时长",
+    "aspectRatio": "画幅",
+    "resolution": "清晰度"
   },
   "card": {
     "generating": "生成中...",
     "progress": "生成中 {{percent}}%",
     "gifBadge": "GIF · {{count}} 帧",
     "svgBadge": "矢量",
+    "videoBadge": "视频",
     "batchQueued": "排队中",
     "phase": {
       "queued": "排队中...",
@@ -81,6 +86,9 @@
     "copyReference": "复制参考图",
     "loadingImage": "正在读取图片",
     "loadingOriginal": "原图加载中",
+    "videoPlaybackFailed": "视频加载失败",
+    "videoReload": "重试",
+    "videoLoading": "正在加载视频",
     "paramsSection": "参数配置",
     "source": "来源",
     "createdAt": "创建于 {{time}}",
