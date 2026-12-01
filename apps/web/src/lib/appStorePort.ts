@@ -80,6 +80,7 @@ export interface CanvasPlacementWorkspace {
         dataUrl: string
         prompt?: string
         video?: {
+          readonly mediaId?: string
           readonly taskId: string
           readonly outputIndex: number
           readonly generation?: VideoGenerationRecord

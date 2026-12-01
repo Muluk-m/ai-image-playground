@@ -80,6 +80,7 @@ import {
   quickGenerateAdmission,
 } from '../lib/batchGenerate'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
+import { getStoredChannels, subscribeChannels } from '../lib/channels/channelStore'
 import { getPublicChannels } from '../lib/channels/publicChannels'
 import { videoModelOptions } from '../lib/channels/videoChannels'
 import { getAttachmentLimits, isClientCapabilityEnabled } from '../lib/clientCapabilities'
@@ -296,26 +297,24 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
   const activeView = clientProfileToApiProfile(activeProfile)
+  const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
   const submitImageCount = getSubmissionImageCount(prompt, slotValues, params.n)
-  const generateLabel =
-    submitImageCount > 1
-      ? t('submit.generateCount', { count: submitImageCount })
-      : t('common:action.generate')
   // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
   const createTarget = useStore((s) => s.createTarget)
   const isBatchMode = inline && createTarget === 'batch'
   const isVideoMode = inline && createTarget === 'video'
   const toCanvas = inline && createTarget !== 'generate' && createTarget !== 'batch' && !isVideoMode
+  const generateLabel =
+    !isVideoMode && submitImageCount > 1
+      ? t('submit.generateCount', { count: submitImageCount })
+      : t('common:action.generate')
   const videoDraft = useVideoStore((s) => s.draft)
-  const videoOption = useMemo(
-    () =>
-      isVideoMode
-        ? (videoModelOptions().find((item) => item.modelId === videoDraft.model) ??
-          videoModelOptions()[0] ??
-          null)
-        : null,
-    [isVideoMode, videoDraft.model],
-  )
+  const videoOption = useMemo(() => {
+    if (!isVideoMode) return null
+    void storedChannels
+    const options = videoModelOptions()
+    return options.find((item) => item.modelId === videoDraft.model) ?? options[0] ?? null
+  }, [isVideoMode, videoDraft.model, storedChannels])
   const hasSubmitApiConfig = isVideoMode
     ? Boolean(videoOption)
     : activeProfile.source === 'builtin-edge' || Boolean(activeView.apiKey)
@@ -713,16 +712,18 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         ? t('submit.submitting')
         : toCanvas
           ? t('submit.startCanvas')
-          : maskDraft
-            ? t('submit.maskEdit')
-            : batchActive
-              ? batchTotalCredits === undefined
-                ? t('batch.sendLabel', { count: batchImageCount })
-                : t('batch.sendLabelCredits', {
-                    count: batchImageCount,
-                    credits: batchTotalCredits.toLocaleString(),
-                  })
-              : generateLabel
+          : isVideoMode
+            ? generateLabel
+            : maskDraft
+              ? t('submit.maskEdit')
+              : batchActive
+                ? batchTotalCredits === undefined
+                  ? t('batch.sendLabel', { count: batchImageCount })
+                  : t('batch.sendLabelCredits', {
+                      count: batchImageCount,
+                      credits: batchTotalCredits.toLocaleString(),
+                    })
+                : generateLabel
   const submitShortcut = (() => {
     const coarse =
       typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false)
@@ -738,10 +739,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       ? t('submit.startCanvas')
       : hasSubmitApiConfig
         ? submitShortcut
-          ? maskDraft
+          ? !isVideoMode && maskDraft
             ? t('submit.maskEditShortcut', { shortcut: submitShortcut })
             : t('submit.generateShortcut', { shortcut: submitShortcut })
-          : maskDraft
+          : !isVideoMode && maskDraft
             ? t('submit.maskEdit')
             : generateLabel
         : t('submit.noModel'))
@@ -1854,7 +1855,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
               size="icon-xs"
               aria-label={t('video:home.swapFrames')}
               className="self-center text-muted-foreground"
-              onClick={() => useStore.getState().reorderInputImages(0, 1)}
+              onClick={() => useStore.getState().moveInputImage(1, 0)}
             >
               <Icon name="replace" size="xs" />
             </Button>

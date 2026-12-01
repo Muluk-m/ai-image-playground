@@ -98,20 +98,26 @@ export default function WorksTab({ search }: { search: string }) {
   const query = search.trim().toLowerCase()
 
   const ordered = useMemo(() => [...tasks].sort((a, b) => b.createdAt - a.createdAt), [tasks])
+  const mediaOrdered = useMemo(
+    () =>
+      mediaFilter === 'all'
+        ? ordered
+        : ordered.filter((task) => matchesWorksMediaFilter(task, mediaFilter)),
+    [ordered, mediaFilter],
+  )
   const visible = useMemo(
     () =>
-      ordered.filter(
+      mediaOrdered.filter(
         (task) =>
-          matchesWorksFilter(workSource(task, rowsById), filter) &&
-          matchesWorksMediaFilter(task, mediaFilter) &&
-          matchesSearch(task, query),
+          matchesWorksFilter(workSource(task, rowsById), filter) && matchesSearch(task, query),
       ),
-    [ordered, rowsById, filter, mediaFilter, query],
+    [mediaOrdered, rowsById, filter, query],
   )
-  // 搜索时只数读下来的；否则按服务端总数，加减本机新出的与刚删的。
+  // 搜索或按媒体类型筛选时按过滤后的列表数；否则按服务端总数，加减本机新出的与刚删的。
   const counts = useMemo(
-    () => worksCounts(ordered, rowsById, query ? null : cloud.snapshot),
-    [ordered, rowsById, query, cloud.snapshot],
+    () =>
+      worksCounts(mediaOrdered, rowsById, query || mediaFilter !== 'all' ? null : cloud.snapshot),
+    [mediaOrdered, rowsById, query, mediaFilter, cloud.snapshot],
   )
   const visibleIds = useMemo(() => visible.map((task) => task.id), [visible])
 
@@ -161,7 +167,7 @@ export default function WorksTab({ search }: { search: string }) {
         // 筛到的还没读到：继续往后读，直到有一张或读完。
         <LoadMoreSentinel loading={cloud.loading} onLoadMore={cloud.loadMore} />
       ) : (
-        <EmptyState title={t(query ? 'works.noMatch' : 'works.empty')} />
+        <EmptyState title={t(query || mediaFilter !== 'all' ? 'works.noMatch' : 'works.empty')} />
       )}
       <TaskBulkActions visibleTaskIds={visibleIds} placement="page" />
     </div>
@@ -439,7 +445,9 @@ const WorkTile = memo(function WorkTile({
       {videoTask && task.status === 'done' && (
         <span className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/55 px-1.5 py-0.5 font-mono text-label-sm text-white">
           <Icon name="play" size="xs" />
-          {task.video ? formatVideoDuration(task.video.durationSeconds) : tTask('card.videoBadge')}
+          {task.video
+            ? formatVideoDuration(task.video.actualDurationSeconds ?? task.video.durationSeconds)
+            : tTask('card.videoBadge')}
         </span>
       )}
       {source === 'canvas' && (

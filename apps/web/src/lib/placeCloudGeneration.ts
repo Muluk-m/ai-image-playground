@@ -2,6 +2,7 @@ import {
   type GenerationDetail,
   type GenerationImage,
   projectArtifactId,
+  type VideoDuration,
   type VideoGenerationRecord,
 } from '@image-playground/shared'
 import { getAppStorePort, getCanvasWorkspaceProvider } from './appStorePort'
@@ -33,7 +34,7 @@ export async function placeCloudGeneration(
     isVideo && videoReq
       ? {
           model: detail.model,
-          durationSeconds: videoReq.duration_seconds,
+          duration: videoReq.duration_seconds as VideoDuration,
           aspectRatio: videoReq.aspect_ratio,
           resolution: videoReq.resolution,
           ...(videoReq.voices?.length ? { voices: [...videoReq.voices] } : {}),
@@ -58,6 +59,7 @@ export async function placeCloudGeneration(
           ? {
               prompt,
               video: {
+                mediaId: image.mediaId,
                 taskId: detail.id,
                 outputIndex: image.index,
                 ...(videoGeneration ? { generation: videoGeneration } : {}),

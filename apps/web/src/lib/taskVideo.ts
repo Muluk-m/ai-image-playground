@@ -1,4 +1,4 @@
-import type { VideoGenerationRecord, VideoRequest } from '@image-playground/shared'
+import type { VideoDuration, VideoGenerationRecord, VideoRequest } from '@image-playground/shared'
 import type { TaskRecord, TaskVideoMeta } from '../types'
 import { authenticatedBffFetch } from './authClient'
 import { queueOutputUrl } from './channels/queueClient'
@@ -80,7 +80,7 @@ export function videoGenerationRecordFromTask(task: TaskRecord): VideoGeneration
   if (!task.video || !task.apiModel) return undefined
   return {
     model: task.apiModel,
-    durationSeconds: task.video.durationSeconds,
+    duration: task.video.durationSeconds as VideoDuration,
     aspectRatio: task.video.aspectRatio,
     resolution: task.video.resolution,
     ...(task.video.voices?.length ? { voices: [...task.video.voices] } : {}),

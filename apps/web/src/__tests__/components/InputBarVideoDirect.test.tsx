@@ -4,7 +4,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const handoffSpy = vi.fn(async () => true)
+const handoffSpy = vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true)
 vi.mock('../../features/agent/lib/heroHandoff', () => ({
   startCanvasFromComposer: (...args: unknown[]) => handoffSpy(...args),
 }))
@@ -19,6 +19,7 @@ import { setChannels } from '../../lib/channels/channelStore'
 import type { PublicChannel } from '../../lib/channels/types'
 import { useStore } from '../../store'
 import * as videoGenerationModule from '../../store/videoGeneration'
+import { openReferenceStack } from '../helpers/radix'
 
 declare global {
   // eslint-disable-next-line no-var
@@ -29,8 +30,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const VIDEO_CHANNELS: PublicChannel[] = [
   {
     id: 'ch-video',
-    name: 'Video Channel',
+    label: 'Video Channel',
     kind: 'openai-queue',
+    defaults: {},
     models: [
       {
         id: 'grok-imagine-video-1.5-lite',
@@ -105,6 +107,24 @@ describe('Home InputBar direct video submission', () => {
 
     expect(submitVideoSpy).toHaveBeenCalledTimes(1)
     expect(handoffSpy).not.toHaveBeenCalled()
+  })
+
+  it('swaps first and last frames when swap button is clicked', () => {
+    act(() => {
+      useStore.setState({
+        inputImages: [
+          { id: 'img-first', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+          { id: 'img-last', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+        ],
+      })
+    })
+    openReferenceStack(host)
+    const swapBtn = host.querySelector<HTMLButtonElement>('button[aria-label="对调首尾帧"]')
+    expect(swapBtn).toBeTruthy()
+    act(() => {
+      swapBtn?.click()
+    })
+    expect(useStore.getState().inputImages.map((img) => img.id)).toEqual(['img-last', 'img-first'])
   })
 
   it('blocks submission when 2 frames are attached to a video model that does not support last frame', () => {

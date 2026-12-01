@@ -484,6 +484,7 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
       canvasProvider.currentWorkspace() === workspace &&
       canvasProvider.currentProjectId() === projectId
     const artifactId = projectArtifactId(taskId, outputIndex)
+    const mediaId = task.outputImages?.[0] ? mediaIdentity(task.outputImages[0]) : undefined
     const poster =
       (await captureTaskVideoPoster(videoUrl)) ?? fallbackVideoPoster(task.video?.aspectRatio)
     const generation = videoGenerationRecordFromTask(task)
@@ -499,6 +500,7 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
           prompt: task.prompt,
           dataUrl: poster,
           video: {
+            ...(mediaId ? { mediaId } : {}),
             taskId,
             outputIndex,
             ...(generation ? { generation } : {}),

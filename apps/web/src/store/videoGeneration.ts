@@ -1,4 +1,5 @@
 import {
+  type ResultImageMeta,
   type VideoDuration,
   type VideoRequest,
   videoPromptRejection,
@@ -7,15 +8,14 @@ import {
 } from '@image-playground/shared'
 import { accountRequired, requireAccount } from '../auth/loginPrompt'
 import { discardPendingSubmission, queuePendingSubmission } from '../auth/pendingSubmission'
+import { clampDraftToSupport } from '../features/video/lib/draft'
 import { videoRejectionText } from '../features/video/lib/labels'
 import { useVideoStore } from '../features/video/store'
 import type { VideoDraft } from '../features/video/types'
 import { i18next, UserFacingError } from '../i18n'
-import {
-  awaitQueueOutputs,
-  type ResultImageMeta,
-  submitVideoRequest,
-} from '../lib/channels/queueClient'
+import { accountScope } from '../lib/authScope'
+import { getStoredChannels } from '../lib/channels/channelStore'
+import { awaitQueueOutputs, submitVideoRequest } from '../lib/channels/queueClient'
 import type { PublicChannel } from '../lib/channels/types'
 import { videoModelOptions } from '../lib/channels/videoChannels'
 import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
@@ -77,20 +77,23 @@ async function runSupervisedVideoJob(args: {
   acknowledge?: () => void
 }): Promise<void> {
   const { taskId, createdAt, stored, submit, acknowledge } = args
+  const sameAccount = accountScope()
   activeVideoTaskIds.add(taskId)
   try {
     await superviseGeneration<string, { requestId: string; outputs: ResultImageMeta[] }>(
       taskId,
       {
         async delivered(id, { requestId, outputs }) {
-          const finishedAt = Date.now()
+          if (!sameAccount()) return
           const current = useStore.getState().tasks.find((item) => item.id === id)
+          if (!current || current.status !== 'running') return
+          const finishedAt = Date.now()
           const measuredDuration = outputs[0]?.duration_seconds
           const nextVideo =
-            current?.video && typeof measuredDuration === 'number' && measuredDuration > 0
-              ? { ...current.video, durationSeconds: measuredDuration }
-              : current?.video
-          transitionVideoTask(id, 'complete', {
+            current.video && typeof measuredDuration === 'number' && measuredDuration > 0
+              ? { ...current.video, actualDurationSeconds: measuredDuration }
+              : current.video
+          transitionVideoTask(id, 'succeed', {
             ...(nextVideo ? { video: nextVideo } : {}),
             error: null,
             errorCode: undefined,
@@ -99,12 +102,17 @@ async function runSupervisedVideoJob(args: {
           })
           // 账号同步开启时顺手拉回云端归档记录，拿到持久化 `aip-media:<id>` 供队列过期后继续播放。
           if (isClientCapabilityEnabled('accounts:sync')) {
-            void readRemoteGeneration(requestId).then((detail) => {
-              if (detail) void refreshPlatformGeneration(detail)
-            })
+            void readRemoteGeneration(requestId)
+              .then((detail) => {
+                if (detail && sameAccount()) return refreshPlatformGeneration(detail)
+              })
+              .catch(() => {})
           }
         },
         failed(id, failure) {
+          if (!sameAccount()) return
+          const current = useStore.getState().tasks.find((item) => item.id === id)
+          if (!current || current.status !== 'running') return
           const finishedAt = Date.now()
           transitionVideoTask(id, failure.cancelled ? 'cancel' : 'fail', {
             error: failure.text,
@@ -146,7 +154,9 @@ function buildHomeVideoRequest(draft: VideoDraft, inputCount: number): VideoRequ
 
 function findVideoOption(modelId: string): { channel: PublicChannel; modelId: string } | null {
   const found = videoModelOptions().find((item) => item.modelId === modelId)
-  return found ? { channel: found.channel, modelId: found.modelId } : null
+  if (!found) return null
+  const channel = getStoredChannels().find((entry) => entry.id === found.channelId)
+  return channel ? { channel, modelId: found.modelId } : null
 }
 
 /** 首页视频直出提交：校验模型与首尾帧、过登录/计费门禁、建本机视频任务并走队列轮询。 */
@@ -221,7 +231,7 @@ export async function submitPreparedVideo(
     params: { ...DEFAULT_PARAMS },
     apiProvider: option.channel.kind === 'gemini-queue' ? 'gemini' : 'openai',
     apiProfileId: `builtin:${option.channel.id}`,
-    apiProfileName: option.channel.name,
+    apiProfileName: option.channel.label,
     apiModel: option.modelId,
     inputImageIds: input.inputImages.map((img) => img.id),
     outputImages: [],
@@ -273,6 +283,8 @@ export async function submitPreparedVideo(
 /** 首页「视频生成」档点击发送：留在首页直接提交视频任务，受理后按设置清空输入框。 */
 export async function submitVideoTask(options: { holdClear?: Promise<unknown> } = {}) {
   const { settings, prompt, inputImages, createTarget } = useStore.getState()
+  // 与界面一致：若草稿模型尚未对齐到当前可用渠道清单，先同步再快照。
+  useVideoStore.getState().syncModelOptions()
   const videoDraft = structuredClone(useVideoStore.getState().draft)
   const sourcePath = typeof window !== 'undefined' ? window.location.pathname : undefined
   const context = watchSubmissionContext(sourcePath)
@@ -383,17 +395,19 @@ export async function retryVideoTask(task: TaskRecord): Promise<void> {
     }
     inputImages.push({ id: imgId, dataUrl })
   }
+  const option = videoModelOptions().find((item) => item.modelId === task.apiModel)
+  const rawDraft: VideoDraft = {
+    model: task.apiModel,
+    duration: task.video.durationSeconds as VideoDuration,
+    aspectRatio: task.video.aspectRatio,
+    resolution: task.video.resolution,
+    ...(task.video.voices?.length ? { voices: [...task.video.voices] } : {}),
+  }
   let acknowledged: Promise<void> = Promise.resolve()
   await submitPreparedVideo(
     {
       prompt: task.prompt,
-      video: {
-        model: task.apiModel,
-        duration: task.video.durationSeconds as VideoDuration,
-        aspectRatio: task.video.aspectRatio,
-        resolution: task.video.resolution,
-        ...(task.video.voices?.length ? { voices: [...task.video.voices] } : {}),
-      },
+      video: option ? clampDraftToSupport(rawDraft, option.support) : rawDraft,
       inputImages,
     },
     {

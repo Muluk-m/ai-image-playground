@@ -409,7 +409,9 @@ export default function TaskCard({
                 {task.video && (
                   <span className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/55 px-1.5 py-0.5 font-mono text-label-sm text-white">
                     <Icon name="play" size="xs" />
-                    {formatVideoDuration(task.video.durationSeconds)}
+                    {formatVideoDuration(
+                      task.video.actualDurationSeconds ?? task.video.durationSeconds,
+                    )}
                   </span>
                 )}
               </>

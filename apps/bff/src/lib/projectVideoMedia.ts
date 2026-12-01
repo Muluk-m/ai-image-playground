@@ -122,7 +122,7 @@ export async function archiveVideoObjectRef(
       )
       if ((await durableMediaStore().open(key, signal)).size !== source.size)
         throw new MediaError(422, 'media_size_mismatch')
-      return database.transaction(async (tx) => {
+      const summary = await database.transaction(async (tx) => {
         await lockMediaOwner(tx, userId)
         const [saved] = await tx
           .update(schema.media_objects)
@@ -147,9 +147,11 @@ export async function archiveVideoObjectRef(
         if (!saved) throw new MediaError(409, 'media_not_ready')
         return mediaSummary(saved)
       })
+      // 事务已提交为 ready 后立即标记，避免后续释放 advisory lock 瞬断误删已发布对象。
+      published = true
+      return summary
     })
     if (!ready) throw new MediaError(503, 'media_processing_busy')
-    published = true
     return ready
   } catch (error) {
     if (error instanceof MediaError) throw error

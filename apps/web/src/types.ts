@@ -136,6 +136,8 @@ export interface TaskOrigin {
 /** 视频任务的生成参数快照（卡片展示、复用配置与发送到画布复用同一份事实源）。 */
 export interface TaskVideoMeta {
   durationSeconds: number
+  /** 上游返回的实测成片时长（仅用于播放角标展示，不覆盖请求档位）。 */
+  actualDurationSeconds?: number
   aspectRatio: VideoAspectRatio
   resolution: VideoResolution
   firstFrameIndex?: number
