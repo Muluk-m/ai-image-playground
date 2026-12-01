@@ -58,9 +58,10 @@ vi.mock('../../../../features/canvas/lib/projectClient', () => {
   class ProjectRequestError extends Error {
     constructor(
       readonly status: number,
-      message: string,
+      readonly code: string,
+      readonly details?: { readonly count?: number; readonly limit?: number },
     ) {
-      super(message)
+      super(code)
     }
   }
   return {
@@ -2725,4 +2726,130 @@ it('does not send a rename for a project the server refused to create at the quo
   expect(
     vi.mocked(authenticatedBffFetch).mock.calls.filter(([url]) => url.endsWith('/canvas/name')),
   ).toEqual([])
+})
+
+it('空白未命名项目延迟到首次同步才落云端；满额 413 保留本地内容并支持重试恢复', async () => {
+  const { UNTITLED_PROJECT } = await import('../../../../features/canvas/lib/projectRepository')
+  const project = await projectRepository.create(UNTITLED_PROJECT, undefined, true)
+  const record = await openSceneRecord(project.sceneKey)
+  const server = new Y.Doc()
+  let quotaFull = true
+  vi.mocked(putCloudProject).mockClear()
+  vi.mocked(putCloudProject).mockImplementation(async () => {
+    if (quotaFull)
+      throw new ProjectRequestError(413, 'project_quota_exceeded', { count: 1000, limit: 1000 })
+    return {
+      id: project.id,
+      revision: 1,
+      name: UNTITLED_PROJECT,
+      elementCount: 0,
+      updatedAt: 1,
+    } as never
+  })
+  vi.mocked(getCloudProject).mockClear()
+  vi.mocked(getCloudProject).mockImplementation(
+    async (id) =>
+      ({
+        id,
+        revision: 1,
+        name: UNTITLED_PROJECT,
+        elementCount: 0,
+        document: { version: 1, elements: [] },
+      }) as never,
+  )
+  vi.mocked(authenticatedBffFetch).mockImplementation(async (url) =>
+    String(url).endsWith('/canvas/commands')
+      ? Response.json([])
+      : new Response(new Uint8Array(Y.encodeStateAsUpdate(server)).buffer),
+  )
+  vi.stubGlobal('WebSocket', Socket)
+  const session = new CloudNodeProjectSession(project, record, () => {})
+  sessions.push(session)
+
+  await session.load()
+  expect(putCloudProject).not.toHaveBeenCalled()
+  expect(Socket.instances).toHaveLength(0)
+  expect(session.getSnapshot().status).toBe('saved')
+
+  // 首次同步撞上限：不丢本地画布，状态带出当前数量与上限。
+  await expect(session.sync()).rejects.toMatchObject({
+    status: 413,
+    code: 'project_quota_exceeded',
+  })
+  expect(session.getSnapshot()).toMatchObject({
+    status: 'quota-error',
+    message: 'errors:projectSync.project_quota_exceeded',
+    quota: { count: 1000, limit: 1000 },
+  })
+
+  // 清理后重试同步：落云端并建立 WebSocket 确认保存。
+  quotaFull = false
+  const retrying = session.sync()
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(1))
+  const socket = Socket.instances[0]!
+  acknowledgeWrites(socket, server)
+  socket.receive(canvasSyncStep1(server))
+  await retrying
+  expect(session.getSnapshot().status).toBe('saved')
+  expect(session.getSnapshot().quota).toBeUndefined()
+  record.dispose()
+})
+
+it('延迟上云的空白项目断网编辑后再联网会自动补建并同步', async () => {
+  const { UNTITLED_PROJECT } = await import('../../../../features/canvas/lib/projectRepository')
+  const project = await projectRepository.create(UNTITLED_PROJECT, undefined, true)
+  const record = await openSceneRecord(project.sceneKey)
+  const server = new Y.Doc()
+  let networkDown = true
+  vi.mocked(putCloudProject).mockClear()
+  vi.mocked(putCloudProject).mockImplementation(async () => {
+    if (networkDown) throw new TypeError('Failed to fetch')
+    return {
+      id: project.id,
+      revision: 1,
+      name: UNTITLED_PROJECT,
+      elementCount: 0,
+      updatedAt: 1,
+    } as never
+  })
+  vi.mocked(getCloudProject).mockClear()
+  vi.mocked(getCloudProject).mockImplementation(
+    async (id) =>
+      ({
+        id,
+        revision: 1,
+        name: UNTITLED_PROJECT,
+        elementCount: 0,
+        document: { version: 1, elements: [] },
+      }) as never,
+  )
+  vi.mocked(authenticatedBffFetch).mockImplementation(async (url) =>
+    String(url).endsWith('/canvas/commands')
+      ? Response.json([])
+      : new Response(new Uint8Array(Y.encodeStateAsUpdate(server)).buffer),
+  )
+  vi.stubGlobal('WebSocket', Socket)
+  const session = new CloudNodeProjectSession(project, record, () => {})
+  sessions.push(session)
+
+  await session.load()
+  expect(putCloudProject).not.toHaveBeenCalled()
+
+  // 断网期间编辑画布：首次落云端失败，等待联网恢复。
+  session.canvas!.doc.transact(() => {
+    session.canvas!.doc.getMap('meta').set('offlineEdit', true)
+  }, session.canvas!.origin)
+  await vi.waitFor(() => expect(putCloudProject).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(session.getSnapshot().status).toBe('media-local'))
+
+  // 恢复联网触发 online 事件：无需再次编辑，自动补建上云并完成同步。
+  networkDown = false
+  window.dispatchEvent(new Event('online'))
+  await vi.waitFor(() => expect(Socket.instances).toHaveLength(1))
+  const socket = Socket.instances[0]!
+  acknowledgeWrites(socket, server)
+  socket.receive(canvasSyncStep1(server))
+  await vi.waitFor(() => expect(session.getSnapshot().status).toBe('saved'))
+  expect(putCloudProject).toHaveBeenCalledTimes(2)
+  record.dispose()
 })

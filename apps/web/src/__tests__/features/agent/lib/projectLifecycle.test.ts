@@ -6,6 +6,7 @@ import { DraftSession } from '../../../../features/agent/lib/drafts'
 import {
   currentProjectDraft,
   deleteProject,
+  deleteProjects,
   saveCurrentProject,
   showProject,
 } from '../../../../features/agent/lib/projectLifecycle'
@@ -424,4 +425,42 @@ it('删除项目：会话在服务端已经没了也照删不误', async () => {
   expect(conversationDeleted('conversation-gone')).toBe(false)
   expect(seen).toEqual(['forgetConversation:conversation-gone'])
   expect((await projectRepository.list()).map((one) => one.id)).not.toContain(target.id)
+})
+
+it('批量删除合并一次云端批量请求，未上云空项目只清理本机并跳过运行中项目', async () => {
+  const batchCalls: string[][] = []
+  fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    const url = String(input)
+    if (url.endsWith('/api/capabilities')) return Response.json({ 'accounts:sync': true })
+    if (url.endsWith('/api/projects/batch-delete') && init?.method === 'POST') {
+      const parsed = JSON.parse(String(init.body)) as { ids: string[] }
+      batchCalls.push(parsed.ids)
+      return Response.json({ deletedIds: [cloudA.id], busyIds: [cloudB.id], notFoundIds: [] })
+    }
+    return Response.json({ ok: true })
+  })
+  await bootstrapClientCapabilities(true, 'http://bff.test')
+  const syncedA = await projectRepository.create('云端一', undefined, true)
+  const cloudA = await projectRepository.update(syncedA.id, { cloud: { revision: 2 } })
+  const syncedB = await projectRepository.create('云端二', undefined, true)
+  const cloudB = await projectRepository.update(syncedB.id, { cloud: { revision: 1 } })
+  const draftOnly = await projectRepository.create('未落云端', undefined, true)
+  const active = currentCanvasProject()!
+  useCanvasProjectStore.setState((state) => ({
+    projects: [...state.projects, cloudA, cloudB, draftOnly],
+  }))
+  const seqBefore = useCanvasProjectStore.getState().projectDeletedSeq
+  const { panel } = deletePanel(active.id)
+
+  const result = await deleteProjects([cloudA.id, cloudB.id, draftOnly.id], panel)
+
+  expect(batchCalls).toEqual([[cloudA.id, cloudB.id]])
+  expect(new Set(result.deletedIds)).toEqual(new Set([cloudA.id, draftOnly.id]))
+  expect(result.busyIds).toEqual([cloudB.id])
+  expect(result.failedIds).toEqual([])
+  expect(useCanvasProjectStore.getState().projectDeletedSeq).toBeGreaterThan(seqBefore)
+  const stored = await projectRepository.list()
+  expect(stored.find((one) => one.id === cloudA.id)?.cloud?.deleted).toBe(true)
+  expect(stored.find((one) => one.id === cloudB.id)?.cloud?.deleted).toBeUndefined()
+  expect(stored.find((one) => one.id === draftOnly.id)).toBeUndefined()
 })

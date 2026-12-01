@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { TooltipIconButton } from '../../../components/assistant-ui/elements/tooltip-icon-button'
 import { ProjectCardSurface } from '../../../components/creation/MediaGallery'
 import '../../../components/creation/creation.css'
@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/
 import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useTranslation } from '../../../i18n'
 import { formatDate } from '../../../i18n/format'
+import { cn } from '../../../lib/utils'
 import { useStore } from '../../../store'
 import { useAgentStore } from '../../agent/store'
 import NamingDialog from '../../library/components/NamingDialog'
@@ -69,7 +70,11 @@ export default function ProjectGrid({
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState<ExperienceFilter>('all')
+  const [selectingMode, setSelectingMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const showFilter = !recent && !experience
+  const allowBulk = !recent
   const scoped = projectCatalog(projects, cloudCatalog).filter(
     (project) =>
       projectEntryName(project).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
@@ -81,6 +86,88 @@ export default function ProjectGrid({
   const visible = scoped
     .filter((project) => !showFilter || filter === 'all' || projectExperience(project) === filter)
     .slice(0, recent ? RECENT_PROJECT_COUNT : undefined)
+  const visibleIds = visible.map((project) => project.id)
+  const visibleIdSet = new Set(visibleIds)
+  const activeSelectedIds = selectedIds.filter((id) => visibleIdSet.has(id))
+  const selectedSet = new Set(activeSelectedIds)
+  const selecting = allowBulk && (selectingMode || activeSelectedIds.length > 0)
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id))
+  const quotaLimit = cloudTotals?.limit ?? 0
+  const serverProjectCount = cloudTotals?.all ?? 0
+  const showQuotaBadge =
+    showFilter &&
+    cloudTotals !== null &&
+    quotaLimit > 0 &&
+    serverProjectCount >= Math.floor(quotaLimit * 0.8)
+  const quotaFull = quotaLimit > 0 && serverProjectCount >= quotaLimit
+
+  const clearSelection = () => {
+    setSelectedIds([])
+    setSelectingMode(false)
+  }
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((one) => one !== id) : [...prev, id]))
+  }
+  const toggleSelectAllVisible = () => {
+    setSelectedIds(allVisibleSelected ? [] : visibleIds)
+  }
+
+  useEffect(() => {
+    if (!selecting) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
+      if (document.querySelector('[role="dialog"]')) return
+      event.preventDefault()
+      setSelectedIds([])
+      setSelectingMode(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selecting])
+
+  const handleBulkDelete = () => {
+    if (!activeSelectedIds.length || bulkDeleting) return
+    const targets = [...activeSelectedIds]
+    useStore.getState().setConfirmDialog({
+      title: t('grid.bulkDeleteTitle'),
+      message: t('grid.bulkDeleteMessage', { count: targets.length }),
+      action: () => {
+        void (async () => {
+          setBulkDeleting(true)
+          try {
+            const result = await useAgentStore.getState().deleteProjects(targets)
+            const deleted = new Set(result.deletedIds)
+            if (result.deletedIds.length && !result.busyIds.length && !result.failedIds.length) {
+              setSelectedIds([])
+              setSelectingMode(false)
+              useStore
+                .getState()
+                .showToast(t('grid.bulkDeleteDone', { count: result.deletedIds.length }), 'success')
+            } else {
+              setSelectedIds((prev) => prev.filter((id) => !deleted.has(id)))
+              if (result.deletedIds.length) {
+                useStore.getState().showToast(
+                  t('grid.bulkDeletePartial', {
+                    deleted: result.deletedIds.length,
+                    skipped: result.busyIds.length + result.failedIds.length,
+                  }),
+                  'error',
+                )
+              } else if (result.busyIds.length) {
+                useStore.getState().showToast(t('grid.bulkDeleteBusy'), 'error')
+              } else {
+                useStore.getState().showToast(t('grid.bulkDeleteFailed'), 'error')
+              }
+            }
+          } finally {
+            setBulkDeleting(false)
+          }
+        })()
+      },
+    })
+  }
   // 云端封面是视频时按视频取首帧；本机封面（较新的那张）一定是图。
   const coverIsVideo = (project: CanvasProject) => {
     const remote = cloudCatalog[project.id]
@@ -101,7 +188,7 @@ export default function ProjectGrid({
     try {
       const opened = project
         ? await useAgentStore.getState().selectProject(project.id)
-        : await useAgentStore.getState().createProject(undefined, false, entry)
+        : await useAgentStore.getState().createProject(undefined, true, entry)
       if (opened) {
         // 挑中或建出项目就落到画布——项目的唯一去处就是它自己的工作台。
         useStore.getState().setAppMode('canvas')
@@ -137,6 +224,32 @@ export default function ProjectGrid({
               }))}
             />
           </div>
+          {showQuotaBadge && (
+            <span
+              className={cn(
+                'rounded-md border px-2 py-1 text-xs font-medium tabular-nums',
+                quotaFull
+                  ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                  : 'border-warning/40 bg-warning/10 text-warning',
+              )}
+            >
+              {t('grid.quotaBadge', { count: serverProjectCount, limit: quotaLimit })}
+            </span>
+          )}
+          {allowBulk && visible.length > 0 && (
+            <Button
+              type="button"
+              variant={selecting ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => {
+                if (selecting) clearSelection()
+                else setSelectingMode(true)
+              }}
+            >
+              <Icon name={selecting ? 'check' : 'selectRectangle'} />
+              {selecting ? t('grid.bulkDone') : t('grid.bulkManage')}
+            </Button>
+          )}
           {cloudProjectsEnabled() && (
             <>
               {cloudError && (
@@ -204,8 +317,12 @@ export default function ProjectGrid({
                 </time>
               }
               onOpen={() => void enter(project)}
-              disabled={busy}
+              disabled={busy || bulkDeleting}
               label={`${t('grid.openAria', { name: projectEntryName(project) })} · ${statusLabel}`}
+              selected={selectedSet.has(project.id)}
+              selecting={selecting}
+              onToggleSelect={allowBulk ? () => toggleSelect(project.id) : undefined}
+              selectAriaLabel={t('grid.bulkSelectAria', { name: projectEntryName(project) })}
               cover={
                 <>
                   <ProjectCover
@@ -277,7 +394,7 @@ export default function ProjectGrid({
                         <Icon name="duplicate" /> {t('grid.copy')}
                       </Button>
                     )}
-                    {!recent && (!project.cloud || project.cloud.revision > 0) && (
+                    {!recent && (
                       <Button
                         variant="ghost"
                         className="w-full justify-start gap-3 px-3 text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -286,7 +403,9 @@ export default function ProjectGrid({
                           useStore.getState().setConfirmDialog({
                             title: t('grid.deleteTitle'),
                             message: t(
-                              project.cloud ? 'trash.deleteMessage' : 'grid.deleteMessage',
+                              project.cloud && project.cloud.revision > 0
+                                ? 'trash.deleteMessage'
+                                : 'grid.deleteMessage',
                               {
                                 name: projectEntryName(project),
                               },
@@ -309,6 +428,59 @@ export default function ProjectGrid({
       </div>
       {canLoadMore && <div ref={endRef} className="h-px" aria-hidden="true" />}
       {search && !visible.length && <EmptyState title={t('grid.noMatch')} />}
+      {selecting && (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-nav-height,0px)+1.5rem)] z-30 flex justify-center px-4"
+          style={{ paddingLeft: 'var(--app-sidebar-width)' }}
+        >
+          <div
+            role="toolbar"
+            aria-label={t('grid.bulkManage')}
+            className="animate-sheet-up-in pointer-events-auto flex items-center gap-1 rounded-full border border-border/50 bg-card/90 p-1 shadow-popover backdrop-blur"
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              type="button"
+              onClick={clearSelection}
+              className="text-muted-foreground transition-colors hover:text-foreground"
+              aria-label={t('grid.bulkCancel')}
+            >
+              <Icon name="close" />
+            </Button>
+            <span className="px-1.5 text-xs font-medium tabular-nums text-foreground">
+              {t('grid.bulkSelected', { count: activeSelectedIds.length })}
+            </span>
+            <div className="mx-1 h-5 w-px bg-muted" />
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              disabled={visibleIds.length === 0 || bulkDeleting}
+              onClick={toggleSelectAllVisible}
+              className="h-7 rounded-full px-2.5 text-xs text-primary hover:text-primary"
+            >
+              {allVisibleSelected ? t('grid.bulkDeselectAll') : t('grid.bulkSelectAll')}
+            </Button>
+            <div className="mx-1 h-5 w-px bg-muted" />
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              disabled={activeSelectedIds.length === 0 || bulkDeleting}
+              aria-busy={bulkDeleting}
+              onClick={handleBulkDelete}
+              className="h-7 rounded-full px-3 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Icon
+                name={bulkDeleting ? 'loading' : 'delete'}
+                className={bulkDeleting ? 'animate-spin' : undefined}
+              />
+              {t('grid.bulkDelete')}
+            </Button>
+          </div>
+        </div>
+      )}
       {renaming && (
         <NamingDialog
           title={t('grid.renameTitle')}

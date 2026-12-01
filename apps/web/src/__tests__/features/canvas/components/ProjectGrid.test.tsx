@@ -2,13 +2,15 @@
 import 'fake-indexeddb/auto'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { useAgentStore } from '../../../../features/agent/store'
 import ProjectGrid from '../../../../features/canvas/components/ProjectGrid'
 import {
   type CanvasProject,
   UNTITLED_PROJECT,
 } from '../../../../features/canvas/lib/projectRepository'
 import { useCanvasProjectStore } from '../../../../features/canvas/projectStore'
+import { useStore } from '../../../../store'
 
 const untitled = (id: string, experience: 'chat' | 'canvas'): CanvasProject => ({
   id,
@@ -170,5 +172,69 @@ it('只有点「刷新项目」才重取失败封面，后台同步不动已显�
   } finally {
     await act(async () => root.unmount())
     host.remove()
+  }
+})
+
+it('支持多选、全选当前与单次确认批量删除，并在接近上限时展示用量标记', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const p1: CanvasProject = {
+    ...untitled('p1', 'chat'),
+    name: '项目一',
+    customName: true,
+    cloud: { revision: 1 },
+  }
+  const p2: CanvasProject = {
+    ...untitled('p2', 'canvas'),
+    name: '项目二',
+    customName: true,
+    cloud: { revision: 1 },
+  }
+  useCanvasProjectStore.setState({
+    projects: [p1, p2],
+    activeId: null,
+    cloudCatalog: {},
+    cloudLoading: false,
+    cloudError: null,
+    cloudTotals: { all: 9, chat: 4, limit: 10 },
+  })
+  const deleteProjectsSpy = vi
+    .spyOn(useAgentStore.getState(), 'deleteProjects')
+    .mockResolvedValue({ deletedIds: ['p1', 'p2'], busyIds: [], failedIds: [] })
+  const confirmSpy = vi.spyOn(useStore.getState(), 'setConfirmDialog')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ProjectGrid />))
+    expect(host.textContent).toContain('9 / 10')
+
+    const manage = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('批量管理'),
+    ) as HTMLButtonElement
+    await act(async () => manage.click())
+
+    const selectAll = [...host.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('全选当前'),
+    ) as HTMLButtonElement
+    await act(async () => selectAll.click())
+    expect(host.textContent).toContain('已选 2 项')
+
+    const delBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((button) =>
+      button.textContent?.includes('删除'),
+    ) as HTMLButtonElement
+    await act(async () => delBtn.click())
+    expect(confirmSpy).toHaveBeenCalledOnce()
+    const dialog = confirmSpy.mock.calls[0]?.[0]
+    expect(dialog?.message).toContain('2')
+    await act(async () => {
+      dialog?.action()
+    })
+    expect(deleteProjectsSpy).toHaveBeenCalledWith(['p1', 'p2'])
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    deleteProjectsSpy.mockRestore()
+    confirmSpy.mockRestore()
+    useCanvasProjectStore.setState({ cloudTotals: null })
   }
 })

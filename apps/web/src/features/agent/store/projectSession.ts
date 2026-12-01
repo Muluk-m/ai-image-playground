@@ -17,12 +17,14 @@ import {
   useCanvasProjectStore,
 } from '../../canvas/projectStore'
 import { fetchConversations, removeConversation } from '../lib/agentClient'
+import { agentDraft } from '../lib/drafts'
 import type { createHistoryCacheWriter } from '../lib/historyCacheWriter'
 import { releaseIdleAgentNodeRunOrigins } from '../lib/nodeRuns'
 import {
   currentProjectDraft,
   type DeleteProjectPanel,
   deleteProject,
+  deleteProjects,
   type ShowProjectPanel,
   saveCurrentProject,
   showProject,
@@ -51,6 +53,7 @@ export type AgentProjectActions = Pick<
   | 'createProject'
   | 'selectProject'
   | 'deleteProject'
+  | 'deleteProjects'
 >
 
 export function createAgentProjectSession(deps: AgentProjectSessionDeps) {
@@ -110,13 +113,16 @@ export function createAgentProjectSession(deps: AgentProjectSessionDeps) {
     // 重复点击不制造空壳；有引用、草稿、画布或正在提交的内容都必须新建。
     if (
       reuseEmpty &&
+      !sourceProjectId &&
       current &&
       // 被上限拒建的那个已经不在本机目录里，不能拿来复用。
       !current.quotaRejected &&
-      projectExperience(current) === experience &&
+      (projectExperience(current) === experience ||
+        (!current.workspaceOpened && current.cloud?.revision === 0)) &&
       !current.conversationId &&
       !current.hasContent &&
       !current.customName &&
+      current.kind === kind &&
       get().turn !== 'running' &&
       !get().messages.length &&
       !currentCanvasWorkspace().doc.elements.length &&
@@ -127,8 +133,45 @@ export function createAgentProjectSession(deps: AgentProjectSessionDeps) {
       await useCanvasProjectStore
         .getState()
         .update(current.id, { workspaceOpened: true, experience })
-      showProject(current, showPanel)
+      const updated =
+        useCanvasProjectStore.getState().projects.find((one) => one.id === current.id) ?? current
+      showProject(updated, showPanel)
       return true
+    }
+    if (reuseEmpty && !sourceProjectId) {
+      const reusable = useCanvasProjectStore
+        .getState()
+        .projects.find(
+          (one) =>
+            one.id !== current?.id &&
+            !one.quotaRejected &&
+            !one.cloud?.deleted &&
+            (!one.cloud || one.cloud.revision === 0) &&
+            !one.conversationId &&
+            !one.hasContent &&
+            !one.customName &&
+            one.kind === kind &&
+            projectExperience(one) === experience,
+        )
+      if (reusable) {
+        const candidateDraft = agentDraft(null, reusable.id, false)
+        await candidateDraft.ready
+        const snapshot = candidateDraft.getSnapshot()
+        if (
+          !snapshot.draft.prompt.trim() &&
+          !snapshot.draft.references.length &&
+          !snapshot.unsent
+        ) {
+          await useCanvasProjectStore
+            .getState()
+            .update(reusable.id, { workspaceOpened: true, experience })
+          const updated =
+            useCanvasProjectStore.getState().projects.find((one) => one.id === reusable.id) ??
+            reusable
+          showProject(updated, showPanel)
+          return true
+        }
+      }
     }
     const project = await useCanvasProjectStore.getState().create(kind, experience, sourceProjectId)
     showProject(project, showPanel)
@@ -366,6 +409,18 @@ export function createAgentProjectSession(deps: AgentProjectSessionDeps) {
           conversationListRevision += 1
         }
       })
+    },
+
+    async deleteProjects(projectIds) {
+      if (changingProject) return { deletedIds: [], busyIds: [], failedIds: [...projectIds] }
+      changingProject = true
+      conversationListRevision += 1
+      try {
+        return await deleteProjects(projectIds, deletePanel)
+      } finally {
+        conversationListRevision += 1
+        changingProject = false
+      }
     },
   }
 

@@ -88,6 +88,18 @@ const key = (id: string) => `${prefix()}${id}`
 
 /** 元数据与场景共用数据库，删除在同一事务中完成；不复制原图到项目索引。 */
 export const projectRepository = {
+  async get(id: string): Promise<CanvasProject | undefined> {
+    const db = await openCanvasDatabase()
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('scene', 'readonly')
+      const request = transaction.objectStore('scene').get(key(id))
+      transaction.oncomplete = () =>
+        resolve(request.result ? projectView(request.result as StoredProject) : undefined)
+      transaction.onabort = () => reject(transaction.error)
+      transaction.onerror = () => reject(transaction.error)
+    })
+  },
+
   async list(): Promise<CanvasProject[]> {
     const start = prefix()
     const db = await openCanvasDatabase()

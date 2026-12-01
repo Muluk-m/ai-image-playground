@@ -1,3 +1,4 @@
+import { PROJECT_BATCH_DELETE_MAX } from '@image-playground/shared'
 import { accountScope } from '../../../lib/authScope'
 import {
   currentCanvasWorkspace,
@@ -5,10 +6,12 @@ import {
   openProject,
   peekCanvasWorkspace,
   prepareCanvasRemoval,
+  prepareOpenCanvasRemoval,
 } from '../../canvas/lib/activeProject'
 import {
   cloudProjectsEnabled,
   deleteCloudProject,
+  deleteCloudProjectsBatch,
   ensureCloudProjectConversation,
   ProjectRequestError,
 } from '../../canvas/lib/projectClient'
@@ -128,9 +131,10 @@ export async function deleteProject(
   if (!(await saveCurrentProject(panel.conversationId)).ok)
     return { ok: false, reason: 'save_failed' }
   try {
-    // 画布那边只会抛，这里是把它翻成判别值的唯一一处；同样只停在 `prepareCanvasRemoval` 这一层。
-    await prepareCanvasRemoval(project.sceneKey)
-    if (project.cloud) {
+    // 画布那边只会抛，这里是把它翻成判别值的唯一一处；云端项目（含 revision === 0）只检查已打开工作区，避免删前误上云。
+    if (project.cloud) await prepareOpenCanvasRemoval(project.sceneKey)
+    else await prepareCanvasRemoval(project.sceneKey)
+    if (project.cloud && project.cloud.revision > 0) {
       if (!isCurrent()) return { ok: false, reason: 'failed' }
       await deleteCloudProject(project.id)
       if (!isCurrent()) return { ok: false, reason: 'failed' }
@@ -156,6 +160,132 @@ export async function deleteProject(
   } catch (error) {
     return { ok: false, reason: failureReason(error) }
   }
+}
+
+export interface BatchDeleteProjectsResult {
+  readonly deletedIds: string[]
+  readonly busyIds: string[]
+  readonly failedIds: string[]
+}
+
+/** 批量删除多个项目：云端项目合为一次批量移入回收站请求，未落云端的项目只清理本机，跳过运行中的项目。 */
+export async function deleteProjects(
+  projectIds: readonly string[],
+  panel: DeleteProjectPanel,
+): Promise<BatchDeleteProjectsResult> {
+  const uniqueIds = [...new Set(projectIds)]
+  const deletedIds: string[] = []
+  const busyIds: string[] = []
+  const failedIds: string[] = []
+  if (!uniqueIds.length) return { deletedIds, busyIds, failedIds }
+  const isCurrent = accountScope()
+  const store = useCanvasProjectStore.getState()
+  const targets = uniqueIds.flatMap((id) => {
+    const project = store.projects.find((one) => one.id === id)
+    return project ? [project] : []
+  })
+  if (!targets.length) return { deletedIds, busyIds, failedIds }
+
+  const activeId = store.activeId
+  const deletingActive = targets.some((one) => one.id === activeId)
+  if (!deletingActive && !(await saveCurrentProject(panel.conversationId)).ok) {
+    return { deletedIds, busyIds, failedIds: targets.map((one) => one.id) }
+  }
+
+  const cloudReady: typeof targets = []
+  const localReady: typeof targets = []
+  for (const project of targets) {
+    if (project.id === activeId && panel.running) {
+      busyIds.push(project.id)
+      continue
+    }
+    if (project.cloud && project.cloud.revision > 0) {
+      if (!cloudProjectsEnabled()) {
+        failedIds.push(project.id)
+        continue
+      }
+      try {
+        await prepareOpenCanvasRemoval(project.sceneKey)
+        cloudReady.push(project)
+      } catch (error) {
+        if (failureReason(error) === 'busy') busyIds.push(project.id)
+        else failedIds.push(project.id)
+      }
+    } else {
+      try {
+        if (project.cloud) await prepareOpenCanvasRemoval(project.sceneKey)
+        else await prepareCanvasRemoval(project.sceneKey)
+        localReady.push(project)
+      } catch (error) {
+        if (failureReason(error) === 'busy') busyIds.push(project.id)
+        else failedIds.push(project.id)
+      }
+    }
+  }
+
+  let activeReplaced = false
+  if (cloudReady.length) {
+    const byId = new Map(cloudReady.map((one) => [one.id, one]))
+    for (let i = 0; i < cloudReady.length; i += PROJECT_BATCH_DELETE_MAX) {
+      const chunk = cloudReady.slice(i, i + PROJECT_BATCH_DELETE_MAX)
+      if (!isCurrent()) {
+        failedIds.push(...chunk.map((one) => one.id))
+        break
+      }
+      try {
+        const result = await deleteCloudProjectsBatch(chunk.map((one) => one.id))
+        if (!isCurrent()) break
+        const confirmed = [...result.deletedIds, ...result.notFoundIds]
+        if (confirmed.length) await useCanvasProjectStore.getState().markDeleted(confirmed)
+        if (!isCurrent()) break
+        if (!activeReplaced && activeId && confirmed.includes(activeId)) {
+          await panel.replaceCurrent()
+          activeReplaced = true
+        }
+        if (!isCurrent()) break
+        for (const id of confirmed) {
+          const project = byId.get(id)
+          if (!project) continue
+          deletedIds.push(id)
+          forgetCanvasWorkspace(project.sceneKey)
+          panel.forgetConversation(project.conversationId)
+          if (project.conversationId) await conversationCache(project.conversationId).remove()
+        }
+        busyIds.push(...result.busyIds)
+      } catch {
+        failedIds.push(...chunk.map((one) => one.id))
+      }
+    }
+  }
+
+  for (const project of localReady) {
+    if (!isCurrent()) {
+      failedIds.push(project.id)
+      continue
+    }
+    try {
+      if (project.conversationId && !(await removeIdleConversation(project.conversationId))) {
+        busyIds.push(project.id)
+        continue
+      }
+      // 先让新项目顶上再删除当前项目与销毁旧工作区，避免丢失当前入口类型或 flush 已销毁工作区。
+      if (!activeReplaced && project.id === activeId) {
+        await panel.replaceCurrent()
+        activeReplaced = true
+      }
+      await removeProjectDraft(project.id, project.conversationId)
+      await useCanvasProjectStore.getState().remove(project.id)
+      forgetCanvasWorkspace(project.sceneKey)
+      panel.forgetConversation(project.conversationId)
+      if (project.conversationId) await conversationCache(project.conversationId).remove()
+      deletedIds.push(project.id)
+    } catch (error) {
+      if (failureReason(error) === 'busy') busyIds.push(project.id)
+      else failedIds.push(project.id)
+    }
+  }
+
+  return { deletedIds, busyIds, failedIds }
 }
 
 /**

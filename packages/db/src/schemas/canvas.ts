@@ -1,4 +1,5 @@
 import type { ProjectDocument, ProjectReceipt } from '@image-playground/shared'
+import { sql } from 'drizzle-orm'
 import {
   boolean,
   index,
@@ -37,6 +38,9 @@ export const canvas_projects = pgTable(
   },
   (t) => [
     index('idx_canvas_projects_owner_id').on(t.user_id, t.id),
+    index('idx_canvas_projects_owner_active_updated')
+      .on(t.user_id, t.updated_at.desc(), t.id.desc())
+      .where(sql`${t.deleted_at} IS NULL`),
     uniqueIndex('idx_canvas_projects_conversation').on(t.conversation_id),
     unique('canvas_projects_owner_id_key').on(t.user_id, t.id),
   ],

@@ -87,7 +87,7 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
     try {
       const opened = id
         ? await useAgentStore.getState().selectProject(id)
-        : await useAgentStore.getState().createProject(undefined, false, experience)
+        : await useAgentStore.getState().createProject(undefined, true, experience)
       if (opened) setOpen(false)
     } finally {
       setPending(null)

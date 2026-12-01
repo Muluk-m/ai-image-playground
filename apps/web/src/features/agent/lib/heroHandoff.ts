@@ -60,7 +60,7 @@ export async function startCanvasFromComposer(
   if (videoDraft) useVideoStore.setState({ draft: videoDraft })
   const agent = useAgentStore.getState()
   // 空壳项目会被复用，不会为每一句话堆一个空项目；有内容的就新建。
-  if (!(await agent.createProject(mode, false, experience))) return false
+  if (!(await agent.createProject(mode, true, experience))) return false
   useStore.getState().setAppMode('canvas')
   if (!agentPanelPresent()) {
     // 没有智能体的部署：画布只有直出生成栏，这句话填进去由用户按下生成；参考图走画布选区，不带。
