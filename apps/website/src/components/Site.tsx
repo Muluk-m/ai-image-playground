@@ -8,6 +8,7 @@ import { structuredData } from '../guideData'
 import { rememberSiteLocale } from '../localeSelection'
 import { marketingCopy } from '../marketing'
 import { AuthBoundary } from './AuthBoundary'
+import { DownloadPage } from './DownloadPage'
 import { Guide, GuideMovedPage } from './Guide'
 import { MarketingHome } from './MarketingHome'
 
@@ -52,6 +53,7 @@ export function Site({ page }: { page: SitePage }) {
       <a href="/image">{text.start} →</a>
     </main>
   )
+  const downloadPath = page.locale === 'en' ? '/en/download/' : '/download/'
   const navigation = (
     <>
       <nav className="site-nav" aria-label={text.brand}>
@@ -61,6 +63,7 @@ export function Site({ page }: { page: SitePage }) {
         <div className="site-nav-links">
           <a href="/explore">{text.explore}</a>
           <a href="/pricing">{text.pricing}</a>
+          <a href={downloadPath}>{text.download}</a>
           <a href={editions[page.locale].root}>{text.guide}</a>
         </div>
         <div className="site-nav-actions">
@@ -118,6 +121,9 @@ export function Site({ page }: { page: SitePage }) {
           <a href="/pricing" onClick={() => setMenuOpen(false)}>
             {text.pricing}
           </a>
+          <a href={downloadPath} onClick={() => setMenuOpen(false)}>
+            {text.download}
+          </a>
           <a href={editions[page.locale].root} onClick={() => setMenuOpen(false)}>
             {text.guide}
           </a>
@@ -136,6 +142,8 @@ export function Site({ page }: { page: SitePage }) {
             <Guide page={page} />
           ) : page.kind === 'moved' ? (
             <GuideMovedPage page={page} />
+          ) : page.kind === 'download' ? (
+            <DownloadPage locale={page.locale} />
           ) : page.kind === 'scenario' ? (
             <main className="site-scenario">
               <span className="site-eyebrow">MUVLOOM STUDIO</span>
@@ -205,6 +213,7 @@ export function Site({ page }: { page: SitePage }) {
           <div>
             <a href={editions[page.locale].root}>{text.guide}</a>
             <a href="/pricing">{text.pricing}</a>
+            <a href={downloadPath}>{text.download}</a>
             <a href="/terms">{text.terms}</a>
             <a href="/privacy">{text.privacy}</a>
           </div>

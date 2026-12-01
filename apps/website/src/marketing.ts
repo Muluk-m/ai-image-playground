@@ -40,6 +40,7 @@ export interface MarketingCopy {
     inspiration: string
     guide: string
     pricing: string
+    download: string
     signIn: string
     theme: string
   }
@@ -90,6 +91,7 @@ const zh: MarketingCopy = {
     inspiration: '灵感库',
     guide: '使用指南',
     pricing: '定价',
+    download: '下载 App',
     signIn: '登录',
     theme: '切换亮色或暗色',
   },
@@ -173,6 +175,7 @@ const en: MarketingCopy = {
     inspiration: 'Inspiration',
     guide: 'Guide',
     pricing: 'Pricing',
+    download: 'Download',
     signIn: 'Sign in',
     theme: 'Switch light or dark theme',
   },

@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "versionCode": 1,
+  "packageId": "online.muvloom.app",
+  "filename": "muvloom-android-v1.0.0.apk",
+  "url": "/downloads/muvloom-android-v1.0.0.apk",
+  "sizeBytes": 151726,
+  "sha256": "a455066e4ac8b44d923e1dc6fd164a0f9a8d53bc9c61e9fd4c8986b924bdc00d",
+  "minAndroid": "7.0",
+  "updatedAt": "2026-12-01T07:14:07Z"
+}

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "online.muvloom.app",
+      "sha256_cert_fingerprints": [
+        "5A:09:07:31:63:92:BF:B6:7E:F4:67:8B:A6:E8:13:54:62:8B:8D:D3:90:E6:31:A7:88:C9:6F:86:C4:48:49:3B"
+      ]
+    }
+  }
+]

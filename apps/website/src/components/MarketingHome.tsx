@@ -80,6 +80,7 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
   const [contactOpen, setContactOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const home = locale === 'en' ? '/en/' : '/'
+  const download = locale === 'en' ? '/en/download/' : '/download/'
   const guide = editions[locale].root
   // 选了「跟随系统」的人，系统切换明暗时页面也跟着换。
   useEffect(() => initTheme(), [])
@@ -145,6 +146,7 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
             <a href="/explore">{text.nav.inspiration}</a>
             <a href={guide}>{text.nav.guide}</a>
             <a href="/pricing">{text.nav.pricing}</a>
+            <a href={download}>{text.nav.download}</a>
           </div>
           <div className="mkt-nav-end">
             <Button
@@ -210,6 +212,9 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
             </a>
             <a href="/pricing" onClick={() => setMenuOpen(false)}>
               {text.nav.pricing}
+            </a>
+            <a href={download} onClick={() => setMenuOpen(false)}>
+              {text.nav.download}
             </a>
           </div>
         ) : null}
@@ -307,6 +312,7 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
             <a href="#features">{text.nav.features}</a>
             <a href="/explore">{text.nav.inspiration}</a>
             <a href="/pricing">{text.nav.pricing}</a>
+            <a href={download}>{text.nav.download}</a>
           </div>
           <div className="mkt-col" id="contact">
             <h4>{text.footer.help}</h4>
