@@ -11,6 +11,10 @@ export const copy = {
     explore: '探索创作',
     guide: '使用指南',
     pricing: '定价',
+    download: '下载 App',
+    downloadTitle: '下载幕芽 App — Android 直连安装包与 iOS 主屏幕指南',
+    downloadDescription:
+      '国内直连下载幕芽 Muvloom Android 安装包（TWA 轻量客户端），或通过 iOS Safari 添加到主屏幕全屏使用。',
     title: '幕芽：图片和视频的在线创作工具',
     kicker: '给想象，一个世界。',
     scroll: '向下，展开想象',
@@ -54,6 +58,10 @@ export const copy = {
     explore: 'Explore',
     guide: 'Guide',
     pricing: 'Pricing',
+    download: 'Download',
+    downloadTitle: 'Download Muvloom App — Android APK & iOS Home Screen',
+    downloadDescription:
+      'Direct Android APK download (lightweight TWA) or add Muvloom to your iOS Home Screen via Safari.',
     title: 'Muvloom: online creation tool for images and video',
     kicker: 'Give imagination a world.',
     scroll: 'Scroll to imagine',
@@ -100,7 +108,7 @@ export type Scenario = (typeof scenarios)[number]
 export interface SitePage {
   path: string
   locale: Locale
-  kind: 'home' | 'guide' | 'moved' | 'login' | 'scenario'
+  kind: 'home' | 'guide' | 'moved' | 'login' | 'scenario' | 'download'
   /** 指南页面 `group/page`；指南首页没有。 */
   guideKey?: string
   /** 跳转页：旧地址（相对指南 root）与新地址。 */
@@ -123,6 +131,7 @@ export const pageList: SitePage[] = (['zh-CN', 'en'] as const).flatMap((locale) 
   return [
     { path: `${prefix}/`, locale, kind: 'home' },
     { path: `${prefix}/login/`, locale, kind: 'login' },
+    { path: `${prefix}/download/`, locale, kind: 'download' },
     ...scenarios.map((scenario) => ({
       path: `${prefix}/create/${scenario}/`,
       locale,
@@ -197,6 +206,8 @@ export function pageMeta(page: SitePage) {
       : guide.meta
   }
   if (page.kind === 'login') return { title: text.loginTitle, description: text.loginLead }
+  if (page.kind === 'download')
+    return { title: text.downloadTitle, description: text.downloadDescription }
   if (page.kind === 'scenario' && page.scenario)
     return {
       title: `${text[page.scenario]} — ${text.brand}`,

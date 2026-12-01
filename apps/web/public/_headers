@@ -29,3 +29,15 @@
 
 /inspiration-manifest.json
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
+
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600
+
+/downloads/*.apk
+  Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment
+  Cache-Control: public, max-age=86400
+
+/downloads/android.json
+  Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0
