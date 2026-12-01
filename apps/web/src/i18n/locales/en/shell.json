@@ -112,6 +112,53 @@
     "refresh": "Refresh",
     "skip": "Skip this version"
   },
+  "pwa": {
+    "bannerAria": "Install Muvloom to Home Screen",
+    "title": "Install Muvloom",
+    "subtitle": "Add to Home Screen for full screen",
+    "install": "Install",
+    "dismiss": "Dismiss install prompt",
+    "installedToast": "Added to Home Screen",
+    "guide": {
+      "done": "Got it",
+      "iosSafari": {
+        "title": "Add to Home Screen",
+        "subtitle": "Muvloom · Full-screen app experience",
+        "step1Prefix": "Tap the",
+        "step1Badge": "Share",
+        "step1Suffix": "button in the toolbar",
+        "step2Prefix": "Scroll down and choose",
+        "step2Badge": "Add to Home Screen",
+        "step3Prefix": "Tap",
+        "step3Badge": "Add",
+        "step3Suffix": "in the top-right corner"
+      },
+      "iosOther": {
+        "title": "Open in Safari first",
+        "subtitle": "iOS requires Safari to add apps to Home Screen",
+        "step1Prefix": "Tap the top-right menu and choose",
+        "step1Badge": "Open in Safari",
+        "step2Prefix": "In Safari, tap Share, then",
+        "step2Badge": "Add to Home Screen"
+      },
+      "androidInApp": {
+        "title": "Open in browser first",
+        "subtitle": "In-app browsers do not support direct install",
+        "step1Prefix": "Tap the top-right menu and choose",
+        "step1Badge": "Open in browser",
+        "step2Prefix": "In the browser menu, choose",
+        "step2Badge": "Add to Home Screen"
+      },
+      "androidManual": {
+        "title": "Add to Home Screen",
+        "subtitle": "Muvloom · Full-screen app experience",
+        "step1Prefix": "Tap the browser",
+        "step1Badge": "Menu",
+        "step2Prefix": "Choose",
+        "step2Badge": "Add to Home Screen / Install app"
+      }
+    }
+  },
   "confirm": {
     "confirm": "Confirm",
     "deleteConfirm": "Delete"

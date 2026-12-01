@@ -10,12 +10,14 @@ import {
   installErrorReporting,
   reportClientError,
 } from './lib/errorReporting'
+import { installPwaPromptCapture } from './lib/pwaInstall'
 import { loadRuntimeConfig } from './lib/runtimeConfig'
 import { installMobileViewportGuards } from './lib/viewport'
 import { initTheme } from './theme'
 
 installErrorReporting()
 installMobileViewportGuards()
+installPwaPromptCapture()
 
 /**
  * 启动链原本是串的：JS → 运行时配置 → 分片 → 能力/频道 → 首帧。每一环都是一个往返，

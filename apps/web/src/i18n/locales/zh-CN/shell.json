@@ -108,6 +108,53 @@
     "refresh": "刷新",
     "skip": "跳过此版本"
   },
+  "pwa": {
+    "bannerAria": "安装幕芽到主屏幕",
+    "title": "安装幕芽",
+    "subtitle": "添加到主屏幕，全屏启动",
+    "install": "安装",
+    "dismiss": "关闭安装提示",
+    "installedToast": "已添加到主屏幕",
+    "guide": {
+      "done": "知道了",
+      "iosSafari": {
+        "title": "添加到主屏幕",
+        "subtitle": "幕芽 Muvloom · 全屏独立打开",
+        "step1Prefix": "点击浏览器底部的",
+        "step1Badge": "分享",
+        "step1Suffix": "图标",
+        "step2Prefix": "上滑菜单，选择",
+        "step2Badge": "添加到主屏幕",
+        "step3Prefix": "点击右上角",
+        "step3Badge": "添加",
+        "step3Suffix": "完成安装"
+      },
+      "iosOther": {
+        "title": "先在 Safari 中打开",
+        "subtitle": "iOS 需通过 Safari 添加到主屏幕",
+        "step1Prefix": "点击右上角菜单，选择",
+        "step1Badge": "在 Safari 中打开",
+        "step2Prefix": "在 Safari 底部点分享，再选",
+        "step2Badge": "添加到主屏幕"
+      },
+      "androidInApp": {
+        "title": "先在浏览器中打开",
+        "subtitle": "当前内置浏览器不支持直接安装",
+        "step1Prefix": "点击右上角菜单，选择",
+        "step1Badge": "在浏览器中打开",
+        "step2Prefix": "打开后在浏览器菜单选择",
+        "step2Badge": "添加到主屏幕"
+      },
+      "androidManual": {
+        "title": "添加到主屏幕",
+        "subtitle": "幕芽 Muvloom · 全屏独立打开",
+        "step1Prefix": "点击浏览器角落的",
+        "step1Badge": "菜单",
+        "step2Prefix": "选择",
+        "step2Badge": "添加到主屏幕 / 安装应用"
+      }
+    }
+  },
   "confirm": {
     "confirm": "确认",
     "deleteConfirm": "确认删除"
