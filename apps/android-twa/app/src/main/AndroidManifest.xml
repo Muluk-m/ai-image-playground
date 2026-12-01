@@ -25,7 +25,7 @@
             android:resource="@string/asset_statements" />
 
         <activity
-            android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
+            android:name="online.muvloom.app.MuvloomLauncherActivity"
             android:alwaysRetainTaskState="true"
             android:exported="true"
             android:label="@string/app_name">
@@ -85,8 +85,8 @@
         </activity>
 
         <activity
-            android:name="com.google.androidbrowserhelper.trusted.WebViewFallbackActivity"
-            android:configChanges="orientation|screenSize"
+            android:name="online.muvloom.app.MuvloomWebViewFallbackActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
             android:theme="@style/Theme.MuvloomFallback" />
 

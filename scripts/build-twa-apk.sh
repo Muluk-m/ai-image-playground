@@ -81,8 +81,29 @@ if [ -z "$aapt2" ] || [ ! -x "$aapt2" ]; then
   exit 1
 fi
 
-version_name=${TWA_VERSION_NAME:-1.0.0}
-version_code=${TWA_VERSION_CODE:-1}
+raw_version_name=${TWA_VERSION_NAME:-1.0.0}
+raw_version_code=${TWA_VERSION_CODE:-1}
+version_name=$(RAW_VERSION_NAME="$raw_version_name" node -e '
+  const v = process.env.RAW_VERSION_NAME || ""
+  if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(v) || v.includes("..")) {
+    console.error("Invalid TWA_VERSION_NAME (expected filename-safe version like 1.0.0):", JSON.stringify(v))
+    process.exit(1)
+  }
+  process.stdout.write(v)
+')
+version_code=$(RAW_VERSION_CODE="$raw_version_code" node -e '
+  const raw = (process.env.RAW_VERSION_CODE || "").trim()
+  if (!/^[0-9]+$/.test(raw)) {
+    console.error("Invalid TWA_VERSION_CODE (expected positive integer):", JSON.stringify(raw))
+    process.exit(1)
+  }
+  const n = Number.parseInt(raw, 10)
+  if (!Number.isSafeInteger(n) || n < 1 || n > 2100000000) {
+    console.error("TWA_VERSION_CODE out of range (1..2100000000):", raw)
+    process.exit(1)
+  }
+  process.stdout.write(String(n))
+')
 export TWA_VERSION_NAME="$version_name"
 export TWA_VERSION_CODE="$version_code"
 
@@ -99,7 +120,7 @@ if [ ! -f "$apk_src" ]; then
   exit 1
 fi
 
-# 1. Verify APK v1/v2/v3 signature and compare cert SHA-256 against assetlinks.json.
+# 1. Verify APK v1/v2/v3 signature and validate the full Digital Asset Links statement.
 cert_out=$("$apksigner" verify --print-certs "$apk_src")
 cert_hex=$(printf '%s\n' "$cert_out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:lower:]' '[:upper:]')
 if [ -z "$cert_hex" ]; then
@@ -107,10 +128,29 @@ if [ -z "$cert_hex" ]; then
   exit 1
 fi
 cert_colon=$(printf '%s' "$cert_hex" | sed 's/\(..\)/\1:/g; s/:$//')
-if [ ! -f "$assetlinks_file" ] || ! grep -Fq "$cert_colon" "$assetlinks_file"; then
-  echo "APK signing fingerprint ($cert_colon) does not match $assetlinks_file." >&2
-  exit 1
-fi
+ASSETLINKS_FILE="$assetlinks_file" CERT_COLON="$cert_colon" node -e '
+  const fs = require("node:fs")
+  const file = process.env.ASSETLINKS_FILE
+  const cert = (process.env.CERT_COLON || "").toUpperCase()
+  const statements = JSON.parse(fs.readFileSync(file, "utf8"))
+  const matched = Array.isArray(statements) && statements.some((entry) => {
+    const rels = entry && Array.isArray(entry.relation) ? entry.relation : []
+    const target = entry && typeof entry.target === "object" ? entry.target : null
+    const fps = target && Array.isArray(target.sha256_cert_fingerprints)
+      ? target.sha256_cert_fingerprints.map((s) => String(s).toUpperCase())
+      : []
+    return (
+      rels.includes("delegate_permission/common.handle_all_urls") &&
+      target.namespace === "android_app" &&
+      target.package_name === "online.muvloom.app" &&
+      fps.includes(cert)
+    )
+  })
+  if (!matched) {
+    console.error("assetlinks.json (" + file + ") has no valid statement for online.muvloom.app with cert " + cert)
+    process.exit(1)
+  }
+'
 
 # 2. Verify string/asset_statements inside the compiled APK is valid JSON pointing at muvloom.online.
 res_dump=$("$aapt2" dump resources "$apk_src")
@@ -138,22 +178,53 @@ fi
 size_bytes=$(wc -c < "$apk_src" | tr -d ' ')
 filename="muvloom-android-v${version_name}.apk"
 mkdir -p "$out_dir"
-rm -f "$out_dir"/muvloom-android-v*.apk
+
+# Keep the immediately preceding release APK (if any) so cached download pages do not 404
+# across a version bump; prune only older versions beyond current + previous.
+prev_filename=""
+if [ -f "$out_dir/android.json" ]; then
+  prev_filename=$(META_FILE="$out_dir/android.json" node -e '
+    const fs = require("node:fs")
+    try {
+      const meta = JSON.parse(fs.readFileSync(process.env.META_FILE, "utf8"))
+      if (typeof meta.filename === "string" && /^muvloom-android-v[0-9A-Za-z][0-9A-Za-z._-]*\.apk$/.test(meta.filename) && !meta.filename.includes("..")) {
+        process.stdout.write(meta.filename)
+      }
+    } catch {}
+  ')
+fi
+
 cp "$apk_src" "$out_dir/$filename"
+for existing in "$out_dir"/muvloom-android-v*.apk; do
+  [ -e "$existing" ] || continue
+  base=$(basename -- "$existing")
+  if [ "$base" != "$filename" ] && [ "$base" != "$prev_filename" ]; then
+    rm -f "$existing"
+  fi
+done
 
 updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-cat > "$out_dir/android.json" <<EOF
-{
-  "version": "${version_name}",
-  "versionCode": ${version_code},
-  "packageId": "online.muvloom.app",
-  "filename": "${filename}",
-  "url": "/downloads/${filename}",
-  "sizeBytes": ${size_bytes},
-  "sha256": "${sha256}",
-  "minAndroid": "7.0",
-  "updatedAt": "${updated_at}"
-}
-EOF
+OUT_META="$out_dir/android.json" \
+  META_VERSION="$version_name" \
+  META_VERSION_CODE="$version_code" \
+  META_FILENAME="$filename" \
+  META_SIZE="$size_bytes" \
+  META_SHA256="$sha256" \
+  META_UPDATED_AT="$updated_at" \
+  node -e '
+    const fs = require("node:fs")
+    const payload = {
+      version: process.env.META_VERSION,
+      versionCode: Number.parseInt(process.env.META_VERSION_CODE, 10),
+      packageId: "online.muvloom.app",
+      filename: process.env.META_FILENAME,
+      url: "/downloads/" + process.env.META_FILENAME,
+      sizeBytes: Number.parseInt(process.env.META_SIZE, 10),
+      sha256: process.env.META_SHA256,
+      minAndroid: "7.0",
+      updatedAt: process.env.META_UPDATED_AT,
+    }
+    fs.writeFileSync(process.env.OUT_META, JSON.stringify(payload, null, 2) + "\n", "utf8")
+  '
 
 echo "Built and verified $out_dir/$filename (${size_bytes} bytes, sha256=${sha256}, cert=${cert_colon})"
