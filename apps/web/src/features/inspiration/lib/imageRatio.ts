@@ -153,6 +153,16 @@ export function inspirationImageUrl(url: string, width: number): string {
   }
 }
 
+/** 裂图上报只用 origin+path，去掉 query/hash，避免把签名参数送进错误收集。 */
+export function inspirationCoverReportSrc(src: string): string {
+  try {
+    const parsed = new URL(src)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return '<invalid-url>'
+  }
+}
+
 export function clearRatioCache(): void {
   memory.clear()
   stored.clear()

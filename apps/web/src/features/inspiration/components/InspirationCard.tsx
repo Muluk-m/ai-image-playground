@@ -15,7 +15,12 @@ import { reportClientError } from '../../../lib/errorReporting'
 import { useStore } from '../../../store'
 import { applyInspiration } from '../lib/applyInspiration'
 import { groupOf } from '../lib/groups'
-import { inspirationImageUrl, ratioForItem, rememberRatio } from '../lib/imageRatio'
+import {
+  inspirationCoverReportSrc,
+  inspirationImageUrl,
+  ratioForItem,
+  rememberRatio,
+} from '../lib/imageRatio'
 import { inspirationTitle } from '../lib/labels'
 import { plainPrompt } from '../lib/promptArgs'
 import type { InspirationItem } from '../types'
@@ -120,11 +125,12 @@ export default function InspirationCard({
               onMeasured?.(image.naturalWidth, image.naturalHeight)
             }}
             onError={(event) => {
-              const src = event.currentTarget.currentSrc || event.currentTarget.src
               reportClientError('error', new Error('inspiration_cover_failed'), {
                 operation: 'inspiration.cover',
                 itemId: item.id,
-                src,
+                src: inspirationCoverReportSrc(
+                  event.currentTarget.currentSrc || event.currentTarget.src,
+                ),
               })
             }}
           />
