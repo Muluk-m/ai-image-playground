@@ -1,5 +1,6 @@
 import { Elysia, t } from 'elysia'
 import { config } from '../config'
+import { tagResponseError } from '../lib/api-errors'
 import { loadEntitlementPort } from '../lib/billing-ports'
 import { isCapabilityEnabled } from '../lib/capabilities'
 import {
@@ -69,7 +70,11 @@ function oauthJson(
   status = 200,
   headers: Record<string, string> = {},
 ) {
-  return Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } })
+  const response = Response.json(body, {
+    status,
+    headers: { 'cache-control': 'no-store', ...headers },
+  })
+  return status >= 400 ? tagResponseError(response, body.error) : response
 }
 
 function oauthUnavailable() {

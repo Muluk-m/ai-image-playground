@@ -173,7 +173,8 @@ describe('pwaInstall', () => {
     expect(desktopPrompt.event.defaultPrevented).toBe(false)
     expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
 
-    // Wide Android tablet (>=768px) should not suppress Chrome's own prompt.
+    // Wide Android tablet (>=768px) does not suppress Chrome's own prompt,
+    // but still caches the event so folding/rotating to mobile width can still prompt natively.
     setUserAgent(
       'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
       5,
@@ -182,7 +183,7 @@ describe('pwaInstall', () => {
     const tabletPrompt = createPromptEvent('accepted')
     window.dispatchEvent(tabletPrompt.event)
     expect(tabletPrompt.event.defaultPrevented).toBe(false)
-    expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
+    expect(getPwaInstallSnapshot().canPromptNative).toBe(true)
 
     mockViewport(true)
     const androidPrompt = createPromptEvent('accepted')
@@ -215,7 +216,7 @@ describe('pwaInstall', () => {
     expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
   })
 
-  it('marks dismissed for the current session when native prompt is declined', async () => {
+  it('persists dismissal cooldown when native prompt is declined', async () => {
     setUserAgent(
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
       5,
@@ -227,7 +228,7 @@ describe('pwaInstall', () => {
     const outcome = await triggerNativePwaInstall()
     expect(outcome).toBe('dismissed')
     expect(getPwaInstallSnapshot().dismissed).toBe(true)
-    expect(isPwaDismissCooldownActive()).toBe(false)
+    expect(isPwaDismissCooldownActive()).toBe(true)
   })
 
   it('hides on appinstalled event and clears deferred prompt', () => {

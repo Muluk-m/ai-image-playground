@@ -9,7 +9,13 @@ import './bootstrap/task-execution'
 import './bootstrap/task-lifecycle'
 import './bootstrap/task-submission'
 import { config } from './config'
-import { apiErrorHandler, isApiPath } from './lib/api-errors'
+import {
+  apiErrorHandler,
+  isApiPath,
+  requestErrorCode,
+  sanitizeLogErrorCode,
+  taggedResponseErrorCode,
+} from './lib/api-errors'
 import { appConfig, appRelease, appVersion } from './lib/app-version'
 import { isCapabilityEnabled } from './lib/capabilities'
 import { assertCredentialedCors } from './lib/cors-policy'
@@ -167,7 +173,7 @@ function rejectionFields(
   thrown: { error?: unknown; code?: unknown },
 ): { error?: string; userId?: string } {
   // 只有出错的请求，上下文里才有 error / code。
-  const error = responseErrorCode(value) ?? thrownErrorCode(thrown),
+  const error = responseErrorCode(value) ?? requestErrorCode(request) ?? thrownErrorCode(thrown),
     userId = requestAuthUserId(request)
   return { ...(error ? { error } : {}), ...(userId ? { userId } : {}) }
 }
@@ -182,19 +188,17 @@ interface AfterResponseContext {
   code?: unknown
 }
 
-const ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/
-
 /**
  * 被拒请求的错误码（`{ error: 'stage_authorization_scope' }` 里的那个），只认短的蛇形标识；
- * message、额度等其余字段一律不进访问日志。Response 对象的正文已经发出去了，不再读。
+ * message、额度等其余字段一律不进访问日志。Response 对象不重读正文，改取构造时挂的标签。
  */
 function responseErrorCode(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object' || value instanceof Response) return undefined
+  if (!value || typeof value !== 'object') return undefined
+  if (value instanceof Response) return taggedResponseErrorCode(value)
   const body =
     'response' in value && 'code' in value ? (value as { response: unknown }).response : value
   if (!body || typeof body !== 'object' || !('error' in body)) return undefined
-  const code = (body as { error: unknown }).error
-  return typeof code === 'string' && ERROR_CODE.test(code) ? code : undefined
+  return sanitizeLogErrorCode((body as { error: unknown }).error)
 }
 
 /**
@@ -202,7 +206,7 @@ function responseErrorCode(value: unknown): string | undefined {
  * 错误码，请求体校验失败按各路由统一回的 invalid_request 记。
  */
 function thrownErrorCode({ error, code }: { error?: unknown; code?: unknown }): string | undefined {
-  if (error instanceof StageAuthorizationError) return error.code
+  if (error instanceof StageAuthorizationError) return sanitizeLogErrorCode(error.code)
   if (code === 'VALIDATION') return 'invalid_request'
   return undefined
 }
@@ -249,6 +253,7 @@ export const app = new Elysia()
     if (!isApiPath(pathname) || !isCountedPath(pathname)) return
     const status = responseStatus(responseValue, set.status)
     const durationMs = performance.now() - startedAt
+    const rejection = status >= 400 ? rejectionFields(request, responseValue, { error, code }) : {}
     const fields = {
       event: 'http.request',
       route: `${request.method} ${route || '（未匹配的路径）'}`,
@@ -257,10 +262,16 @@ export const app = new Elysia()
       status,
       durationMs: Math.round(durationMs),
       // 被拒的请求带上错误码和是谁，排查 409 这类问题不用再去翻别的表。
-      ...(status >= 400 ? rejectionFields(request, responseValue, { error, code }) : {}),
+      ...rejection,
     }
+    // RFC 8628 设备码轮询在用户批准前按协议回 400 authorization_pending，属正常等待而非异常拒绝。
+    const expectedOAuthPoll =
+      request.method === 'POST' &&
+      route === '/v1/oauth/token' &&
+      status === 400 &&
+      rejection.error === 'authorization_pending'
     if (status >= 500) log.error(fields, 'API request failed')
-    else if (status >= 400) log.warn(fields, 'API request rejected')
+    else if (status >= 400 && !expectedOAuthPoll) log.warn(fields, 'API request rejected')
     else log.info(fields, 'API request completed')
     apiMetrics.record({
       at: Date.now(),

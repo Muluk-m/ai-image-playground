@@ -2,7 +2,7 @@
   "name": "幕芽 Muvloom",
   "short_name": "幕芽",
   "description": "幕芽 Muvloom，AI 图片与视频创作工作台。让灵感，长成画面。",
-  "id": "/image",
+  "id": "/",
   "start_url": "/image",
   "scope": "/",
   "display": "standalone",

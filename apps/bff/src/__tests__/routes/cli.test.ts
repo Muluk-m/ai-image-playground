@@ -118,6 +118,8 @@ _setPrivateBffOverlayForTesting(
 const { config } = await import('../../config')
 const { app } = await import('../../app')
 const { close: closeDb, db, schema } = await import('../../db/client')
+const { log } = await import('../../lib/logger')
+const { captureLogLines } = await import('../helpers/logCapture')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { _setChannelsForTesting, parseChannelsConfig } = await import('../../lib/channels')
@@ -2105,5 +2107,70 @@ describe('reference media', () => {
       headers: bearer(strangerTokens.access_token),
     })
     expect(foreignGet.status).toBe(404)
+  })
+})
+
+describe('OAuth and CLI access logs', () => {
+  it('records sanitized OAuth/CLI error codes without leaking secrets, and logs authorization_pending at info', async () => {
+    const lines = captureLogLines(log)
+    const device = await startDevice()
+    const bogusToken = 'secret-invalid-bearer-token-value'
+    const bogusDeviceCode = 'secret-bogus-device-code-value'
+
+    // 1. 首次轮询等待批准 → 400 authorization_pending（预期轮询，记 info + error 码）
+    expect((await pollToken(device.device_code)).status).toBe(400)
+    // 2. 紧接着再次轮询触发 slow_down → 400 slow_down（记 warn + error 码）
+    expect((await pollToken(device.device_code)).status).toBe(400)
+    // 3. 无效设备码 → 400 invalid_grant（记 warn + error 码）
+    expect((await pollToken(bogusDeviceCode)).status).toBe(400)
+    // 4. 错误 client_id → 401 invalid_client（记 warn + error 码）
+    expect(
+      (
+        await call('POST', '/v1/oauth/token', {
+          form: {
+            client_id: 'unknown-client',
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+            device_code: device.device_code,
+          },
+        })
+      ).status,
+    ).toBe(401)
+    // 5. 不支持的 grant_type → 400 unsupported_grant_type（记 warn + error 码）
+    expect(
+      (
+        await call('POST', '/v1/oauth/token', {
+          form: { client_id: 'muvloom-cli', grant_type: 'client_credentials' },
+        })
+      ).status,
+    ).toBe(400)
+    // 6. CLI Bearer 边界直接返回 401（onBeforeHandle）与抛出 CliRequestError（onError）都带 error 码
+    expect((await call('GET', '/v1/me')).status).toBe(401)
+    expect((await call('GET', '/v1/me', { headers: bearer(bogusToken) })).status).toBe(401)
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const logged = lines
+      .splice(0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.event === 'http.request')
+    expect(
+      logged.map(({ route, level, status, error }) => ({ route, level, status, error })),
+    ).toEqual([
+      { route: 'POST /v1/oauth/device_authorization', level: 30, status: 200, error: undefined },
+      {
+        route: 'POST /v1/oauth/token',
+        level: 30,
+        status: 400,
+        error: 'authorization_pending',
+      },
+      { route: 'POST /v1/oauth/token', level: 40, status: 400, error: 'slow_down' },
+      { route: 'POST /v1/oauth/token', level: 40, status: 400, error: 'invalid_grant' },
+      { route: 'POST /v1/oauth/token', level: 40, status: 401, error: 'invalid_client' },
+      { route: 'POST /v1/oauth/token', level: 40, status: 400, error: 'unsupported_grant_type' },
+      { route: 'GET /v1/me', level: 40, status: 401, error: 'unauthenticated' },
+      { route: 'GET /v1/me', level: 40, status: 401, error: 'unauthenticated' },
+    ])
+    const serialized = JSON.stringify(logged)
+    for (const secret of [device.device_code, device.user_code, bogusDeviceCode, bogusToken])
+      expect(serialized).not.toContain(secret)
   })
 })
