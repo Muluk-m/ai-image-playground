@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+def twaHost = 'muvloom.online'
+def twaLaunchUrl = 'https://muvloom.online/image'
+def twaVersionCode = (project.findProperty('twaVersionCode') ?: System.getenv('TWA_VERSION_CODE') ?: '1').toInteger()
+def twaVersionName = (project.findProperty('twaVersionName') ?: System.getenv('TWA_VERSION_NAME') ?: '1.0.0').toString()
+
+def keystoreFilePath = System.getenv('TWA_KEYSTORE_FILE')
+def keystorePassword = System.getenv('TWA_KEYSTORE_PASSWORD')
+def keyAliasName = System.getenv('TWA_KEY_ALIAS')
+def keyPasswordValue = System.getenv('TWA_KEY_PASSWORD')
+def hasReleaseSigning = keystoreFilePath && keystorePassword && keyAliasName && keyPasswordValue
+
+android {
+    namespace 'online.muvloom.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'online.muvloom.app'
+        minSdk 24
+        targetSdk 35
+        versionCode twaVersionCode
+        versionName twaVersionName
+
+        resValue 'string', 'host_name', twaHost
+        resValue 'string', 'launch_url', twaLaunchUrl
+        resValue 'string', 'provider_authority', "${applicationId}.fileprovider"
+        resValue 'string', 'asset_statements',
+            '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"web","site":"https://' + twaHost + '"}}]'
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(keystoreFilePath)
+                storePassword keystorePassword
+                keyAlias keyAliasName
+                keyPassword keyPasswordValue
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
