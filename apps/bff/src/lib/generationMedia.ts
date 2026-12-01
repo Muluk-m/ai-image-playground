@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { PersistedSubmitRequest, QueueProvider } from '@image-playground/shared'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { config } from '../config'
 import { db, schema } from '../db/client'
 import type { GenerationMediaLink } from '../modules/execution'
@@ -556,6 +556,26 @@ export async function publishGenerationImages(
       ),
     )
   if (owned.length !== ids.length) throw new Error('generation_media_not_ready')
+  // Rolling-upgrade safeguard: an in-flight video task submitted before video records
+  // entered generation_records may finish on a new worker before publishGenerations
+  // (which runs after billing settlement to preserve lock order) creates its parent row.
+  const [existingGeneration] = await tx
+    .select({ id: schema.generation_records.id })
+    .from(schema.generation_records)
+    .where(eq(schema.generation_records.id, id))
+    .limit(1)
+  if (!existingGeneration) {
+    await tx.execute(sql`
+      INSERT INTO ${schema.generation_records}
+        (id, user_id, provider, model, status, archive_status, prompt, created_at, started_at, completed_at, revision)
+      SELECT ${schema.tasks.id}, ${schema.tasks.user_id}, ${schema.tasks.provider}, ${schema.tasks.model}, ${schema.tasks.status},
+        'none', COALESCE(payload.request_payload ->> 'prompt', ''), ${schema.tasks.submitted_at}, ${schema.tasks.started_at}, ${schema.tasks.completed_at}, 0::bigint
+      FROM ${schema.tasks}
+      INNER JOIN ${schema.task_payloads} payload ON payload.task_id = ${schema.tasks.id}
+      WHERE ${schema.tasks.id} = ${id} AND ${schema.tasks.user_id} = ${userId}
+      ON CONFLICT (id) DO NOTHING
+    `)
+  }
   await tx
     .insert(schema.generation_images)
     .values(

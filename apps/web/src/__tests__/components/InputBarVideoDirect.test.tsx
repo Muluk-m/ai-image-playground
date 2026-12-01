@@ -156,7 +156,7 @@ describe('Home InputBar direct video submission', () => {
       useStore.setState({ createTarget: 'canvas' })
     })
 
-    const startBtn = host.querySelector<HTMLButtonElement>('button[aria-label="进入画布开始"]')
+    const startBtn = host.querySelector<HTMLButtonElement>('button[aria-label="开始创作"]')
     expect(startBtn).toBeTruthy()
 
     await act(async () => {

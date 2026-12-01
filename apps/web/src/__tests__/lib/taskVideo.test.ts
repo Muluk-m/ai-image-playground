@@ -16,6 +16,8 @@ import {
 import { matchesWorksMediaFilter, workRatio } from '../../lib/works'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
 
+const MEDIA_ID = '11111111-1111-4111-8111-111111111111'
+
 function videoTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     id: 'vid-1',
@@ -56,7 +58,7 @@ function videoGenerationSummary(overrides: Partial<GenerationSummary> = {}): Gen
     source: { kind: 'studio' },
     cover: {
       index: 0,
-      mediaId: 'media-vid-1',
+      mediaId: MEDIA_ID,
       width: null,
       height: null,
       contentType: 'video/mp4',
@@ -81,10 +83,10 @@ describe('taskVideo helpers and platform generation projection', () => {
     const queueOnly = videoTaskRecord({ outputImages: [] })
     expect(isVideoTask(queueOnly)).toBe(true)
     expect(hasTaskOutput(queueOnly)).toBe(true)
-    expect(taskVideoOutputUrl(queueOnly)).toContain('/v1/queue/requests/req-vid-1/image/0')
+    expect(taskVideoOutputUrl(queueOnly)).toContain('/v1/queue/requests/req-vid-1/output/0')
 
-    const archived = videoTaskRecord({ outputImages: ['aip-media:media-vid-1'] })
-    expect(taskVideoOutputUrl(archived)).toContain('/api/media/media-vid-1/content')
+    const archived = videoTaskRecord({ outputImages: [`aip-media:${MEDIA_ID}`] })
+    expect(taskVideoOutputUrl(archived)).toContain(`/api/media/${MEDIA_ID}/content`)
     expect(formatVideoDuration(5)).toBe('0:05')
     expect(formatVideoDuration(65)).toBe('1:05')
   })
@@ -127,7 +129,7 @@ describe('taskVideo helpers and platform generation projection', () => {
       aspectRatio: '16:9',
       resolution: '720p',
     })
-    expect(projected.outputImages).toEqual(['aip-media:media-vid-1'])
+    expect(projected.outputImages).toEqual([`aip-media:${MEDIA_ID}`])
     expect(workRatio(projected)).toBeCloseTo(9 / 16, 2)
     expect(matchesWorksMediaFilter(projected, 'video')).toBe(true)
     expect(matchesWorksMediaFilter(projected, 'image')).toBe(false)
@@ -137,7 +139,7 @@ describe('taskVideo helpers and platform generation projection', () => {
     const rows: PlatformGenerationRow[] = [{ id: summary.id, record: summary, fetchedAt: 3_000 }]
     const merged = mergeHistory([localDone], rows)
     expect(merged).toHaveLength(1)
-    expect(merged[0]?.outputImages).toEqual(['aip-media:media-vid-1'])
-    expect(taskVideoOutputUrl(merged[0]!)).toContain('/api/media/media-vid-1/content')
+    expect(merged[0]?.outputImages).toEqual([`aip-media:${MEDIA_ID}`])
+    expect(taskVideoOutputUrl(merged[0]!)).toContain(`/api/media/${MEDIA_ID}/content`)
   })
 })

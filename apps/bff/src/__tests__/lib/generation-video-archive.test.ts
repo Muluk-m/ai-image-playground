@@ -131,6 +131,8 @@ it('preserves duration_seconds in checkpoints, archives video/mp4 into media_obj
   expect(page.items).toHaveLength(1)
   const item = page.items[0]!
   expect(item.id).toBe('vid-task-1')
+  expect(item.archiveStatus).toBe('ready')
+  expect(item.source).toEqual({ kind: 'studio' })
   expect(item.cover?.contentType).toBe('video/mp4')
   expect(item.cover?.mediaId).toBe(links[0]!.mediaId)
   expect(item.parameters.video).toEqual({

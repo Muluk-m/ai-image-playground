@@ -61,7 +61,8 @@ export async function publishGenerations(tx: Transaction, taskIds: string[]) {
           AND ${inArray(schema.tasks.id, ids.slice(offset, offset + TASK_BATCH_SIZE))}
         ON CONFLICT (id) DO UPDATE SET status = excluded.status,
           started_at = excluded.started_at, completed_at = excluded.completed_at,
-          revision = excluded.revision, parameters = excluded.parameters, actual_parameters = excluded.actual_parameters, archive_status = excluded.archive_status, error_type = excluded.error_type
+          revision = excluded.revision, parameters = excluded.parameters, actual_parameters = excluded.actual_parameters, archive_status = excluded.archive_status, error_type = excluded.error_type,
+          source = COALESCE(${schema.generation_records.source}, excluded.source)
       `)
     }
     const changes = ids.map((id) => ({ entity: 'generation' as const, id }))
