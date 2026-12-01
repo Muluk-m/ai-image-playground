@@ -135,13 +135,19 @@ export function aspectText(item: InspirationItem): string | null {
   return aspectLabel(size.width, size.height)
 }
 
-/** cms-r2 的缩略图用查询参数换宽度；其他域名保持原图。 */
+const CMS_R2_HOST = 'cms-r2.deepclick.com'
+const CMS_R2_TRANSFORM = /^\/cdn-cgi\/image\/[^/]+\/(.*)$/
+
+/** cms-r2 走已验证的 /cdn-cgi/image 强制 JPEG，避免 format=auto 按 Accept 返回 AVIF/WebP。其他域名保持原地址。 */
 export function inspirationImageUrl(url: string, width: number): string {
+  if (!Number.isFinite(width) || width <= 0) return url
   try {
     const parsed = new URL(url)
-    if (parsed.hostname !== 'cms-r2.deepclick.com') return url
-    parsed.searchParams.set('w', String(width))
-    return parsed.toString()
+    if (parsed.hostname !== CMS_R2_HOST) return url
+    const matched = CMS_R2_TRANSFORM.exec(parsed.pathname)
+    const path = (matched?.[1] ?? parsed.pathname).replace(/^\/+/, '')
+    if (!path || path.includes('://') || path.split('/').includes('..')) return url
+    return `https://${CMS_R2_HOST}/cdn-cgi/image/width=${Math.round(width)},quality=85,format=jpeg/${path}`
   } catch {
     return url
   }

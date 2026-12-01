@@ -11,6 +11,7 @@ import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
 import { modelLabel } from '../../../lib/channels/publicChannels'
 import { copyTextToClipboard, getClipboardFailureMessage } from '../../../lib/clipboard'
+import { reportClientError } from '../../../lib/errorReporting'
 import { useStore } from '../../../store'
 import { applyInspiration } from '../lib/applyInspiration'
 import { groupOf } from '../lib/groups'
@@ -117,6 +118,14 @@ export default function InspirationCard({
               if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return
               rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
               onMeasured?.(image.naturalWidth, image.naturalHeight)
+            }}
+            onError={(event) => {
+              const src = event.currentTarget.currentSrc || event.currentTarget.src
+              reportClientError('error', new Error('inspiration_cover_failed'), {
+                operation: 'inspiration.cover',
+                itemId: item.id,
+                src,
+              })
             }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 opacity-0 transition-opacity duration-fast ease-motion-out group-hover:opacity-100 group-focus-within:opacity-100 max-md:hidden" />
