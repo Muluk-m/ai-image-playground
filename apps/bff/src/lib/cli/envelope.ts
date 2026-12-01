@@ -1,3 +1,5 @@
+import { tagResponseError } from '../api-errors'
+
 /**
  * 对外 CLI API 的响应信封与错误码。stdout 上的每一条 CLI 输出都直接转写这里的形状，
  * 所以字段与错误码是对外契约：改名要当成破坏性变更处理。
@@ -64,10 +66,13 @@ export function cliError(
       ...(options.details === undefined ? {} : { details: options.details }),
     },
   }
-  return Response.json(body, {
-    status,
-    headers: { 'cache-control': 'no-store', ...options.headers },
-  })
+  return tagResponseError(
+    Response.json(body, {
+      status,
+      headers: { 'cache-control': 'no-store', ...options.headers },
+    }),
+    code.toLowerCase(),
+  )
 }
 
 /** 处理器里抛出它，由边界插件的 onError 转成信封，免得每层都要把 Response 往上传。 */

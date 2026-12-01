@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia'
+import { rememberRequestError, taggedResponseErrorCode } from '../api-errors'
 import { isCapabilityEnabled } from '../capabilities'
 import { log } from '../logger'
 import { MediaInputError } from '../mediaInputs'
@@ -115,10 +116,11 @@ export function cliBoundary(options: CliBoundaryOptions = {}) {
       if (!cli) throw new CliRequestError('UNAUTHENTICATED')
       return { cli }
     })
-    .onError({ as: 'scoped' }, ({ code, error, set }) => {
+    .onError({ as: 'scoped' }, ({ code, error, request, set }) => {
       const response = errorResponse(code, error)
       // 访问日志按 set.status 记账，不同步的话显式拒绝会被记成 500。
       set.status = response.status
+      rememberRequestError(request, taggedResponseErrorCode(response))
       return response
     })
 }
