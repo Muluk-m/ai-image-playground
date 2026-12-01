@@ -31,51 +31,47 @@ export default function PwaInstallPrompt() {
     usePwaInstall(hiddenByCanvas)
   const titleId = useId()
 
-  if (!visible && !guideOpen) return null
+  if (!visible) return null
 
   const guide = resolveGuideContent(platform, t)
 
   return (
     <>
-      {visible ? (
-        <aside
-          aria-label={t('pwa.bannerAria')}
-          className="studio-pwa-install-bar animate-sheet-up-in fixed inset-x-3 z-30 md:hidden"
-          style={{ bottom: 'calc(var(--mobile-nav-height, 56px) + 8px)' }}
-        >
-          <div className="flex items-center gap-3 rounded-2xl border border-border bg-card/95 px-3 py-2.5 shadow-popover ring-1 ring-hairline backdrop-blur-xl">
-            <img src="/brand/muvloom-icon.svg" alt="" className="size-9 shrink-0 rounded-lg" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-body-sm font-semibold text-foreground">
-                {t('pwa.title')}
-              </div>
-              <div className="truncate text-label-sm text-muted-foreground">
-                {t('pwa.subtitle')}
-              </div>
+      <aside
+        aria-label={t('pwa.bannerAria')}
+        className="studio-pwa-install-bar animate-sheet-up-in fixed inset-x-3 z-30 md:hidden"
+        style={{ bottom: 'calc(var(--mobile-nav-height, 56px) + 8px)' }}
+      >
+        <div className="flex items-center gap-3 rounded-2xl border border-border bg-card/95 px-3 py-2.5 shadow-popover ring-1 ring-hairline backdrop-blur-xl">
+          <img src="/brand/muvloom-icon.svg" alt="" className="size-9 shrink-0 rounded-lg" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-body-sm font-semibold text-foreground">
+              {t('pwa.title')}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={prompting}
-              className="shrink-0"
-              onClick={() => void install()}
-            >
-              {t('pwa.install')}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('pwa.dismiss')}
-              autoTooltip={false}
-              className="relative shrink-0 text-muted-foreground after:absolute after:-inset-1.5 after:content-['']"
-              onClick={dismiss}
-            >
-              <Icon name="close" />
-            </Button>
+            <div className="truncate text-label-sm text-muted-foreground">{t('pwa.subtitle')}</div>
           </div>
-        </aside>
-      ) : null}
+          <Button
+            type="button"
+            size="sm"
+            disabled={prompting}
+            className="shrink-0"
+            onClick={() => void install()}
+          >
+            {t('pwa.install')}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('pwa.dismiss')}
+            autoTooltip={false}
+            className="relative shrink-0 text-muted-foreground after:absolute after:-inset-1.5 after:content-['']"
+            onClick={dismiss}
+          >
+            <Icon name="close" />
+          </Button>
+        </div>
+      </aside>
 
       {guideOpen && guide ? (
         <Overlay
@@ -89,9 +85,9 @@ export default function PwaInstallPrompt() {
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="animate-sheet-up-in mx-auto w-full max-w-md overflow-hidden rounded-3xl bg-card shadow-dialog ring-1 ring-hairline"
+            className="animate-sheet-up-in mx-auto flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-card shadow-dialog ring-1 ring-hairline"
           >
-            <div className="flex items-center gap-3 border-b border-border px-5 py-4">
+            <div className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-4">
               <img src="/brand/muvloom-icon.svg" alt="" className="size-9 shrink-0 rounded-lg" />
               <div className="min-w-0 flex-1">
                 <h2 id={titleId} className="truncate text-base font-semibold text-foreground">
@@ -112,7 +108,7 @@ export default function PwaInstallPrompt() {
               </Button>
             </div>
 
-            <ol className="space-y-3 px-5 py-4">
+            <ol className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-4">
               {guide.steps.map((step, index) => (
                 <li key={step.badge} className="flex items-start gap-3">
                   <span
@@ -133,7 +129,7 @@ export default function PwaInstallPrompt() {
               ))}
             </ol>
 
-            <div className="px-5 pb-4 pt-1">
+            <div className="shrink-0 px-5 pb-4 pt-1">
               <Button type="button" variant="outline" className="w-full" onClick={closeGuide}>
                 {t('pwa.guide.done')}
               </Button>
@@ -143,7 +139,7 @@ export default function PwaInstallPrompt() {
           {guide.showBottomPointer ? (
             <div
               aria-hidden="true"
-              className="pointer-events-none mt-2 flex justify-center text-primary"
+              className="pointer-events-none mt-2 flex shrink-0 justify-center text-primary"
             >
               <Icon
                 name="chevronDown"
@@ -192,20 +188,45 @@ function resolveGuideContent(
       ],
     }
   }
-  if (platform === 'ios-other') {
+  if (platform === 'ios-browser') {
     return {
-      title: t('pwa.guide.iosOther.title'),
-      subtitle: t('pwa.guide.iosOther.subtitle'),
+      title: t('pwa.guide.iosBrowser.title'),
+      subtitle: t('pwa.guide.iosBrowser.subtitle'),
       showBottomPointer: false,
       steps: [
         {
-          prefix: t('pwa.guide.iosOther.step1Prefix'),
-          badge: t('pwa.guide.iosOther.step1Badge'),
+          prefix: t('pwa.guide.iosBrowser.step1Prefix'),
+          badge: t('pwa.guide.iosBrowser.step1Badge'),
+          badgeIcon: 'share',
+          suffix: t('pwa.guide.iosBrowser.step1Suffix'),
+        },
+        {
+          prefix: t('pwa.guide.iosBrowser.step2Prefix'),
+          badge: t('pwa.guide.iosBrowser.step2Badge'),
+          badgeIcon: 'add',
+        },
+        {
+          prefix: t('pwa.guide.iosBrowser.step3Prefix'),
+          badge: t('pwa.guide.iosBrowser.step3Badge'),
+          suffix: t('pwa.guide.iosBrowser.step3Suffix'),
+        },
+      ],
+    }
+  }
+  if (platform === 'ios-inapp') {
+    return {
+      title: t('pwa.guide.iosInApp.title'),
+      subtitle: t('pwa.guide.iosInApp.subtitle'),
+      showBottomPointer: false,
+      steps: [
+        {
+          prefix: t('pwa.guide.iosInApp.step1Prefix'),
+          badge: t('pwa.guide.iosInApp.step1Badge'),
           badgeIcon: 'more',
         },
         {
-          prefix: t('pwa.guide.iosOther.step2Prefix'),
-          badge: t('pwa.guide.iosOther.step2Badge'),
+          prefix: t('pwa.guide.iosInApp.step2Prefix'),
+          badge: t('pwa.guide.iosInApp.step2Badge'),
           badgeIcon: 'add',
         },
       ],

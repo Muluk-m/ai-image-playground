@@ -10,6 +10,7 @@ import {
   isPwaDismissCooldownActive,
   isStandaloneDisplayMode,
   PWA_DISMISS_COOLDOWN_MS,
+  PWA_MOBILE_VIEWPORT_QUERY,
   triggerNativePwaInstall,
 } from '../../lib/pwaInstall'
 
@@ -22,8 +23,24 @@ function setUserAgent(ua: string, maxTouchPoints = 0, platform = ''): void {
   Object.defineProperty(window.navigator, 'platform', { value: platform, configurable: true })
 }
 
-function createPromptEvent(outcome: 'accepted' | 'dismissed' = 'accepted') {
-  const prompt = vi.fn(async () => {})
+function mockViewport(mobile: boolean): void {
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query === PWA_MOBILE_VIEWPORT_QUERY ? mobile : false,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia
+}
+
+function createPromptEvent(
+  outcome: 'accepted' | 'dismissed' = 'accepted',
+  promptImpl?: () => Promise<void>,
+) {
+  const prompt = vi.fn(promptImpl ?? (async () => {}))
   const event = new Event('beforeinstallprompt', { cancelable: true }) as BeforeInstallPromptEvent
   event.prompt = prompt
   event.userChoice = Promise.resolve({ outcome, platform: 'web' })
@@ -34,19 +51,22 @@ describe('pwaInstall', () => {
   const originalUa = window.navigator.userAgent
   const originalTouch = window.navigator.maxTouchPoints
   const originalPlatform = window.navigator.platform
+  const originalMatchMedia = window.matchMedia
 
   beforeEach(() => {
     localStorage.clear()
     _resetPwaInstallForTesting()
+    mockViewport(true)
   })
 
   afterEach(() => {
     _resetPwaInstallForTesting()
     setUserAgent(originalUa, originalTouch, originalPlatform)
+    window.matchMedia = originalMatchMedia
     vi.restoreAllMocks()
   })
 
-  it('classifies mobile and desktop platforms accurately', () => {
+  it('classifies mobile, third-party iOS, in-app, and desktop platforms accurately', () => {
     expect(
       detectPwaPlatform({
         userAgent:
@@ -70,7 +90,7 @@ describe('pwaInstall', () => {
           'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.0.0 Mobile/15E148 Safari/604.1',
         maxTouchPoints: 5,
       }),
-    ).toBe('ios-other')
+    ).toBe('ios-browser')
 
     expect(
       detectPwaPlatform({
@@ -78,7 +98,7 @@ describe('pwaInstall', () => {
           'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50',
         maxTouchPoints: 5,
       }),
-    ).toBe('ios-other')
+    ).toBe('ios-inapp')
 
     expect(
       detectPwaPlatform({
@@ -143,7 +163,7 @@ describe('pwaInstall', () => {
     expect(isPwaDismissCooldownActive(t0 + PWA_DISMISS_COOLDOWN_MS)).toBe(false)
   })
 
-  it('captures beforeinstallprompt on Android only and consumes it once', async () => {
+  it('captures beforeinstallprompt on narrow Android only and leaves wide/desktop untouched', async () => {
     setUserAgent(
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
     )
@@ -153,10 +173,18 @@ describe('pwaInstall', () => {
     expect(desktopPrompt.event.defaultPrevented).toBe(false)
     expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
 
+    // Wide Android tablet (>=768px) should not suppress Chrome's own prompt.
     setUserAgent(
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
       5,
     )
+    mockViewport(false)
+    const tabletPrompt = createPromptEvent('accepted')
+    window.dispatchEvent(tabletPrompt.event)
+    expect(tabletPrompt.event.defaultPrevented).toBe(false)
+    expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
+
+    mockViewport(true)
     const androidPrompt = createPromptEvent('accepted')
     window.dispatchEvent(androidPrompt.event)
     expect(androidPrompt.event.defaultPrevented).toBe(true)
@@ -168,6 +196,23 @@ describe('pwaInstall', () => {
     expect(getPwaInstallSnapshot().installed).toBe(true)
     expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
     expect(await triggerNativePwaInstall()).toBe('unavailable')
+  })
+
+  it('returns unavailable when native prompt() throws so callers can fall back immediately', async () => {
+    setUserAgent(
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+      5,
+    )
+    installPwaPromptCapture()
+    const failing = createPromptEvent('dismissed', async () => {
+      throw new DOMException('NotAllowedError')
+    })
+    window.dispatchEvent(failing.event)
+
+    const outcome = await triggerNativePwaInstall()
+    expect(outcome).toBe('unavailable')
+    expect(getPwaInstallSnapshot().dismissed).toBe(false)
+    expect(getPwaInstallSnapshot().canPromptNative).toBe(false)
   })
 
   it('marks dismissed for the current session when native prompt is declined', async () => {
@@ -182,7 +227,6 @@ describe('pwaInstall', () => {
     const outcome = await triggerNativePwaInstall()
     expect(outcome).toBe('dismissed')
     expect(getPwaInstallSnapshot().dismissed).toBe(true)
-    // Declining native prompt hides only for this session without setting 7-day cooldown.
     expect(isPwaDismissCooldownActive()).toBe(false)
   })
 

@@ -133,7 +133,19 @@
         "step3Badge": "Add",
         "step3Suffix": "in the top-right corner"
       },
-      "iosOther": {
+      "iosBrowser": {
+        "title": "Add to Home Screen",
+        "subtitle": "Use the browser Share menu, or open in Safari",
+        "step1Prefix": "Tap the",
+        "step1Badge": "Share",
+        "step1Suffix": "button in the browser toolbar",
+        "step2Prefix": "Choose",
+        "step2Badge": "Add to Home Screen",
+        "step3Prefix": "Tap",
+        "step3Badge": "Add",
+        "step3Suffix": "in the top-right corner"
+      },
+      "iosInApp": {
         "title": "Open in Safari first",
         "subtitle": "iOS requires Safari to add apps to Home Screen",
         "step1Prefix": "Tap the top-right menu and choose",

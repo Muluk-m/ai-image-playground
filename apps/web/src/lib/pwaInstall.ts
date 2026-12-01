@@ -2,7 +2,7 @@
  * 移动端 PWA 安装引导的平台探测、原生安装事件捕获与冷却期状态。
  *
  * 浏览器可能在 React 挂载前就派发 `beforeinstallprompt`，因此启动时尽早调用
- * `installPwaPromptCapture()` 接住事件，只对移动端抑制默认迷你提示条，不打扰桌面端。
+ * `installPwaPromptCapture()` 接住事件，只对窄屏移动端抑制默认迷你提示条，不打扰桌面与宽屏平板。
  */
 import { safeLocalStorage } from './authScope'
 
@@ -10,7 +10,8 @@ export type PwaInstallPlatform =
   | 'android'
   | 'android-inapp'
   | 'ios-safari'
-  | 'ios-other'
+  | 'ios-browser'
+  | 'ios-inapp'
   | 'unsupported'
 
 export interface BeforeInstallPromptEvent extends Event {
@@ -34,11 +35,12 @@ export interface PwaInstallSnapshot {
 
 const DISMISSED_AT_KEY = 'aip.pwaInstallDismissedAt'
 export const PWA_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000
+export const PWA_MOBILE_VIEWPORT_QUERY = '(max-width: 767px)'
 
 const IN_APP_BROWSER_RE =
   /MicroMessenger|DingTalk|Lark|Feishu|Weibo|QQ\/|FBAN|FBAV|Instagram|Line\//i
 const ANDROID_WEBVIEW_RE = /; wv\)/i
-const IOS_NON_SAFARI_RE = /CriOS|FxiOS|EdgiOS|OPiOS|UCBrowser|Quark|Baidu|DuckDuckGo/i
+const IOS_THIRD_PARTY_BROWSER_RE = /CriOS|FxiOS|EdgiOS|OPiOS|UCBrowser|Quark|Baidu|DuckDuckGo/i
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null
 let installedInSession = false
@@ -70,10 +72,11 @@ export function detectPwaPlatform(env?: PwaEnvironment): PwaInstallPlatform {
     ((/Macintosh/i.test(ua) || source.platform === 'MacIntel') && source.maxTouchPoints > 1)
 
   if (isIos) {
-    if (IN_APP_BROWSER_RE.test(ua) || IOS_NON_SAFARI_RE.test(ua)) return 'ios-other'
-    // Safari UA 带 Safari/ 且不含上述非 Safari 标识；其余（如未知内置 WebView）归为 ios-other。
+    if (IN_APP_BROWSER_RE.test(ua)) return 'ios-inapp'
+    if (IOS_THIRD_PARTY_BROWSER_RE.test(ua)) return 'ios-browser'
+    // Safari UA 带 Safari/ 且不含上述标识；其余未知内置 WebView 归为 ios-inapp。
     if (/Safari\//i.test(ua)) return 'ios-safari'
-    return 'ios-other'
+    return 'ios-inapp'
   }
 
   if (/Android/i.test(ua)) {
@@ -146,6 +149,10 @@ export function subscribePwaInstall(listener: () => void): () => void {
 
 function handleBeforeInstallPrompt(event: Event): void {
   if (detectPwaPlatform() !== 'android') return
+  // 宽屏 Android（平板/折叠屏展开态 ≥768px）不会渲染自定义移动端引导条，不拦截浏览器默认提示。
+  if (typeof window === 'undefined' || !window.matchMedia?.(PWA_MOBILE_VIEWPORT_QUERY).matches) {
+    return
+  }
   const promptEvent = event as BeforeInstallPromptEvent
   if (typeof promptEvent.prompt !== 'function') return
   event.preventDefault()
@@ -191,8 +198,9 @@ export async function triggerNativePwaInstall(): Promise<'accepted' | 'dismissed
     emitChange()
     return 'dismissed'
   } catch {
+    // prompt() 抛错（如手势失效或事件已失效）时回退为 unavailable，让同一次点击直接弹出手动引导。
     emitChange()
-    return 'dismissed'
+    return 'unavailable'
   }
 }
 

@@ -15,6 +15,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 const IOS_SAFARI_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+const IOS_CHROME_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.0.0 Mobile/15E148 Safari/604.1'
 const IOS_WECHAT_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50'
 const ANDROID_CHROME_UA =
@@ -83,11 +85,13 @@ describe('PwaInstallPrompt', () => {
     vi.restoreAllMocks()
   })
 
-  it('does not render on desktop viewport or standalone mode', () => {
+  it('does not render on desktop viewport', () => {
     mockEnvironment({ ua: DESKTOP_MAC_UA, mobileViewport: false })
     act(() => root.render(<PwaInstallPrompt />))
     expect(host.querySelector('aside')).toBeNull()
+  })
 
+  it('does not render in standalone display mode', () => {
     mockEnvironment({ ua: IOS_SAFARI_UA, mobileViewport: true, standalone: true })
     act(() => root.render(<PwaInstallPrompt />))
     expect(host.querySelector('aside')).toBeNull()
@@ -114,6 +118,28 @@ describe('PwaInstallPrompt', () => {
     expect(prompt).toHaveBeenCalledTimes(1)
     expect(host.querySelector('aside')).toBeNull()
     expect(useStore.getState().toast?.message).toBe('已添加到主屏幕')
+  })
+
+  it('falls back to manual guide in one click when native Android prompt throws', async () => {
+    mockEnvironment({ ua: ANDROID_CHROME_UA, mobileViewport: true })
+    installPwaPromptCapture()
+
+    const event = new Event('beforeinstallprompt', { cancelable: true }) as BeforeInstallPromptEvent
+    event.prompt = vi.fn(async () => {
+      throw new DOMException('NotAllowedError')
+    })
+    event.userChoice = Promise.resolve({ outcome: 'dismissed', platform: 'web' })
+    window.dispatchEvent(event)
+
+    act(() => root.render(<PwaInstallPrompt />))
+    const installButton = host.querySelector<HTMLButtonElement>('aside button')
+    await act(async () => {
+      installButton?.click()
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('添加到主屏幕')
+    expect(dialog?.textContent).toContain('菜单')
   })
 
   it('opens manual install guide on Android when native beforeinstallprompt is absent', async () => {
@@ -159,7 +185,21 @@ describe('PwaInstallPrompt', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('guides iOS non-Safari browsers to open in Safari first', async () => {
+  it('shows browser toolbar share guide on third-party iOS browsers like Chrome', async () => {
+    mockEnvironment({ ua: IOS_CHROME_UA, mobileViewport: true })
+    act(() => root.render(<PwaInstallPrompt />))
+
+    const installButton = host.querySelector<HTMLButtonElement>('aside button')
+    await act(async () => {
+      installButton?.click()
+    })
+
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog?.textContent).toContain('浏览器工具栏')
+    expect(dialog?.textContent).toContain('添加到主屏幕')
+  })
+
+  it('guides iOS in-app browsers like WeChat to open in Safari first', async () => {
     mockEnvironment({ ua: IOS_WECHAT_UA, mobileViewport: true })
     act(() => root.render(<PwaInstallPrompt />))
 

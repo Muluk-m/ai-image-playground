@@ -47,12 +47,15 @@ export function usePwaInstall(suppressed = false): {
     !snapshot.dismissed &&
     !snapshot.installed
 
+  const visibleRef = useRef(visible)
+
   useEffect(() => {
+    visibleRef.current = visible
     if (!visible) setGuideOpen(false)
   }, [visible])
 
   const install = useCallback(async () => {
-    if (promptingRef.current) return
+    if (promptingRef.current || !visibleRef.current) return
     if (snapshot.canPromptNative) {
       promptingRef.current = true
       setPrompting(true)
@@ -60,7 +63,7 @@ export function usePwaInstall(suppressed = false): {
         const outcome = await triggerNativePwaInstall()
         if (outcome === 'accepted') {
           useStore.getState().showToast(i18next.t('pwa.installedToast', { ns: 'shell' }), 'success')
-        } else if (outcome === 'unavailable') {
+        } else if (outcome === 'unavailable' && visibleRef.current) {
           setGuideOpen(true)
         }
       } finally {
@@ -83,7 +86,7 @@ export function usePwaInstall(suppressed = false): {
     visible,
     platform: snapshot.platform,
     canPromptNative: snapshot.canPromptNative,
-    guideOpen,
+    guideOpen: visible && guideOpen,
     prompting,
     install,
     closeGuide,

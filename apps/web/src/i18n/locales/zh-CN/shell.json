@@ -129,7 +129,19 @@
         "step3Badge": "添加",
         "step3Suffix": "完成安装"
       },
-      "iosOther": {
+      "iosBrowser": {
+        "title": "添加到主屏幕",
+        "subtitle": "在当前浏览器分享菜单中添加，或用 Safari 打开",
+        "step1Prefix": "点击浏览器工具栏的",
+        "step1Badge": "分享",
+        "step1Suffix": "图标",
+        "step2Prefix": "在菜单中选择",
+        "step2Badge": "添加到主屏幕",
+        "step3Prefix": "点击右上角",
+        "step3Badge": "添加",
+        "step3Suffix": "完成安装"
+      },
+      "iosInApp": {
         "title": "先在 Safari 中打开",
         "subtitle": "iOS 需通过 Safari 添加到主屏幕",
         "step1Prefix": "点击右上角菜单，选择",
