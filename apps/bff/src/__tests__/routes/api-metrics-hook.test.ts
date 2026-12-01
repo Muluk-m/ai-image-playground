@@ -147,6 +147,21 @@ describe('rejected request access logs', () => {
       ).status,
     ).toBe(400)
     expect((await submit('no-such-provider/m', { prompt: '秘密提示词' })).status).toBe(400)
+    expect(
+      (
+        await app.handle(
+          new Request('http://localhost/v1/oauth/token', {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_id: 'muvloom-cli',
+              grant_type: 'refresh_token',
+              refresh_token: 'secret-refresh-token',
+            }).toString(),
+          }),
+        )
+      ).status,
+    ).toBe(404)
     await get('/api/no-such-endpoint')
     await new Promise((resolve) => setTimeout(resolve, 20))
     const logged = lines
@@ -158,10 +173,17 @@ describe('rejected request access logs', () => {
       { status: 404, error: 'stage_authorization_not_found', userId: 'log-owner' },
       { status: 400, error: 'video_not_supported', userId: 'log-owner' },
       { status: 400, error: undefined, userId: 'log-owner' },
+      { status: 404, error: 'capability_unavailable', userId: undefined },
       { status: 404, error: undefined, userId: undefined },
     ])
     const text = JSON.stringify(logged)
-    for (const secret of ['秘密提示词', 'secret-execution-token', 'no-such-provider', '不支持'])
+    for (const secret of [
+      '秘密提示词',
+      'secret-execution-token',
+      'secret-refresh-token',
+      'no-such-provider',
+      '不支持',
+    ])
       expect(text).not.toContain(secret)
   })
 })
