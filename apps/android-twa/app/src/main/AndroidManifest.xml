@@ -25,7 +25,7 @@
             android:resource="@string/asset_statements" />
 
         <activity
-            android:name="online.muvloom.app.MuvloomLauncherActivity"
+            android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
             android:alwaysRetainTaskState="true"
             android:exported="true"
             android:label="@string/app_name">
@@ -66,7 +66,7 @@
                 android:value="${applicationId}.fileprovider" />
             <meta-data
                 android:name="android.support.customtabs.trusted.FALLBACK_STRATEGY"
-                android:value="webview" />
+                android:value="customtabs" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -83,12 +83,6 @@
                     android:scheme="https" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name="online.muvloom.app.MuvloomWebViewFallbackActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:exported="false"
-            android:theme="@style/Theme.MuvloomFallback" />
 
         <activity
             android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"

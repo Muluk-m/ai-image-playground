@@ -3,7 +3,7 @@
 基于 Google 官方 `com.google.androidbrowserhelper:androidbrowserhelper:2.5.0` 构建的轻量化 Android Trusted Web Activity（TWA）包装工程：
 
 - 在安装了 Chrome / Edge 的设备上通过 `https://muvloom.online/.well-known/assetlinks.json` 校验域名归属，以无地址栏全屏独立窗口运行 `https://muvloom.online/image`。
-- 在未安装 Chrome 的国产 Android 机型上自动回退内置 `WebViewFallbackActivity`，保证国内直装可用。
+- 在未安装 TWA 浏览器的国产 Android 机型上自动回退 `customtabs`（Custom Tabs 或系统默认浏览器），完整保留 OAuth 登录、参考图上传与文件下载能力。
 
 ## 构建与签名
 

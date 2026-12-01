@@ -231,7 +231,18 @@ size_bytes=$(wc -c < "$apk_src" | tr -d ' ')
 filename="muvloom-android-v${version_name}.apk"
 mkdir -p "$out_dir"
 
-# Read previous release filename before atomic replacement so cached pages keep working.
+# Serialize writes to $out_dir across concurrent invocations via a portable lock dir.
+# Both files are committed and deployed together as a single immutable Pages release.
+lock_dir="$out_dir/.build-twa.lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  echo "Another build-twa-apk.sh run is updating $out_dir ($lock_dir exists)." >&2
+  exit 1
+fi
+tmp_apk="$out_dir/.tmp-${filename}.$$"
+tmp_meta="$out_dir/.tmp-android.json.$$"
+trap 'rm -f "$tmp_apk" "$tmp_meta"; rmdir "$lock_dir" 2>/dev/null || true' EXIT
+
+# Read previous release filename under the lock so concurrent builds cannot read stale state.
 prev_filename=""
 if [ -f "$out_dir/android.json" ]; then
   prev_filename=$(META_FILE="$out_dir/android.json" node -e '
@@ -244,11 +255,6 @@ if [ -f "$out_dir/android.json" ]; then
     } catch {}
   ')
 fi
-
-# Atomically stage APK and metadata in $out_dir, then rename into place before pruning old APKs.
-tmp_apk="$out_dir/.tmp-${filename}.$$"
-tmp_meta="$out_dir/.tmp-android.json.$$"
-trap 'rm -f "$tmp_apk" "$tmp_meta"' EXIT
 
 cp "$apk_src" "$tmp_apk"
 updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -277,7 +283,6 @@ OUT_META="$tmp_meta" \
 
 mv -f "$tmp_apk" "$out_dir/$filename"
 mv -f "$tmp_meta" "$out_dir/android.json"
-trap - EXIT
 
 for existing in "$out_dir"/muvloom-android-v*.apk; do
   [ -e "$existing" ] || continue
@@ -286,5 +291,7 @@ for existing in "$out_dir"/muvloom-android-v*.apk; do
     rm -f "$existing"
   fi
 done
+rmdir "$lock_dir" 2>/dev/null || true
+trap - EXIT
 
 echo "Built and verified $out_dir/$filename (${size_bytes} bytes, sha256=${sha256}, cert=${cert_colon})"
