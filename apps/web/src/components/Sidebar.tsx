@@ -149,7 +149,7 @@ export default function Sidebar() {
     if (opening || creating) return
     setCreating(experience)
     try {
-      if (!(await useAgentStore.getState().createProject(undefined, false, experience))) return
+      if (!(await useAgentStore.getState().createProject(undefined, true, experience))) return
     } finally {
       setCreating(null)
     }

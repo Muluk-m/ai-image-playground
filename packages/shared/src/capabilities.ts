@@ -136,7 +136,7 @@ export const QUOTAS = {
   'sync:project-document-bytes': { defaultValue: PROJECT_DOCUMENT_MAX_BYTES },
   'sync:project-elements': { defaultValue: PROJECT_ELEMENT_MAX_COUNT },
   'sync:project-recycle-days': { defaultValue: 30 },
-  'sync:user-projects': { defaultValue: 100 },
+  'sync:user-projects': { defaultValue: 1000 },
 } as const satisfies Record<`${string}:${string}`, QuotaDefinition>
 
 export interface QuotaDefinition {
@@ -313,8 +313,9 @@ const OPERATOR_METADATA: Readonly<Record<string, Partial<OperatorRegistryEntry>>
   },
   'sync:user-projects': {
     name: '用户项目上限',
-    description: '每个用户允许创建的项目数',
+    description: '每个用户允许创建的项目数，0 表示不限制',
     unit: 'count',
+    min: 0,
   },
   'accounts:login': { name: '账号登录', description: '允许用户登录账号', group: 'accounts' },
   'accounts:self-register': {

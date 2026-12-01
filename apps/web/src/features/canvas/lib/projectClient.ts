@@ -2,6 +2,7 @@ import type {
   AgentConversationView,
   CloudProject,
   CloudProjectSummary,
+  ProjectBatchDeleteResult,
   ProjectPage,
   ProjectTrashPage,
   ProjectWrite,
@@ -22,6 +23,7 @@ export class ProjectRequestError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly details?: { readonly count?: number; readonly limit?: number },
   ) {
     super(code)
   }
@@ -42,8 +44,19 @@ async function json<T>(path: string, init: RequestInit = {}): Promise<T> {
         : AbortSignal.timeout(PROJECT_REQUEST_TIMEOUT_MS),
     })
     if (!response.ok) {
-      const body = (await response.json().catch(() => ({}))) as { error?: string }
-      throw new ProjectRequestError(response.status, body.error ?? 'project_unavailable')
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: string
+        count?: unknown
+        limit?: unknown
+      }
+      const details =
+        typeof body.count === 'number' || typeof body.limit === 'number'
+          ? {
+              ...(typeof body.count === 'number' ? { count: body.count } : {}),
+              ...(typeof body.limit === 'number' ? { limit: body.limit } : {}),
+            }
+          : undefined
+      throw new ProjectRequestError(response.status, body.error ?? 'project_unavailable', details)
     }
     return response.json() as Promise<T>
   }
@@ -114,6 +127,15 @@ export function copyCloudProject(id: string, suffix?: string): Promise<CloudProj
 }
 export function deleteCloudProject(id: string): Promise<{ ok: true }> {
   return json(`/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+export function deleteCloudProjectsBatch(
+  ids: readonly string[],
+): Promise<ProjectBatchDeleteResult> {
+  return json('/batch-delete', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  })
 }
 export function restoreDeletedCloudProject(id: string): Promise<{ ok: true }> {
   return json(`/${encodeURIComponent(id)}/restore`, { method: 'POST' })

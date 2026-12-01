@@ -39,6 +39,30 @@ let visible = false
 let lifecycleInstalled = false
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 let sameAccount = accountScope()
+let lastDeletedSeq = useCanvasProjectStore.getState().projectDeletedSeq
+
+/**
+ * 在模块层监听项目删除计数：点击「管理项目」切到资产页时 CanvasMode 会卸载，
+ * 删掉旧项目后直接在这里恢复因上限受阻的工作区，切回画布时已自动完成保存或重试。
+ */
+useCanvasProjectStore.subscribe((state) => {
+  if (state.projectDeletedSeq === lastDeletedSeq) return
+  lastDeletedSeq = state.projectDeletedSeq
+  ensureCurrentAccount()
+  if (!current) return
+  const snapshot = current.getSnapshot()
+  if (snapshot.loadFailed && snapshot.loadErrorCode === 'project_quota_exceeded') {
+    current.retryLoad()
+    return
+  }
+  const syncState = current.cloud?.getSnapshot()
+  if (
+    syncState?.status === 'quota-error' &&
+    syncState.message === 'errors:projectSync.project_quota_exceeded'
+  ) {
+    void current.cloud?.sync().catch(() => {})
+  }
+})
 
 /** 换过账号就把上一个账号开着的画布全扔掉：它们的存档与云端会话都不属于现在这个人。 */
 function ensureCurrentAccount() {
@@ -222,12 +246,25 @@ export async function prepareCanvasRemoval(key: string): Promise<void> {
   if (!(await target.flush())) throw new Error('save_failed')
 }
 
+/** 删除云端项目时只检查本标签页已经打开的画布；未打开的项目不必为了删除而拉文档、上云或建 WebSocket。 */
+export async function prepareOpenCanvasRemoval(key: string): Promise<void> {
+  ensureCurrentAccount()
+  const opened = workspaces.get(key)
+  if (!opened) return
+  const snapshot = opened.getSnapshot()
+  if (snapshot.loadFailed && snapshot.loadErrorCode === 'project_quota_exceeded') return
+  await prepareCanvasRemoval(key)
+}
+
 export function forgetCanvasWorkspace(key: string): void {
-  if (workspaces.get(key) === current) {
+  const target = workspaces.get(key)
+  if (target && target === current) {
     clearInterval(refreshTimer)
     refreshTimer = undefined
+    current = undefined
+    setAgentCanvasSink(null)
   }
-  workspaces.get(key)?.dispose()
+  target?.dispose()
   workspaces.delete(key)
 }
 

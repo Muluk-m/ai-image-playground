@@ -45,7 +45,12 @@ import { reportClientError } from '../../../lib/errorReporting'
 import { uploadMediaSource } from '../../../lib/mediaUpload'
 import { bffBaseUrl } from '../../../lib/runtimeConfig'
 import { useStore } from '../../../store'
-import type { CloudProjectSession, ProjectSyncSnapshot, ProjectSyncStatus } from './cloudProjects'
+import type {
+  CloudProjectSession,
+  ProjectSyncSnapshot,
+  ProjectSyncStatus,
+  SyncMessage,
+} from './cloudProjects'
 import type { NodeCanvasDocument } from './nodeCanvasDocument'
 import { nodeCanvasDatabaseName } from './nodeCanvasDocument'
 import { type CanvasCommandSummary, CloudCanvasHistory } from './nodeCanvasHistory'
@@ -148,6 +153,10 @@ export class CloudNodeProjectSession {
   /** 服务端最近确认到的本机版本；后台上传收尾时据此判断还要不要再发一次。 */
   private ackedVersion: number | undefined
   private loading: Promise<void> | undefined
+  private deferredCreate = false
+  private materializing: Promise<void> | undefined
+  private quotaBlocked = false
+  private quotaInfo: { count: number; limit: number } | undefined
   private commandHistory: CloudCanvasHistory | undefined
   private readingCommands: Promise<void> | undefined
   private remoteDeleted = false
@@ -179,14 +188,31 @@ export class CloudNodeProjectSession {
     if (this.controller.signal.aborted || !this.sameAccount())
       throw new Error('project_scope_changed')
   }
-  private status(status: ProjectSyncStatus) {
+  private status(status: ProjectSyncStatus, message: SyncMessage | null = null) {
     if (this.controller.signal.aborted) return
-    this.state = { status, message: null, ...(this.upload ? { upload: { ...this.upload } } : {}) }
+    if (status !== 'quota-error') this.quotaInfo = undefined
+    this.state = {
+      status,
+      message,
+      ...(this.upload ? { upload: { ...this.upload } } : {}),
+      ...(status === 'quota-error' && this.quotaInfo ? { quota: this.quotaInfo } : {}),
+    }
     for (const listener of this.listeners) listener()
+  }
+  /** 刚在本机建出来的空白未命名项目延迟到首次改动/发消息/改名时再落云端，避免空壳占满额度。 */
+  private isDeferredEmpty(doc: Y.Doc): boolean {
+    return (
+      this.project.cloud?.revision === 0 &&
+      !this.project.hasContent &&
+      !this.project.customName &&
+      !this.project.conversationId &&
+      this.record.editor.doc.elements.length === 0 &&
+      readCanvasDocument(doc).nodes.length === 0
+    )
   }
   private progress(upload: { done: number; total: number } | undefined) {
     this.upload = upload
-    this.status(this.state.status)
+    this.status(this.state.status, this.state.message)
   }
   load(_hasLocal = false): Promise<void> {
     return (this.loading ??= this.open().catch((error) => {
@@ -219,120 +245,129 @@ export class CloudNodeProjectSession {
       // Preserve the browser's pre-migration scene, including unsent images and local geometry.
       if (!doc.getMap('meta').get('legacyImported') && this.record.editor.doc.elements.length)
         await writePersistedScene(this.record.contents(), `${this.record.key}:pre-node-migration`)
-      try {
-        let remote
-        let created = false
-        const needsMigration = !doc.getMap('meta').get('legacyImported')
-        // Create an empty server document; this device's full Y.Doc is merged after media preparation.
-        const create = async () => {
-          try {
-            await putCloudProject(
-              this.project.id,
-              {
-                requestId: crypto.randomUUID(),
-                baseRevision: 0,
-                name: this.project.name,
-                document: this.identity,
-              },
-              this.controller.signal,
-            )
-            created = true
-          } catch (writeError) {
-            // 409：别的标签页/设备已经建好了，接着读它那份。
-            if (!(writeError instanceof ProjectRequestError && writeError.status === 409))
-              throw writeError
+      if (this.isDeferredEmpty(doc)) {
+        this.deferredCreate = true
+      } else {
+        try {
+          let remote
+          let created = false
+          const needsMigration = !doc.getMap('meta').get('legacyImported')
+          // Create an empty server document; this device's full Y.Doc is merged after media preparation.
+          const create = async () => {
+            try {
+              await putCloudProject(
+                this.project.id,
+                {
+                  requestId: crypto.randomUUID(),
+                  baseRevision: 0,
+                  name: this.project.name,
+                  document: this.identity,
+                },
+                this.controller.signal,
+              )
+              created = true
+            } catch (writeError) {
+              // 409：别的标签页/设备已经建好了，接着读它那份。
+              if (!(writeError instanceof ProjectRequestError && writeError.status === 409))
+                throw writeError
+            }
           }
-        }
-        if (this.project.cloud?.revision === 0) {
-          // 本机新建、还从没写到云端的项目：服务端必然没有它。先读只会换来一条 404
-          // project_not_found（每次新建对话/画布都在控制台和监控里留一条），直接建。
-          await create()
-          remote = await getCloudProject(this.project.id, this.controller.signal)
-        } else {
-          try {
-            remote = await getCloudProject(this.project.id, this.controller.signal)
-          } catch (error) {
-            if (
-              !(error instanceof ProjectRequestError && error.status === 404) ||
-              this.project.cloud?.revision
-            )
-              throw error
+          if (this.project.cloud?.revision === 0) {
+            // 本机新建、还从没写到云端的项目：服务端必然没有它。先读只会换来一条 404
+            // project_not_found（每次新建对话/画布都在控制台和监控里留一条），直接建。
             await create()
             remote = await getCloudProject(this.project.id, this.controller.signal)
+          } else {
+            try {
+              remote = await getCloudProject(this.project.id, this.controller.signal)
+            } catch (error) {
+              if (
+                !(error instanceof ProjectRequestError && error.status === 404) ||
+                this.project.cloud?.revision
+              )
+                throw error
+              await create()
+              remote = await getCloudProject(this.project.id, this.controller.signal)
+            }
           }
-        }
-        this.current()
-        this.identity = remote.document
-        if (needsMigration && !created && this.record.editor.doc.elements.length) {
-          const bindings: LoadedBindings = new Map(
-            Object.entries(this.record.checkpoint?.media ?? {}).map(([fileId, binding]) => [
-              fileId,
-              { ...binding, source: this.record.editor.doc.files[fileId] ?? '' },
-            ]),
-          )
-          const legacyKind = archivedProjectKind(this.record.checkpoint) ?? this.project.kind
-          const local = projectDocument(this.record.editor.doc, bindings, legacyKind, this.project)
-          const stable = (value: unknown) =>
-            JSON.stringify(value, (_key, item) =>
-              item && typeof item === 'object' && !Array.isArray(item)
-                ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-                : item,
+          this.current()
+          this.identity = remote.document
+          if (needsMigration && !created && this.record.editor.doc.elements.length) {
+            const bindings: LoadedBindings = new Map(
+              Object.entries(this.record.checkpoint?.media ?? {}).map(([fileId, binding]) => [
+                fileId,
+                { ...binding, source: this.record.editor.doc.files[fileId] ?? '' },
+              ]),
             )
-          const saved = this.record.checkpoint?.savedContent
-          let dirty = true
-          try {
-            dirty =
-              !local || !saved || stable([this.project.name, local]) !== stable(JSON.parse(saved))
-          } catch {
-            /* retain an unreadable old checkpoint as a recovery copy */
+            const legacyKind = archivedProjectKind(this.record.checkpoint) ?? this.project.kind
+            const local = projectDocument(
+              this.record.editor.doc,
+              bindings,
+              legacyKind,
+              this.project,
+            )
+            const stable = (value: unknown) =>
+              JSON.stringify(value, (_key, item) =>
+                item && typeof item === 'object' && !Array.isArray(item)
+                  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+                  : item,
+              )
+            const saved = this.record.checkpoint?.savedContent
+            let dirty = true
+            try {
+              dirty =
+                !local || !saved || stable([this.project.name, local]) !== stable(JSON.parse(saved))
+            } catch {
+              /* retain an unreadable old checkpoint as a recovery copy */
+            }
+            if (dirty)
+              this.publish(
+                await projectRepository.createRecoveryCopy(
+                  { ...this.project, kind: legacyKind },
+                  this.record.contents(),
+                ),
+              )
           }
-          if (dirty)
-            this.publish(
-              await projectRepository.createRecoveryCopy(
-                { ...this.project, kind: legacyKind },
-                this.record.contents(),
-              ),
+          if (created)
+            importLegacyElements(
+              doc,
+              this.record.editor.doc.elements as readonly LegacyCanvasElement[],
+              legacyOrigin,
             )
+          const response = await authenticatedBffFetch(
+            `${bffBaseUrl()}/api/projects/${this.project.id}/canvas`,
+            { signal: this.controller.signal, cache: 'no-store' },
+          )
+          if (!response.ok) throw new ProjectRequestError(response.status, 'canvas_load_failed')
+          const loaded = new Uint8Array(await response.arrayBuffer())
+          Y.applyUpdate(doc, loaded, remoteOrigin)
+          this.noteReceived(loaded, true)
+          this.current()
+          this.project = await projectRepository.update(this.project.id, {
+            cloud: { revision: remote.revision },
+            name: this.project.cloud?.nameDirty ? this.project.name : remote.name,
+            hasContent: readCanvasDocument(doc).nodes.length > 0,
+          })
+          this.publish(this.project)
+        } catch (error) {
+          // 410 means the server copy is gone. The local scene still has to open, so the
+          // edit can be saved as a new project. Other client errors, and a first open that
+          // never imported a Y.Doc, still fail. A later network loss can use the Y.Doc.
+          const deleted = error instanceof ProjectRequestError && error.status === 410
+          if (deleted) {
+            importLegacyElements(
+              doc,
+              this.record.editor.doc.elements as readonly LegacyCanvasElement[],
+              legacyOrigin,
+            )
+            this.remoteDeleted = true
+          } else if (
+            (error instanceof ProjectRequestError && error.status < 500 && error.status !== 429) ||
+            !doc.getMap('meta').get('legacyImported')
+          )
+            throw error
+          else this.status('offline')
         }
-        if (created)
-          importLegacyElements(
-            doc,
-            this.record.editor.doc.elements as readonly LegacyCanvasElement[],
-            legacyOrigin,
-          )
-        const response = await authenticatedBffFetch(
-          `${bffBaseUrl()}/api/projects/${this.project.id}/canvas`,
-          { signal: this.controller.signal, cache: 'no-store' },
-        )
-        if (!response.ok) throw new ProjectRequestError(response.status, 'canvas_load_failed')
-        const loaded = new Uint8Array(await response.arrayBuffer())
-        Y.applyUpdate(doc, loaded, remoteOrigin)
-        this.noteReceived(loaded, true)
-        this.current()
-        this.project = await projectRepository.update(this.project.id, {
-          cloud: { revision: remote.revision },
-          name: this.project.cloud?.nameDirty ? this.project.name : remote.name,
-          hasContent: readCanvasDocument(doc).nodes.length > 0,
-        })
-        this.publish(this.project)
-      } catch (error) {
-        // 410 means the server copy is gone. The local scene still has to open, so the
-        // edit can be saved as a new project. Other client errors, and a first open that
-        // never imported a Y.Doc, still fail. A later network loss can use the Y.Doc.
-        const deleted = error instanceof ProjectRequestError && error.status === 410
-        if (deleted) {
-          importLegacyElements(
-            doc,
-            this.record.editor.doc.elements as readonly LegacyCanvasElement[],
-            legacyOrigin,
-          )
-          this.remoteDeleted = true
-        } else if (
-          (error instanceof ProjectRequestError && error.status < 500 && error.status !== 429) ||
-          !doc.getMap('meta').get('legacyImported')
-        )
-          throw error
-        else this.status('offline')
       }
       this.current()
       const origin = canvasOrigin('user', crypto.randomUUID())
@@ -395,12 +430,15 @@ export class CloudNodeProjectSession {
         this.projectToEditor()
         if (origin !== remoteOrigin) {
           this.editVersion++
-          this.status('pending')
-          this.requestSync()
+          if (!this.quotaBlocked) {
+            this.status('pending')
+            this.requestSync()
+          }
         }
       })
       this.projectToEditor()
       if (this.remoteDeleted) this.status('deleted')
+      else if (this.deferredCreate) this.status('saved')
       else this.start()
     } catch (error) {
       this.stopUploadConflicts?.()
@@ -1149,10 +1187,78 @@ export class CloudNodeProjectSession {
         this.failedUploadVersion = this.editVersion
       })
   }
+  /** 空白项目在首次编辑、发送消息或主动改名时落到服务端，再接入实时同步。 */
+  private materialize(): Promise<void> {
+    if (!this.deferredCreate) return Promise.resolve()
+    return (this.materializing ??= (async () => {
+      this.current()
+      if (!this.canvas) throw new Error('canvas_not_ready')
+      // 复用空项目时 projectStore.update 可能更新了 experience / sourceProjectId / name，落云端前同步最新元数据。
+      const latest = await projectRepository.get(this.project.id)
+      this.current()
+      if (latest) {
+        this.project = { ...this.project, ...latest }
+        this.identity = {
+          ...this.identity,
+          ...(latest.experience ? { experience: latest.experience } : {}),
+          ...(latest.sourceProjectId ? { sourceProjectId: latest.sourceProjectId } : {}),
+        }
+      }
+      const nameAtCreate = this.project.name
+      try {
+        await putCloudProject(
+          this.project.id,
+          {
+            requestId: crypto.randomUUID(),
+            baseRevision: 0,
+            name: nameAtCreate,
+            document: this.identity,
+          },
+          this.controller.signal,
+        )
+      } catch (writeError) {
+        if (!(writeError instanceof ProjectRequestError && writeError.status === 409))
+          throw writeError
+      }
+      const remote = await getCloudProject(this.project.id, this.controller.signal)
+      this.current()
+      this.identity = remote.document
+      const response = await authenticatedBffFetch(
+        `${bffBaseUrl()}/api/projects/${this.project.id}/canvas`,
+        { signal: this.controller.signal, cache: 'no-store' },
+      )
+      if (!response.ok) throw new ProjectRequestError(response.status, 'canvas_load_failed')
+      const loaded = new Uint8Array(await response.arrayBuffer())
+      this.current()
+      Y.applyUpdate(this.canvas.doc, loaded, remoteOrigin)
+      this.noteReceived(loaded, true)
+      this.current()
+      const stillDirty = Boolean(
+        this.project.cloud?.nameDirty && this.project.name !== nameAtCreate,
+      )
+      this.project = await projectRepository.update(this.project.id, {
+        cloud: { revision: remote.revision, nameDirty: stillDirty },
+        name: stillDirty ? this.project.name : remote.name,
+        hasContent: readCanvasDocument(this.canvas.doc).nodes.length > 0 || this.project.hasContent,
+      })
+      this.deferredCreate = false
+      this.quotaBlocked = false
+      this.quotaInfo = undefined
+      this.publish(this.project)
+      this.start()
+    })().finally(() => {
+      this.materializing = undefined
+    }))
+  }
   private send(): Promise<void> {
     this.preparing = this.preparing
       .then(async () => {
         this.current()
+        if (this.deferredCreate) {
+          this.status('syncing')
+          await this.materialize()
+          this.current()
+        }
         let early = this.canSendBeforeMedia()
         if (early) {
           // 视频收成云媒体照旧在发送前做（生成出的视频才有，与上传无关）；本机图片放到后台传。
@@ -1207,6 +1313,14 @@ export class CloudNodeProjectSession {
         this.socket.send(canvasSyncStep2(this.canvas.doc, this.serverVector))
       })
       .catch((error) => {
+        if (error instanceof ProjectRequestError && error.code === 'project_quota_exceeded') {
+          this.quotaBlocked = true
+          if (error.details?.count !== undefined && error.details?.limit !== undefined)
+            this.quotaInfo = { count: error.details.count, limit: error.details.limit }
+          this.status('quota-error', 'errors:projectSync.project_quota_exceeded')
+          this.rejectWaits(error)
+          return
+        }
         this.status('media-local')
         this.rejectWaits(error)
       })
@@ -1232,7 +1346,8 @@ export class CloudNodeProjectSession {
         reject(new Error('canvas_sync_timeout'))
       }, 30_000)
       this.waits.add(wait)
-      // 手动同步：上一轮失败后文档没变也要再传一次。
+      // 手动同步或清理后自动恢复：清除上限拦截与失败版本，重新尝试同步。
+      this.quotaBlocked = false
       this.failedUploadVersion = undefined
       this.requestSync()
     })
@@ -1263,6 +1378,7 @@ export class CloudNodeProjectSession {
     return this.readingCommands
   }
   reload = () => {
+    if (this.deferredCreate) return this.sync()
     this.socket?.close()
     this.connect()
     return this.load()
@@ -1270,6 +1386,7 @@ export class CloudNodeProjectSession {
   refresh = async (_force = false) => {
     await this.load()
     this.current()
+    if (this.deferredCreate) return
     const response = await authenticatedBffFetch(
       `${bffBaseUrl()}/api/projects/${this.project.id}/canvas`,
       {
@@ -1339,6 +1456,22 @@ export class CloudNodeProjectSession {
   }
   private async persistName() {
     this.current()
+    if (this.deferredCreate) {
+      if (!this.project.customName) return
+      try {
+        await this.materialize()
+      } catch (error) {
+        if (error instanceof ProjectRequestError && error.code === 'project_quota_exceeded') {
+          this.quotaBlocked = true
+          if (error.details?.count !== undefined && error.details?.limit !== undefined)
+            this.quotaInfo = { count: error.details.count, limit: error.details.limit }
+          this.status('quota-error', 'errors:projectSync.project_quota_exceeded')
+        }
+        return
+      }
+      this.current()
+      if (!this.project.cloud?.nameDirty) return
+    }
     if (this.project.cloud?.revision === 0) {
       // 服务端还没有这个项目：改名只会换来 404。等第一次建完（建的时候已带上当前名字）；
       // 建失败（例如项目数已到上限）就不再发。

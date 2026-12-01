@@ -934,6 +934,7 @@ describe('runMigrations', () => {
           'idx_tasks_reconciling_next_retry',
           'idx_tasks_reconciling_alert',
           'idx_media_objects_owner_asset_image',
+          'idx_canvas_projects_owner_active_updated',
         ])
         await expect(verifySchema(url)).resolves.toMatchObject({
           migrations: journal.entries.length,
@@ -1101,7 +1102,10 @@ describe('runMigrations', () => {
         await runMigrations(url, {
           onConcurrentIndexBuilt: (name) => builtConcurrently.push(name),
         })
-        expect(builtConcurrently).toEqual(['idx_media_objects_owner_asset_image'])
+        expect(builtConcurrently).toEqual([
+          'idx_media_objects_owner_asset_image',
+          'idx_canvas_projects_owner_active_updated',
+        ])
         // All 0107 constraints must be validated by 0108 in its separate transaction.
         const constraints = await sql<{ conname: string; convalidated: boolean }[]>`
           SELECT conname, convalidated

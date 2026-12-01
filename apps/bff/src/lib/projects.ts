@@ -4,6 +4,7 @@ import {
   type CloudProjectSummary,
   PROJECT_RECEIPT_COUNT,
   PROJECT_SUMMARY_MAX_LENGTH,
+  type ProjectBatchDeleteResult,
   type ProjectPage,
   type ProjectWrite,
 } from '@image-playground/shared'
@@ -104,10 +105,10 @@ export function decodeRecentProjectCursor(value: string): RecentProjectCursor | 
 const updatedAtMs = sql`date_trunc('milliseconds', ${table.updated_at})`
 
 /**
- * 最近更新的排前面：`updated_at desc, id desc` 复合游标。第一页顺带给总数和增量删除。
+ * 最近更新的排前面：`updated_at desc, id desc` 复合游标。第一页顺带给总数、配额上限和增量删除。
  *
- * 不加索引：项目数受每人上限约束（`sync:projects`），按 owner 索引取出这个用户的全部行再排序，
- * 量级是几十到一百来行。删除只回 `deletedSince` 之后删的，客户端记住 `deletedThrough` 下次接着问。
+ * 走未删除部分索引 `idx_canvas_projects_owner_active_updated`（user_id, updated_at desc, id desc）。
+ * 删除只回 `deletedSince` 之后删的，客户端记住 `deletedThrough` 下次接着问。
  */
 export async function listRecentProjects(
   userId: string,
@@ -167,7 +168,11 @@ export async function listRecentProjects(
     nextCursor,
     deletedIds: deleted.map((one) => one.id),
     deletedThrough,
-    totals: { all: totals?.all ?? 0, chat: totals?.chat ?? 0 },
+    totals: {
+      all: totals?.all ?? 0,
+      chat: totals?.chat ?? 0,
+      limit: config.operator.quotas['sync:user-projects'],
+    },
   }
 }
 
@@ -376,8 +381,15 @@ export async function writeProject(userId: string, id: string, input: ProjectWri
         .set(values)
         .where(and(eq(table.id, id), eq(table.user_id, userId)))
     } else {
-      if (await projectQuotaFull(tx, userId))
-        return { ok: false as const, status: 413 as const, error: 'project_quota_exceeded' }
+      const quota = await projectQuotaStatus(tx, userId)
+      if (quota.full)
+        return {
+          ok: false as const,
+          status: 413 as const,
+          error: 'project_quota_exceeded',
+          count: quota.count,
+          limit: quota.limit,
+        }
       const created = await tx
         .insert(table)
         .values({ id, user_id: userId, created_at: now, ...values })
@@ -428,13 +440,23 @@ export async function listRecycledProjects(userId: string, pageSize: number, cur
   }
 }
 
-/** 项目数额度只算没删的项目；回收站里的不占位置，恢复时再按额度检查（BUG-52）。 */
-export async function projectQuotaFull(tx: BffTransaction, userId: string): Promise<boolean> {
+/** 项目数额度只算没删的项目；回收站里的不占位置，恢复时再按额度检查（BUG-52）。配额为 0 表示不限制。 */
+export async function projectQuotaStatus(
+  tx: BffTransaction,
+  userId: string,
+): Promise<{ full: boolean; count: number; limit: number }> {
+  const limit = config.operator.quotas['sync:user-projects']
+  if (limit <= 0) return { full: false, count: 0, limit }
   const [total] = await tx
     .select({ count: count() })
     .from(table)
     .where(and(eq(table.user_id, userId), isNull(table.deleted_at)))
-  return (total?.count ?? 0) >= config.operator.quotas['sync:user-projects']
+  const current = total?.count ?? 0
+  return { full: current >= limit, count: current, limit }
+}
+
+export async function projectQuotaFull(tx: BffTransaction, userId: string): Promise<boolean> {
+  return (await projectQuotaStatus(tx, userId)).full
 }
 
 export async function recycleProject(userId: string, id: string, restore = false) {
@@ -454,8 +476,17 @@ export async function recycleProject(userId: string, id: string, restore = false
       if (restore && project.deleted_at != null && (project.restore_until ?? 0) <= now)
         return { ok: false as const, status: 410 as const, error: 'project_expired' }
       if ((project.deleted_at == null) === restore) return { ok: true as const }
-      if (restore && (await projectQuotaFull(tx, userId)))
-        return { ok: false as const, status: 413 as const, error: 'project_quota_exceeded' }
+      if (restore) {
+        const quota = await projectQuotaStatus(tx, userId)
+        if (quota.full)
+          return {
+            ok: false as const,
+            status: 413 as const,
+            error: 'project_quota_exceeded',
+            count: quota.count,
+            limit: quota.limit,
+          }
+      }
       if (!restore && project.conversation_id) {
         const [task] = await tx
           .select({ id: schema.tasks.id })
@@ -495,6 +526,107 @@ export async function recycleProject(userId: string, id: string, restore = false
             ),
           )
       return { ok: true as const }
+    }),
+  )
+}
+
+/** 批量移入回收站：单事务内逐项跳过运行中的项目，已删除项幂等计入 deletedIds。 */
+export async function recycleProjectsBatch(
+  userId: string,
+  ids: readonly string[],
+): Promise<ProjectBatchDeleteResult> {
+  const uniqueIds = [...new Set(ids)]
+  if (!uniqueIds.length) return { deletedIds: [], busyIds: [], notFoundIds: [] }
+  return withAgentLifecycle({ kind: 'user', userId }, () =>
+    db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId))
+        .for('update')
+      const rows = await tx
+        .select({
+          id: table.id,
+          deletedAt: table.deleted_at,
+          conversationId: table.conversation_id,
+        })
+        .from(table)
+        .where(and(eq(table.user_id, userId), inArray(table.id, uniqueIds)))
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      const deletedIds: string[] = []
+      const busyIds: string[] = []
+      const notFoundIds: string[] = []
+      const active: typeof rows = []
+      for (const id of uniqueIds) {
+        const row = byId.get(id)
+        if (!row) {
+          notFoundIds.push(id)
+          continue
+        }
+        if (row.deletedAt != null) {
+          deletedIds.push(id)
+          continue
+        }
+        active.push(row)
+      }
+      const conversationIds = active.flatMap((row) =>
+        row.conversationId ? [row.conversationId] : [],
+      )
+      const busyConversations = new Set<string>()
+      for (const conversationId of conversationIds) {
+        if (runningTurn(conversationId)) busyConversations.add(conversationId)
+      }
+      if (conversationIds.length) {
+        const activeTasks = await tx
+          .select({ conversationId: schema.tasks.agent_conversation_id })
+          .from(schema.tasks)
+          .where(
+            and(
+              eq(schema.tasks.user_id, userId),
+              inArray(schema.tasks.agent_conversation_id, conversationIds),
+              inArray(schema.tasks.status, ['queued', 'in_progress']),
+            ),
+          )
+        for (const task of activeTasks) {
+          if (task.conversationId) busyConversations.add(task.conversationId)
+        }
+      }
+      const toDeleteIds: string[] = []
+      const toDeleteConversations: string[] = []
+      for (const row of active) {
+        if (row.conversationId && busyConversations.has(row.conversationId)) {
+          busyIds.push(row.id)
+          continue
+        }
+        toDeleteIds.push(row.id)
+        if (row.conversationId) toDeleteConversations.push(row.conversationId)
+      }
+      if (toDeleteIds.length) {
+        const now = Date.now()
+        const restoreUntil = now + config.operator.quotas['sync:project-recycle-days'] * 86400000
+        await tx
+          .update(table)
+          .set({
+            deleted_at: now,
+            restore_until: restoreUntil,
+            revision: sql`${table.revision} + 1`,
+            receipts: [],
+            updated_at: now,
+          })
+          .where(and(eq(table.user_id, userId), inArray(table.id, toDeleteIds)))
+        if (toDeleteConversations.length)
+          await tx
+            .update(schema.agent_conversations)
+            .set({ deleted_at: now, updated_at: now })
+            .where(
+              and(
+                eq(schema.agent_conversations.user_id, userId),
+                inArray(schema.agent_conversations.id, toDeleteConversations),
+              ),
+            )
+        deletedIds.push(...toDeleteIds)
+      }
+      return { deletedIds, busyIds, notFoundIds }
     }),
   )
 }

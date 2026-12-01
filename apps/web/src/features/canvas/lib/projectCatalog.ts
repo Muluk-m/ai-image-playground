@@ -92,6 +92,7 @@ export function adjustProjectTotals(
   const removed = delta(before, -1)
   const added = delta(after, 1)
   return {
+    ...totals,
     all: Math.max(0, totals.all + removed.all + added.all),
     chat: Math.max(0, totals.chat + removed.chat + added.chat),
   }
