@@ -13,9 +13,8 @@ const {
   _setInactiveModelsLookupForTesting,
   refreshInactiveModels,
 } = await import('../../lib/model-availability')
-const { agentVideoAvailable, agentVideoModels, videoNodeModeRejection } = await import(
-  '../../lib/agent/video-models'
-)
+const { agentVideoAvailable, agentVideoModel, agentVideoModels, videoNodeModeRejection } =
+  await import('../../lib/agent/video-models')
 type InternalChannel = import('../../lib/channels').InternalChannel
 
 const videoChannel = (id: string, capabilities: string[] = ['generate']): InternalChannel => ({
@@ -48,6 +47,8 @@ it('leaves video models the operator stopped out of what the agent may use', asy
   expect(agentVideoModels().map((model) => model.target.model)).toEqual([
     'grok-imagine-video-1.5-lite',
   ])
+  expect(agentVideoModel('')?.target.model).toBe('grok-imagine-video-1.5-lite')
+  expect(agentVideoModel('grok-imagine-video')).toBeUndefined()
   // 停掉的模型不再被当作节点模型：参考生按剩下的 Lite 判断，列出 Lite 支持的模式。
   expect(videoNodeModeRejection('reference', 'grok-imagine-video')).toContain(
     'grok-imagine-video-1.5-lite 只支持 文生（text）、首帧（first）',

@@ -1,5 +1,5 @@
 import { VIDEO_RESOLUTION_LABELS, type VideoModelSupport } from '@image-playground/shared'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useSyncExternalStore } from 'react'
 import { Hint } from '../../../components/assistant-ui/elements/tooltip-icon-button'
 import {
   type ComposerControlSize,
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from '../../../components/ui/select'
 import { useTranslation } from '../../../i18n'
+import { getStoredChannels, subscribeChannels } from '../../../lib/channels/channelStore'
 import { videoModelOptions } from '../../../lib/channels/videoChannels'
 import VideoPresetRows from '../../video/components/VideoPresetRows'
 import { clampDraftToSupport } from '../../video/lib/draft'
@@ -43,6 +44,7 @@ export default function CanvasVideoParams({
   }
 }) {
   const { t } = useTranslation('video')
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const globalDraft = useVideoStore((state) => state.draft)
   const draft = controlled?.draft ?? globalDraft
   const options = videoModelOptions()
@@ -51,7 +53,7 @@ export default function CanvasVideoParams({
   const isControlled = Boolean(controlled)
   useEffect(() => {
     if (!isControlled) useVideoStore.getState().syncModelOptions()
-  }, [isControlled])
+  }, [isControlled, options.length])
 
   const modelLabel = option?.label ?? ''
   const modelName = useOverflowTitle<HTMLSpanElement>(modelLabel, { whenHidden: true })

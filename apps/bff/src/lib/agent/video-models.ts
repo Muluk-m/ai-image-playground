@@ -95,7 +95,7 @@ export function videoNodeModeRejection(mode: string, requested?: string): string
 /** An explicit model is never silently replaced by the deployment default. */
 export function agentVideoModel(model?: string): AgentVideoModel | undefined {
   const models = agentVideoModels()
-  if (model !== undefined) return models.find((one) => one.target.model === model)
+  if (model !== undefined && model !== '') return models.find((one) => one.target.model === model)
   return models.find((one) => one.target.model === config.agent.videoModel) ?? models[0]
 }
 

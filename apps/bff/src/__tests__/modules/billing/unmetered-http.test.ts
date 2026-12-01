@@ -334,28 +334,74 @@ it('executes unmetered generation without a price and retains its snapshot after
   })
   await noFinancialRecords(user.userId)
 })
-it('rejects an oversized first quota insert and serializes competing devices at the account quota', async () => {
+it('does not block enabled unmetered accounts on daily_quota for images or 15s 1080p video and tracks daily usage', async () => {
   const user = await actor()
   await db
     .update(unmeteredEntitlements)
     .set({ daily_quota: 1 })
     .where(eq(unmeteredEntitlements.user_id, user.userId))
-  expect((await submit(user.cookie, 'oversized first image request', 2)).status).toBe(429)
-  expect(
-    await db.select().from(unmeteredQuota).where(eq(unmeteredQuota.user_id, user.userId)),
-  ).toEqual([])
+  expect((await submit(user.cookie, 'oversized first image request', 2)).status).toBe(200)
   const responses = await Promise.all([
     submit(user.cookie, 'red image'),
     submit(user.cookie, 'blue image'),
   ])
-  expect(responses.map((response) => response.status).sort()).toEqual([200, 429])
+  expect(responses.map((response) => response.status)).toEqual([200, 200])
+
+  _setChannelsForTesting([
+    {
+      id: 'grok-video',
+      kind: 'openai-queue',
+      label: 'Grok Imagine Video 1.5 Lite',
+      baseUrl: 'https://upstream.example.test',
+      auth: { type: 'bearer', secretRef: 'UPSTREAM_API_KEY', secret: 'fixture-key' },
+      allowedPaths: ['videos/generations'],
+      defaults: { asyncTasks: true },
+      models: [
+        {
+          id: 'grok-imagine-video-1.5-lite',
+          label: 'Grok Imagine Video 1.5 Lite',
+          media: 'video',
+          capabilities: ['generate', 'duration', 'aspect_ratio', 'resolution', 'first_frame'],
+        },
+      ],
+    },
+  ])
+  const videoRes = await request('/v1/queue/openai-compat/grok-imagine-video-1.5-lite/submit', {
+    method: 'POST',
+    headers: { cookie: user.cookie, origin: ORIGIN, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      prompt: '15s 1080p video exceeding legacy 20 unit cap',
+      device_id: 'unmetered-http-device',
+      client_request_id: crypto.randomUUID(),
+      video: { duration_seconds: 15, aspect_ratio: '16:9', resolution: '1080p' },
+    }),
+  })
+  expect(videoRes.status).toBe(200)
+
   const tasks = await db.select().from(schema.tasks).where(eq(schema.tasks.user_id, user.userId))
-  expect(tasks).toHaveLength(1)
+  expect(tasks).toHaveLength(4)
   const [quota] = await db
     .select()
     .from(unmeteredQuota)
     .where(eq(unmeteredQuota.user_id, user.userId))
-  expect(quota?.units).toBe(1)
+  // 2 + 1 + 1 images + ceil(15 * 1.6) video = 28 units recorded without blocking.
+  expect(quota?.units).toBe(28)
+  await noFinancialRecords(user.userId)
+})
+
+it('treats enabled unmetered accounts as active members for GPT premium tiers and revokes when disabled', async () => {
+  const user = await actor()
+  const activeRes = await request('/api/gpt/premium', { headers: { cookie: user.cookie } })
+  expect(activeRes.status).toBe(200)
+  expect(await activeRes.json()).toMatchObject({ member: true })
+
+  await db
+    .update(unmeteredEntitlements)
+    .set({ enabled: false })
+    .where(eq(unmeteredEntitlements.user_id, user.userId))
+  const disabledRes = await request('/api/gpt/premium', { headers: { cookie: user.cookie } })
+  expect(disabledRes.status).toBe(200)
+  expect(await disabledRes.json()).toMatchObject({ member: false })
   await noFinancialRecords(user.userId)
 })
 it('does not grant free generation when an entitlement is missing', async () => {

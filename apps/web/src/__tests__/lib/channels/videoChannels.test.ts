@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { INITIAL_VIDEO_DRAFT, useVideoStore } from '../../../features/video/store'
-import { setChannels } from '../../../lib/channels/channelStore'
+import { resetChannelCatalog, setChannels } from '../../../lib/channels/channelStore'
 import { isVideoModeAvailable, videoModelOptions } from '../../../lib/channels/videoChannels'
 import {
   AGNES_CHANNEL,
@@ -134,5 +134,27 @@ describe('Lite replacement', () => {
     expect(support.voices).toBeUndefined()
     expect(support.keyframes).toBeUndefined()
     useVideoStore.setState({ draft: INITIAL_VIDEO_DRAFT })
+  })
+
+  it('auto-syncs an empty video draft when channels arrive asynchronously', () => {
+    resetChannelCatalog()
+    useVideoStore.setState({ draft: INITIAL_VIDEO_DRAFT })
+    expect(useVideoStore.getState().draft.model).toBe('')
+    const model = GROK_CHANNEL.models[0]!
+    setChannels([{ ...GROK_CHANNEL, models: [{ ...model, id: 'grok-imagine-video-1.5-lite' }] }])
+    expect(useVideoStore.getState().draft.model).toBe('grok-imagine-video-1.5-lite')
+    useVideoStore.setState({ draft: INITIAL_VIDEO_DRAFT })
+  })
+
+  it('syncs immediately when the store module loads after channels have already settled', async () => {
+    vi.resetModules()
+    const channelStore = await import('../../../lib/channels/channelStore')
+    const model = GROK_CHANNEL.models[0]!
+    channelStore.setChannels([
+      { ...GROK_CHANNEL, models: [{ ...model, id: 'grok-imagine-video-1.5-lite' }] },
+    ])
+    const freshStore = await import('../../../features/video/store')
+    expect(freshStore.useVideoStore.getState().draft.model).toBe('grok-imagine-video-1.5-lite')
+    channelStore.resetChannelCatalog()
   })
 })

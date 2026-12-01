@@ -1,4 +1,6 @@
+import { useSyncExternalStore } from 'react'
 import { useTranslation } from '../../i18n'
+import { getStoredChannels, subscribeChannels } from '../../lib/channels/channelStore'
 import { isVideoModeAvailable } from '../../lib/channels/videoChannels'
 import { isClientCapabilityEnabled } from '../../lib/clientCapabilities'
 import { useFeatureNew, useGroupHasNew } from '../../lib/featureDiscovery'
@@ -22,6 +24,7 @@ const ICONS: Record<Target, IconName> = {
  */
 export default function HomeTargetPicker() {
   const { t } = useTranslation(['composer', 'shell'])
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const target = useStore((s) => s.createTarget)
   const setTarget = useStore((s) => s.setCreateTarget)
   const agentEnabled = isClientCapabilityEnabled('agent:chat')

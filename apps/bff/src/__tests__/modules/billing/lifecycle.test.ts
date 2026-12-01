@@ -1,12 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { resolve } from 'node:path'
 import {
+  accountFacts,
   creditAccounts,
   creditLedger,
   modelPrices,
   plans,
   subscriptions,
   taskHolds,
+  unmeteredEntitlements,
 } from '@image-playground/db/billing'
 import { resetTestDatabase } from '@image-playground/db/testing'
 import {
@@ -521,6 +523,18 @@ describe('billing task lifecycle', () => {
     })
     expect(await member()).toBe(true)
     await db.update(subscriptions).set({ ends_at: now }).where(eq(subscriptions.user_id, userId))
+    expect(await member()).toBe(false)
+
+    await db
+      .insert(accountFacts)
+      .values({ user_id: userId, category: 'feishu_unmetered', created_at: now })
+    await db.insert(unmeteredEntitlements).values({ user_id: userId, updated_at: now })
+    expect(await member()).toBe(true)
+
+    await db
+      .update(unmeteredEntitlements)
+      .set({ enabled: false })
+      .where(eq(unmeteredEntitlements.user_id, userId))
     expect(await member()).toBe(false)
   })
 

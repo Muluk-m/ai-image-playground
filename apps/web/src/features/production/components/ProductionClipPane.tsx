@@ -12,7 +12,7 @@ import {
   videoRateMultiplier,
   videoRequestRejection,
 } from '@image-playground/shared'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from '../../../components/ui/button'
 import { Checkbox } from '../../../components/ui/checkbox'
 import { Icon } from '../../../components/ui/icon'
@@ -27,6 +27,7 @@ import {
 } from '../../../components/ui/select'
 import { Textarea } from '../../../components/ui/textarea'
 import { useTranslation } from '../../../i18n'
+import { getStoredChannels, subscribeChannels } from '../../../lib/channels/channelStore'
 import { videoModelOptions } from '../../../lib/channels/videoChannels'
 import { usePrivateSubmissionGuard } from '../../../lib/privateOverlay'
 import type { ProductionResponse } from '../lib/productionClient'
@@ -96,6 +97,7 @@ export default function ProductionClipPane({
     })
     return () => setProductionPanelContext(document.conversationId, null)
   }, [document.conversationId, document.id, document.revision, selected?.id])
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
   const options = videoModelOptions()
   const option = options.find((one) => one.modelId === selected?.model)
   const guard = usePrivateSubmissionGuard({
