@@ -420,6 +420,7 @@ body:has(.studio-project-pill) .app-floating-mark { display: none; }
   .studio-canvas .studio-empty h2 { font-size: theme('fontSize.xl'); }
 .studio-canvas-heading { top: 16px; }
   html[data-workspace-keyboard="true"] { --mobile-nav-height: 0px; }
+  html[data-workspace-keyboard="true"] .studio-pwa-install-bar,
   html[data-workspace-keyboard="true"] .studio-main-nav,
   html[data-workspace-keyboard="true"] .studio-agent-tabs,
   html[data-workspace-keyboard="true"] .studio-agent-project { display: none; }
