@@ -1,10 +1,11 @@
 import { startCanvasFromComposer } from '../features/agent/lib/heroHandoff'
 import { beginLookSubmission } from '../features/library/lib/lookSubmissionOperation'
+import { useVideoStore } from '../features/video/store'
 import { i18next } from '../i18n'
 import { normalizePath, pathAppMode } from '../lib/appPaths'
 import { scopedStorageName } from '../lib/authScope'
 import { watchSubmissionContext } from '../lib/submissionContext'
-import { submitPrepared, useStore } from '../store'
+import { submitPrepared, submitPreparedVideo, useStore } from '../store'
 import { isSignedIn } from './loginPrompt'
 import { takePendingSubmission } from './pendingSubmission'
 
@@ -90,6 +91,26 @@ export async function resumePendingSubmission(): Promise<void> {
         ...(eachImage || sharedImages?.length
           ? { createTarget: 'batch' as const, batchSharedImages: sharedImages ?? [] }
           : {}),
+      })
+    }
+  } else if (pending.kind === 'video') {
+    if (pending.ownerScope && pending.ownerScope !== scopedStorageName('pending')) return
+    const start = useStore.getState()
+    const context = watchSubmissionContext(pending.sourcePath)
+    let id: string | null
+    try {
+      id = await submitPreparedVideo(pending.input, { isCurrent: context.isCurrent })
+    } finally {
+      context.dispose()
+    }
+    if (!context.isCurrent()) return
+    const current = useStore.getState()
+    if (!id && !current.prompt.trim() && current.inputImages === start.inputImages) {
+      useVideoStore.setState({ draft: pending.input.video })
+      useStore.setState({
+        createTarget: 'video',
+        prompt: pending.input.prompt,
+        inputImages: pending.input.inputImages,
       })
     }
   } else if (

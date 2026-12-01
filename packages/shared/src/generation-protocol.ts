@@ -60,6 +60,7 @@ export type GenerationParameters = Pick<
   | 'n'
   | 'frame_count'
   | 'frame_duration_ms'
+  | 'video'
 >
 
 export interface GenerationDetail extends GenerationSummary {

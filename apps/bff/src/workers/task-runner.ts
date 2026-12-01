@@ -166,9 +166,10 @@ async function executeTask(execution: TaskExecution): Promise<void> {
         }
       : undefined
 
-  const cloudArchive = Boolean(
-    task.user_id && !request.video && isCapabilityEnabled('accounts:sync'),
-  )
+  const cloudArchive = Boolean(task.user_id && isCapabilityEnabled('accounts:sync'))
+  const outputMaxBytes = request.video
+    ? config.operator.quotas['sync:asset-video-bytes']
+    : config.operator.quotas['sync:asset-image-bytes']
   let archivePayload = task.archive_payload
   let receivedImages = false
   let protectOutput: MaskedOutputTransform | undefined
@@ -223,6 +224,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
         protectOutput,
         signal,
         known,
+        { maxBytes: outputMaxBytes },
       )
       if (!(await execution.saveCheckpoint(archivePayload))) return
       const missing = await missingGenerationOutputs(id, task.provider, archivePayload)
@@ -373,7 +375,9 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       }
     }
     const archivedPayload = cloudArchive
-      ? await spoolGenerationOutputs(id, task.provider, payload, protectOutput, signal, known)
+      ? await spoolGenerationOutputs(id, task.provider, payload, protectOutput, signal, known, {
+          maxBytes: outputMaxBytes,
+        })
       : await archiveOutputImages(id, task.provider, payload, protectOutput)
     if (cloudArchive) {
       archivePayload = archivedPayload

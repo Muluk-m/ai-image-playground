@@ -17,6 +17,7 @@ export interface AgentPlacedArtifact {
   readonly prompt?: string
   /** 视频产物的播放来源。mp4 不进画布存档，播放时现拼地址。 */
   readonly video?: {
+    readonly mediaId?: string
     readonly taskId: string
     readonly outputIndex: number
     readonly generation?: VideoGenerationRecord

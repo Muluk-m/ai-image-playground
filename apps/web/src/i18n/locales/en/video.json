@@ -125,5 +125,9 @@
   },
   "resolution": {
     "upscaled": "{{target}} upscaled from {{source}}"
+  },
+  "home": {
+    "maxTwoFrames": "Direct video accepts up to 2 images (first and last frame)",
+    "swapFrames": "Swap first & last frames"
   }
 }

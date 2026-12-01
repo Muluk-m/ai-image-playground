@@ -328,6 +328,9 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
               )
             }
             const cloud = Boolean(task.user_id && isCapabilityEnabled('accounts:sync'))
+            const outputMaxBytes = task.request_payload.video
+              ? config.operator.quotas['sync:asset-video-bytes']
+              : config.operator.quotas['sync:asset-image-bytes']
             // Each lease owns its output prefix; a late expired operator cannot overwrite a successor's originals.
             const archiveId = checkpoint ? taskId : `${taskId}/reconciliation/${token}`
             const archived = cloud
@@ -337,17 +340,23 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
                   payload,
                   transform,
                   controller.signal,
+                  undefined,
+                  { maxBytes: outputMaxBytes },
                 )
               : await archiveOutputImages(archiveId, task.provider, payload, transform, {
                   signal: controller.signal,
-                  maxBytes: config.operator.quotas['sync:asset-image-bytes'],
-                  validateBytes: async (bytes) => {
-                    // Decode the actual downloaded/base64 bytes before writing or settling.
-                    await sharp(bytes, {
-                      limitInputPixels: MEDIA_IMAGE_MAX_PIXELS,
-                      failOn: 'warning',
-                    }).stats()
-                  },
+                  maxBytes: outputMaxBytes,
+                  ...(task.request_payload.video
+                    ? {}
+                    : {
+                        validateBytes: async (bytes) => {
+                          // Decode the actual downloaded/base64 bytes before writing or settling.
+                          await sharp(bytes, {
+                            limitInputPixels: MEDIA_IMAGE_MAX_PIXELS,
+                            failOn: 'warning',
+                          }).stats()
+                        },
+                      }),
                 })
             if (cloud && (await missingGenerationOutputs(archiveId, task.provider, archived)).size)
               throw new Error('archive_checkpoint_incomplete')

@@ -59,3 +59,8 @@ export type {
   PreparedSubmission,
   PreparedSubmissionOptions,
 } from './store/types'
+export {
+  type PreparedVideoSubmission,
+  submitPreparedVideo,
+  submitVideoTask,
+} from './store/videoGeneration'

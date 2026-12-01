@@ -26,6 +26,7 @@ import { mediaRef, readRemoteGeneration } from './remoteGenerations'
 import type { CloudReuseSource } from './reuseCloudGeneration'
 import { measuredSizeOf } from './size'
 import { taskErrorText } from './taskError'
+import { isVideoTask, taskVideoMetaFromRequest } from './taskVideo'
 
 /**
  * 平台记录的本机缓存。
@@ -59,9 +60,13 @@ export function taskFromGeneration(
   const outputPositions = 'outputs' in item ? item.outputs.map((image) => image.index) : []
   const inputs = item.inputs.map((image) => mediaRef(image.mediaId))
   const mask = item.mask ? mediaRef(item.mask.mediaId) : null
+  const video = taskVideoMetaFromRequest(item.parameters.video)
+  const isVideo = Boolean(video) || Boolean(item.cover?.contentType?.startsWith('video/'))
   return {
     id: item.id,
     bffRequestId: item.id,
+    ...(isVideo ? { mediaKind: 'video' as const } : {}),
+    ...(video ? { video } : {}),
     prompt: promptFromGeneration(item),
     params: paramsFromGeneration(item),
     actualParams: pickActual(item),
@@ -87,11 +92,13 @@ export function taskFromGeneration(
 
 /** 平台记录 → 复用所需材料。列表条目和详情是同一种投影，两条路不会各算一套参数。 */
 export function cloudReuseSourceFromGeneration(item: GenerationSummary): CloudReuseSource {
+  const video = taskVideoMetaFromRequest(item.parameters.video)
   return {
     provider: item.provider,
     model: item.model,
     prompt: promptFromGeneration(item),
     params: paramsFromGeneration(item),
+    ...(video ? { video } : {}),
     inputs: item.inputs.map((image) => mediaRef(image.mediaId)),
     mask: item.mask ? mediaRef(item.mask.mediaId) : null,
   }
@@ -253,6 +260,13 @@ export function mergeHistory(
       return task
     const settled = taskFromGeneration(remote.record, remote.favorite)
     if (task.status === 'done' && task.outputImages.length) return task
+    // 本机完成的视频任务在队列期 outputImages 为空；云端归档就绪后接过持久化 `aip-media:` 引用。
+    if (
+      task.status === 'done' &&
+      isVideoTask(task) &&
+      (!settled.outputImages.length || settled.status !== 'done')
+    )
+      return task
     // 成功记录还没归档出图时，保留本机已有的状态，等平台封面真正可用再收口。
     if (settled.status === 'done' && !settled.outputImages.length && !task.outputImages.length)
       return task
@@ -393,6 +407,7 @@ function statusFromGeneration(status: QueueStatus): TaskStatus {
  * 这是机器生成的英文，用户原句恰好这样结尾的概率可以忽略。
  */
 export function promptFromGeneration(item: GenerationSummary): string {
+  if (item.parameters.video) return item.prompt
   const models = getPublicChannels()
     .flatMap((channel) => channel.models)
     .filter((model) => model.id === item.model)

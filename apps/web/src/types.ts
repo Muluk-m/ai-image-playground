@@ -3,6 +3,8 @@ import type {
   PartialImageFailure,
   TaskErrorType,
   TaskProgressPhase,
+  VideoAspectRatio,
+  VideoResolution,
 } from '@image-playground/shared'
 import {
   DEFAULT_IMAGE_MODERATION,
@@ -131,8 +133,24 @@ export interface TaskOrigin {
   kind?: 'storyboard' | 'batch'
 }
 
+/** 视频任务的生成参数快照（卡片展示、复用配置与发送到画布复用同一份事实源）。 */
+export interface TaskVideoMeta {
+  durationSeconds: number
+  /** 上游返回的实测成片时长（仅用于播放角标展示，不覆盖请求档位）。 */
+  actualDurationSeconds?: number
+  aspectRatio: VideoAspectRatio
+  resolution: VideoResolution
+  firstFrameIndex?: number
+  lastFrameIndex?: number
+  voices?: string[]
+}
+
 export interface TaskRecord {
   id: string
+  /** 媒体类型：缺席按 'image' 处理，向后兼容既有本地与云端图片记录。 */
+  mediaKind?: 'image' | 'video'
+  /** 视频直出 / 云端视频作品的参数快照。 */
+  video?: TaskVideoMeta
   prompt: string
   params: TaskParams
   /** 生成时使用的 Provider 类型 */

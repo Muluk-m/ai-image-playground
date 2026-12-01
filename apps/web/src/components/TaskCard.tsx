@@ -18,6 +18,13 @@ import {
 import { image26DegradeNoticeKey } from '../lib/gptQuote'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, getParamDisplay, measuredSizeOf } from '../lib/paramDisplay'
+import {
+  downloadTaskVideo,
+  formatVideoDuration,
+  hasTaskOutput,
+  isVideoTask,
+  taskVideoOutputUrl,
+} from '../lib/taskVideo'
 import { workSource } from '../lib/works'
 import { retryTask, setTaskFavorite, useStore } from '../store'
 import type { TaskRecord } from '../types'
@@ -51,7 +58,7 @@ export default function TaskCard({
   onClick,
   isSelected,
 }: Props) {
-  const { t } = useTranslation(['task', 'common', 'errors'])
+  const { t } = useTranslation(['task', 'common', 'errors', 'video'])
   const showToast = useStore((s) => s.showToast)
   const [retrying, setRetrying] = useState(false)
   const retryingRef = useRef(false)
@@ -71,7 +78,11 @@ export default function TaskCard({
   const platformGenerations = useStore((s) => s.platformGenerations)
   const canvasWork =
     workSource(task, new Map(platformGenerations.map((row) => [row.id, row]))) === 'canvas'
-  const preview = useImagePreview(task.outputImages?.[0])
+  const videoTask = isVideoTask(task)
+  const videoUrl = videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
+  const hasOutput = hasTaskOutput(task)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const preview = useImagePreview(videoTask ? undefined : task.outputImages?.[0])
   const thumbSrc = preview?.url ?? ''
   const motionFormat = task.params.output_format
   const [playingGif, setPlayingGif] = useState<string | null>(null)
@@ -79,8 +90,14 @@ export default function TaskCard({
     setPlayingGif(null)
   }, [task.outputImages])
   // 平台图只有 URL、没有宽高，此时不渲染角标，别给用户一个空壳子。
-  const coverBadges =
-    preview?.width && preview.height
+  const coverBadges = videoTask
+    ? task.video
+      ? {
+          ratio: task.video.aspectRatio,
+          size: task.video.resolution,
+        }
+      : null
+    : preview?.width && preview.height
       ? {
           ratio: formatImageRatio(preview.width, preview.height),
           size: `${preview.width}×${preview.height}`,
@@ -105,9 +122,15 @@ export default function TaskCard({
   const typicalMs = useStore((s) =>
     showsGenerationTimer(activity) ? typicalDurationMs(s.tasks, task.apiModel) : 0,
   )
-  const exportLabel = t('download.export')
+  const exportLabel = videoTask ? t('download.video') : t('download.export')
   const handleExport = (e: React.MouseEvent) => {
     e.stopPropagation()
+    if (videoTask) {
+      void downloadTaskVideo(task).then((ok) => {
+        if (!ok) showToast(t('download.failed'), 'error')
+      })
+      return
+    }
     if (task.outputImages?.length) openImageExport(taskExportSources([task]))
   }
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -264,17 +287,18 @@ export default function TaskCard({
     : 'bg-muted'
 
   const qualityDisplay = getParamDisplay(task, 'quality')
-  const showQuality = task.params.quality !== 'auto' || qualityDisplay.isMismatch
+  const showQuality = !videoTask && (task.params.quality !== 'auto' || qualityDisplay.isMismatch)
 
   // 尺寸以产出原图的真实像素为准（和左上角角标同一个来源），请求值只是没有像素时的兜底。
   const sizeDisplay = getParamDisplay(task, 'size', task.actualParams, measuredSizeOf(preview))
-  const showSize = sizeDisplay.requestedValue !== 'auto' || sizeDisplay.hasActualValue
+  const showSize =
+    !videoTask && (sizeDisplay.requestedValue !== 'auto' || sizeDisplay.hasActualValue)
 
   const formatDisplay = getParamDisplay(task, 'output_format')
-  const showFormat = task.params.output_format !== 'png' || formatDisplay.isMismatch
+  const showFormat = !videoTask && (task.params.output_format !== 'png' || formatDisplay.isMismatch)
 
   const nDisplay = getParamDisplay(task, 'n')
-  const showN = task.params.n > 1 || nDisplay.isMismatch
+  const showN = !videoTask && (task.params.n > 1 || nDisplay.isMismatch)
 
   const showTransparentOutput = Boolean(task.transparentOutput || task.params.transparent_output)
   const model = task.apiModel ?? ''
@@ -360,7 +384,39 @@ export default function TaskCard({
                 }
               />
             )}
-            {task.status === 'done' && thumbSrc && (
+            {task.status === 'done' && videoTask && videoUrl && (
+              <>
+                <video
+                  ref={videoRef}
+                  src={videoUrl}
+                  muted
+                  playsInline
+                  loop
+                  preload="metadata"
+                  crossOrigin="use-credentials"
+                  aria-label={task.prompt || t('card.videoBadge')}
+                  className="animate-media-reveal w-full h-full object-cover"
+                  onMouseEnter={() => {
+                    void videoRef.current?.play().catch(() => {})
+                  }}
+                  onMouseLeave={() => {
+                    const el = videoRef.current
+                    if (!el) return
+                    el.pause()
+                    el.currentTime = 0
+                  }}
+                />
+                {task.video && (
+                  <span className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/55 px-1.5 py-0.5 font-mono text-label-sm text-white">
+                    <Icon name="play" size="xs" />
+                    {formatVideoDuration(
+                      task.video.actualDurationSeconds ?? task.video.durationSeconds,
+                    )}
+                  </span>
+                )}
+              </>
+            )}
+            {task.status === 'done' && !videoTask && thumbSrc && (
               <>
                 <img
                   src={playingGif ?? thumbSrc}
@@ -393,9 +449,13 @@ export default function TaskCard({
                 )}
               </>
             )}
-            {task.status === 'done' && !thumbSrc && (
+            {task.status === 'done' && (videoTask ? !videoUrl : !thumbSrc) && (
               <div data-empty-output="" className="flex items-center justify-center">
-                <Icon name="image" size="lg" className="text-muted-foreground" />
+                <Icon
+                  name={videoTask ? 'video' : 'image'}
+                  size="lg"
+                  className="text-muted-foreground"
+                />
               </div>
             )}
             {/* 运行中显示耗时，完成后显示封面图比例与分辨率标签 */}
@@ -442,6 +502,12 @@ export default function TaskCard({
                 onTouchEnd={(e) => e.stopPropagation()}
                 onTouchCancel={(e) => e.stopPropagation()}
               >
+                {videoTask && (
+                  <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/15 text-primary text-xs min-w-0 max-w-full">
+                    <Icon name="video" size="xs" />
+                    <span className="min-w-0 truncate">{t('card.videoBadge')}</span>
+                  </span>
+                )}
                 {canvasWork && (
                   <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-xs min-w-0 max-w-full">
                     <span className="min-w-0 truncate">{t('card.canvas')}</span>
@@ -455,6 +521,22 @@ export default function TaskCard({
                   >
                     <ModelLogo model={model} />
                     <span className="min-w-0 truncate">{modelName}</span>
+                  </span>
+                )}
+                {videoTask && task.video && (
+                  <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-xs font-mono min-w-0 max-w-full">
+                    <span className="min-w-0 truncate">
+                      {t('video:shared.seconds', { seconds: task.video.durationSeconds })}
+                    </span>
+                  </span>
+                )}
+                {videoTask && task.inputImageIds.length > 0 && (
+                  <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-muted-foreground text-xs min-w-0 max-w-full">
+                    <span className="min-w-0 truncate">
+                      {task.inputImageIds.length >= 2
+                        ? t('video:frameSlot.both')
+                        : t('video:frameSlot.first')}
+                    </span>
                   </span>
                 )}
                 {/* Mask */}
@@ -557,7 +639,7 @@ export default function TaskCard({
                 onClick={(e) => e.stopPropagation()}
               >
                 {(task.status === 'error' || settings.alwaysShowRetryButton) &&
-                  !(task.status === 'done' && !task.outputImages?.length) && (
+                  !(task.status === 'done' && !hasOutput) && (
                     <Hint tooltip={t('action.retryTask')}>
                       <Button
                         type="button"
@@ -617,20 +699,22 @@ export default function TaskCard({
                     <Icon name="reuse" size="xs" />
                   </Button>
                 </Hint>
-                {Boolean(task.outputImages?.length) && (
+                {hasOutput && (
                   <>
-                    <Hint tooltip={t('action.editOutput')}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={onEditOutputs}
-                        className="text-muted-foreground"
-                        aria-label={t('action.editOutput')}
-                      >
-                        <Icon name="edit" size="xs" />
-                      </Button>
-                    </Hint>
+                    {!videoTask && (
+                      <Hint tooltip={t('action.editOutput')}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={onEditOutputs}
+                          className="text-muted-foreground"
+                          aria-label={t('action.editOutput')}
+                        >
+                          <Icon name="edit" size="xs" />
+                        </Button>
+                      </Hint>
+                    )}
                     <Hint tooltip={t('action.sendToCanvasTitle')}>
                       <Button
                         type="button"
