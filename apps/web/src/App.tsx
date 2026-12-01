@@ -10,6 +10,7 @@ import ImageContextMenu from './components/ImageContextMenu'
 import InputBar from './components/InputBar'
 import Lightbox from './components/Lightbox'
 import MaskEditorModal from './components/MaskEditorModal'
+import PwaInstallPrompt from './components/PwaInstallPrompt'
 import RouteChunkBoundary, { RouteLoading } from './components/RouteChunkBoundary'
 import SettingsModal from './components/SettingsModal'
 import Sidebar from './components/Sidebar'
@@ -267,6 +268,7 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
       <ConfirmDialog />
       <Toast />
       <AgentJobDoneNotice />
+      <PwaInstallPrompt />
       <UpdateBanner />
       <AnnouncementHost />
       <MaskEditorModal />
