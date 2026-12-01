@@ -109,7 +109,7 @@
     "AGENT_SUMMARY_MODEL": "gpt-6-luna",
     "AGENT_FOLLOWUP_MODEL": "gpt-6-luna",
     "AGENT_IMAGE_MODEL": "gpt-image-2.5-flare",
-    "AGENT_VIDEO_MODEL": "grok-imagine-video",
+    "AGENT_VIDEO_MODEL": "grok-imagine-video-1.5-lite",
     "WORKER_POLL_INTERVAL_MS": 1000,
     "WORKER_HEALTH_STALE_AFTER_MS": 10000,
     "WORKER_IDLE_CONCURRENCY_ENABLED": true,

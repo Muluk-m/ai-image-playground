@@ -21,7 +21,7 @@ import { ledgerRow } from './settlement'
 
 export type BillingTransaction = BffTransaction
 
-export async function unmeteredEntitlement(tx: BillingTransaction, userId: string) {
+export async function unmeteredEntitlement(tx: Pick<typeof db, 'select'>, userId: string) {
   const [fact] = await tx
     .select({ userId: accountFacts.user_id })
     .from(accountFacts)
@@ -36,8 +36,9 @@ export async function unmeteredEntitlement(tx: BillingTransaction, userId: strin
   if (!entitlement) return null
   if (
     !entitlement.enabled ||
+    // daily_quota 不再用于拒单，仅校验非负安全整数以保持与既有账号快照契约兼容。
     !Number.isSafeInteger(entitlement.daily_quota) ||
-    entitlement.daily_quota <= 0 ||
+    entitlement.daily_quota < 0 ||
     !Number.isSafeInteger(entitlement.guaranteed_concurrency) ||
     entitlement.guaranteed_concurrency <= 0 ||
     !Number.isSafeInteger(entitlement.idle_concurrency) ||
@@ -78,6 +79,10 @@ function quotaResetAt(now: number): string {
   return next.toISOString()
 }
 
+/**
+ * 免计费内部账号不设每日额度上限：校验有效授权后累计当日用量供统计，不再按 daily_quota 拒单。
+ * 未授权或已停用的账号仍按 fail-closed 拒绝。
+ */
 export async function consumeUnmeteredQuota(
   input: Parameters<NonNullable<PrivateTaskHooks['consumeUnmeteredQuota']>>[0],
 ) {
@@ -87,30 +92,16 @@ export async function consumeUnmeteredQuota(
     return { kind: 'quota_exceeded' as const, quota: 0, used: 0, resetAt: quotaResetAt(Date.now()) }
   const units = unmeteredQuotaUnits(input)
   const date = new Date().toISOString().slice(0, 10)
-  const rows =
-    units > 0 && units <= entitlement.daily_quota
-      ? await input.tx
-          .insert(unmeteredQuota)
-          .values({ user_id: input.userId, date, units })
-          .onConflictDoUpdate({
-            target: [unmeteredQuota.user_id, unmeteredQuota.date],
-            set: { units: sql`${unmeteredQuota.units} + ${units}` },
-            setWhere: sql`${unmeteredQuota.units} + ${units} <= ${entitlement.daily_quota}`,
-          })
-          .returning({ units: unmeteredQuota.units })
-      : []
-  if (rows.length > 0) return { kind: 'consumed' as const }
-  const [current] = await input.tx
-    .select({ units: unmeteredQuota.units })
-    .from(unmeteredQuota)
-    .where(and(eq(unmeteredQuota.user_id, input.userId), eq(unmeteredQuota.date, date)))
-    .limit(1)
-  return {
-    kind: 'quota_exceeded' as const,
-    quota: entitlement.daily_quota,
-    used: current?.units ?? 0,
-    resetAt: quotaResetAt(Date.now()),
+  if (units > 0) {
+    await input.tx
+      .insert(unmeteredQuota)
+      .values({ user_id: input.userId, date, units })
+      .onConflictDoUpdate({
+        target: [unmeteredQuota.user_id, unmeteredQuota.date],
+        set: { units: sql`${unmeteredQuota.units} + ${units}` },
+      })
   }
+  return { kind: 'consumed' as const }
 }
 
 export async function expireSubscriptionBalance(
@@ -401,12 +392,15 @@ export async function canSubmitTask(
   return hasActiveSubscription(input.tx, input.userId, Date.now())
 }
 
-/** GPT 直连选路与会员档位用：此刻有没有生效的订阅。 */
+/** GPT 直连选路与会员档位用：有效订阅或已启用的免计费内部账号。 */
 export async function isActiveMember(
   input: Parameters<NonNullable<PrivateTaskHooks['isActiveMember']>>[0],
 ): Promise<boolean> {
   if (!isCapabilityEnabled('billing:credits')) return false
-  return hasActiveSubscription(db, input.userId, input.now)
+  return (
+    (await hasActiveSubscription(db, input.userId, input.now)) ||
+    Boolean(await unmeteredEntitlement(db, input.userId))
+  )
 }
 
 export async function accountConcurrencyLimit(

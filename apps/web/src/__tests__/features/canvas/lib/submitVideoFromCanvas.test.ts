@@ -21,10 +21,11 @@ vi.mock('../../../../lib/channels/queueClient', () => ({
   awaitQueueOutputs: mocks.awaitQueueOutputs,
   queueOutputUrl: (id: string, index: number) => `https://bff.test/${id}/${index}`,
 }))
+const EMPTY_CHANNELS: never[] = []
 vi.mock('../../../../lib/channels/channelStore', () => ({
   getStoredChannel: (id: string) =>
     id === 'video-channel' ? { id, kind: 'openai-queue' } : undefined,
-  getStoredChannels: () => [],
+  getStoredChannels: () => EMPTY_CHANNELS,
   setChannels: () => {},
   channelsSettled: () => true,
   resetChannelCatalog: () => {},

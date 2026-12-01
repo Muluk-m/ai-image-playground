@@ -56,6 +56,11 @@ import {
   fillAssetSlot,
 } from '../../../lib/assetSlotDraft'
 import { accountScope } from '../../../lib/authScope'
+import {
+  channelsSettled,
+  getStoredChannels,
+  subscribeChannels,
+} from '../../../lib/channels/channelStore'
 import { isVideoModeAvailable } from '../../../lib/channels/videoChannels'
 import { getAttachmentLimits } from '../../../lib/clientCapabilities'
 import {
@@ -738,14 +743,18 @@ export default function AgentComposer({
 
   // 做不了视频的部署里视频轮不该出现，存下来的旧草稿也按图片算——
   // 服务端在那种部署里本来就会把视频轮当图片轮装配，标识留着只会骗人。
+  // 频道清单首帧异步到达前先不把已保存的视频模式冲回对话。
+  useSyncExternalStore(subscribeChannels, getStoredChannels, getStoredChannels)
+  const channelsReady = channelsSettled()
   const videoAvailable = isVideoModeAvailable()
   const createTarget = useStore((state) => state.createTarget)
   const creationMode = creationModeOf(createTarget)
   useEffect(() => {
     const store = useStore.getState()
     const saved = store.projectCreationTargets[session.key]
+    if (saved === 'video' && !videoAvailable && !channelsReady) return
     store.setCreateTarget(saved === 'video' && !videoAvailable ? 'chat' : (saved ?? 'chat'))
-  }, [session.key, videoAvailable])
+  }, [session.key, videoAvailable, channelsReady])
   const mode = agentModeOf(creationMode, { production: productionMode, videoAvailable })
   // 草稿负责持久化，store 负责让「代用户发一轮」的入口（澄清作答等）也拿得到同一个值。
   const setSessionMode = useAgentStore((state) => state.setMode)

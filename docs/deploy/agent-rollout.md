@@ -96,7 +96,7 @@ AGENT_SEARCH_MODEL=gpt-6-luna
 # 自定义摘要模型或网关窗口更小时，填该摘要模型的真实窗口
 # AGENT_SUMMARY_CONTEXT_WINDOW=16000
 AGENT_IMAGE_MODEL=gpt-image-2.5-flare
-AGENT_VIDEO_MODEL=grok-imagine-video
+AGENT_VIDEO_MODEL=grok-imagine-video-1.5-lite
 ```
 
 `AGENT_CHAT_CONTEXT_WINDOW` 与 `AGENT_CHAT_MAX_TOKENS` 只供未登记在
@@ -113,7 +113,7 @@ AGENT_VIDEO_MODEL=grok-imagine-video
 通用密钥路由仍保留，但当前模型选择不使用 `UPSTREAM_CLAUDE_API_KEY`。
 
 生图与生视频模型必须是 `channels.json` 里的模型，且在单价表里 active，否则工具提交会被拒。
-留空则取该类目的第一个，当前分别是 `gpt-image-2.5-flare` 与 `grok-imagine-video`。
+留空则取该类目的第一个，当前分别是 `gpt-image-2.5-flare` 与 `grok-imagine-video-1.5-lite`。
 
 `AGENT_SUMMARY_MODEL` 必须是网关**当下**还在供的模型。它配错不会让任何东西报错：摘要失败
 只打一条 `warn`，轮照常完成，用户只是拿到被截断而不是被摘要的上下文。线上就这么静默跑了
