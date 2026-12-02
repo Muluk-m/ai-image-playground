@@ -265,6 +265,8 @@ func preferredExt(contentType string, exts []string) string {
 		return ".gif"
 	case "image/svg+xml":
 		return ".svg"
+	case "video/mp4":
+		return ".mp4"
 	}
 	return exts[0]
 }

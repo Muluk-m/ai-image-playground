@@ -51,11 +51,18 @@ import {
   mediaDownload,
   reserveReferenceMedia,
 } from '../lib/cli/media'
+import {
+  availableVideoModels,
+  type CliVideoRequestBody,
+  normalizeVideoRequest,
+  previewVideoRequest,
+  videoCapabilities,
+} from '../lib/cli/videos'
 import { log } from '../lib/logger'
 import { resolveMediaInputs } from '../lib/mediaInputs'
 import { requireUser } from '../lib/user-auth'
 import { sessionClientFromRequest } from '../lib/user-session'
-import { createQueueTask } from '../modules/execution'
+import { type CreateQueueTaskOutcome, createQueueTask } from '../modules/execution'
 import { cliVerificationOrigin, frontendOrigin } from './oauth'
 
 /** CLI 低于这个版本时 `auth status` 报需要升级。 */
@@ -310,6 +317,17 @@ const imageRequestFields = {
   frame_duration_ms: t.Optional(t.Integer({ minimum: 0, maximum: 100_000 })),
   frame_size: t.Optional(t.String({ minLength: 1, maxLength: 16 })),
 }
+const videoRequestFields = {
+  prompt: t.String({ minLength: 1, maxLength: CLI_PROMPT_MAX_CHARS }),
+  model: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
+  duration_seconds: t.Optional(t.Integer({ minimum: 1, maximum: 60 })),
+  aspect_ratio: t.Optional(t.String({ minLength: 1, maxLength: 16 })),
+  resolution: t.Optional(t.String({ minLength: 1, maxLength: 16 })),
+  first_frame_media_id: t.Optional(t.String({ format: 'uuid' })),
+  last_frame_media_id: t.Optional(t.String({ format: 'uuid' })),
+  reference_media_ids: t.Optional(t.Array(t.String({ format: 'uuid' }), { maxItems: 16 })),
+  max_credits: t.Optional(t.Integer({ minimum: 0, maximum: 1_000_000_000 })),
+}
 const idempotencyKey = t.String({ minLength: 8, maxLength: 64, pattern: '^[A-Za-z0-9_.:-]+$' })
 const idParams = t.Object({ id: t.String({ minLength: 1, maxLength: 128 }) })
 const pageQuery = (max: number) =>
@@ -359,6 +377,95 @@ async function membershipUpgradeOptions(
   }
 }
 
+async function prepareVideoRequest(body: CliVideoRequestBody) {
+  const models = await availableVideoModels()
+  return normalizeVideoRequest(body, models)
+}
+
+async function mapCliQueueOutcome(
+  outcome: CreateQueueTaskOutcome,
+  context: {
+    readonly cli: {
+      readonly id: string
+      readonly user: { readonly id: string; readonly username: string }
+    }
+    readonly request: Request
+    readonly requestHash: string
+    readonly adjustments: readonly unknown[]
+    readonly upgradeableByMembership: boolean
+  },
+) {
+  const { cli, request, requestHash, adjustments, upgradeableByMembership } = context
+  switch (outcome.kind) {
+    case 'created':
+    case 'duplicate_submission': {
+      await recordCliJob(outcome.taskId, cli.user.id, cli.id).catch((err: unknown) =>
+        log.warn({ event: 'cli.job_record_failed', err }, 'cli job attribution failed'),
+      )
+      return cliSuccess({
+        job: await getJob(cli.user.id, outcome.taskId),
+        request_hash: requestHash,
+        adjustments,
+      })
+    }
+    case 'idempotency_mismatch':
+    case 'idempotency_conflict':
+      throw new CliRequestError('IDEMPOTENCY_CONFLICT')
+    case 'invalid_prompt':
+      throw new CliRequestError('INVALID_REQUEST', { message: 'prompt is required' })
+    case 'invalid_image_request':
+      throw new CliRequestError('INVALID_REQUEST', { message: outcome.message })
+    case 'model_unavailable':
+      throw new CliRequestError('MODEL_UNAVAILABLE', { message: outcome.message })
+    case 'invalid_input_image':
+      throw new CliRequestError('INVALID_REQUEST', { message: 'a reference image is invalid' })
+    case 'authentication_required':
+      throw new CliRequestError('UNAUTHENTICATED')
+    case 'private_billing_denied':
+      throw new CliRequestError(
+        'PLAN_REQUIRED',
+        await membershipUpgradeOptions(request, cli.user, upgradeableByMembership),
+      )
+    case 'metering_denied':
+      throw new CliRequestError(
+        outcome.reason === '4k_subscription_required' ? 'PLAN_REQUIRED' : 'FORBIDDEN',
+        outcome.reason === '4k_subscription_required'
+          ? await membershipUpgradeOptions(request, cli.user, true)
+          : undefined,
+      )
+    case 'insufficient_credits':
+      throw new CliRequestError('INSUFFICIENT_CREDITS', {
+        details: {
+          required: outcome.required,
+          available: outcome.available,
+          ...(isCapabilityEnabled('billing:credits')
+            ? {
+                top_up_url: `${cliVerificationOrigin(request)}/pricing`,
+                account: cli.user.username,
+              }
+            : {}),
+        },
+      })
+    case 'max_credits_exceeded':
+      throw new CliRequestError('MAX_CREDITS_EXCEEDED', {
+        details: { required: outcome.required, max_credits: outcome.maxCredits },
+      })
+    case 'price_unavailable':
+      throw new CliRequestError('MODEL_UNAVAILABLE')
+    case 'quota_exceeded':
+      // Not a busy signal: retrying cannot help before `reset_at`.
+      throw new CliRequestError('QUOTA_EXCEEDED', {
+        details: { reset_at: outcome.quota.reset_at },
+      })
+    case 'object_storage_error':
+      throw new CliRequestError('TEMPORARILY_UNAVAILABLE')
+    default: {
+      const unhandled: never = outcome
+      throw new Error(`unhandled queue outcome ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
 /** 外部 CLI 接口。只有这一组用 Bearer 边界，网站的 /v1/queue 协议不受影响。 */
 export const cliApiRoutes = new Elysia()
   .use(cliBoundary())
@@ -373,7 +480,13 @@ export const cliApiRoutes = new Elysia()
       min_cli_version: CLI_MIN_VERSION,
     })
   })
-  .get('/v1/capabilities', async ({ cli }) => cliSuccess(await imageCapabilities(cli.user.id)))
+  .get('/v1/capabilities', async ({ cli }) => {
+    const [images, videos] = await Promise.all([
+      imageCapabilities(cli.user.id),
+      videoCapabilities(cli.user.id),
+    ])
+    return cliSuccess({ ...images, ...videos })
+  })
   .post(
     '/v1/image-jobs/validate',
     async ({ cli, body, request }) => {
@@ -444,82 +557,95 @@ export const cliApiRoutes = new Elysia()
           client_request_id: body.idempotency_key,
         },
       })
-      switch (outcome.kind) {
-        case 'created':
-        case 'duplicate_submission': {
-          await recordCliJob(outcome.taskId, cli.user.id, cli.id).catch((err: unknown) =>
-            log.warn({ event: 'cli.job_record_failed', err }, 'cli job attribution failed'),
-          )
-          return cliSuccess({
-            job: await getJob(cli.user.id, outcome.taskId),
-            request_hash: prepared.requestHash,
-            adjustments: prepared.adjustments,
-          })
-        }
-        case 'idempotency_mismatch':
-        case 'idempotency_conflict':
-          throw new CliRequestError('IDEMPOTENCY_CONFLICT')
-        case 'invalid_prompt':
-          throw new CliRequestError('INVALID_REQUEST', { message: 'prompt is required' })
-        case 'invalid_image_request':
-          throw new CliRequestError('INVALID_REQUEST', { message: outcome.message })
-        case 'model_unavailable':
-          throw new CliRequestError('MODEL_UNAVAILABLE', { message: outcome.message })
-        case 'invalid_input_image':
-          throw new CliRequestError('INVALID_REQUEST', { message: 'a reference image is invalid' })
-        case 'authentication_required':
-          throw new CliRequestError('UNAUTHENTICATED')
-        case 'private_billing_denied':
-          throw new CliRequestError(
-            'PLAN_REQUIRED',
-            await membershipUpgradeOptions(
-              request,
-              cli.user,
-              isMembershipUpgradeableRejection(prepared, submit),
-            ),
-          )
-        case 'metering_denied':
-          throw new CliRequestError(
-            outcome.reason === '4k_subscription_required' ? 'PLAN_REQUIRED' : 'FORBIDDEN',
-            outcome.reason === '4k_subscription_required'
-              ? await membershipUpgradeOptions(request, cli.user, true)
-              : undefined,
-          )
-        case 'insufficient_credits':
-          throw new CliRequestError('INSUFFICIENT_CREDITS', {
-            details: {
-              required: outcome.required,
-              available: outcome.available,
-              ...(isCapabilityEnabled('billing:credits')
-                ? {
-                    top_up_url: `${cliVerificationOrigin(request)}/pricing`,
-                    account: cli.user.username,
-                  }
-                : {}),
-            },
-          })
-        case 'max_credits_exceeded':
-          throw new CliRequestError('MAX_CREDITS_EXCEEDED', {
-            details: { required: outcome.required, max_credits: outcome.maxCredits },
-          })
-        case 'price_unavailable':
-          throw new CliRequestError('MODEL_UNAVAILABLE')
-        case 'quota_exceeded':
-          // Not a busy signal: retrying cannot help before `reset_at`.
-          throw new CliRequestError('QUOTA_EXCEEDED', {
-            details: { reset_at: outcome.quota.reset_at },
-          })
-        case 'object_storage_error':
-          throw new CliRequestError('TEMPORARILY_UNAVAILABLE')
-        default: {
-          const unhandled: never = outcome
-          throw new Error(`unhandled queue outcome ${JSON.stringify(unhandled)}`)
-        }
-      }
+      return mapCliQueueOutcome(outcome, {
+        cli,
+        request,
+        requestHash: prepared.requestHash,
+        adjustments: prepared.adjustments,
+        upgradeableByMembership: isMembershipUpgradeableRejection(prepared, submit),
+      })
     },
     {
       body: t.Object(
         { ...imageRequestFields, idempotency_key: idempotencyKey },
+        { additionalProperties: false },
+      ),
+    },
+  )
+  .post(
+    '/v1/video-jobs/validate',
+    async ({ cli, body }) => {
+      if (!isCapabilityEnabled('generation:video'))
+        throw new CliRequestError('CAPABILITY_UNAVAILABLE', {
+          message: 'Video generation is unavailable',
+        })
+      requireScope(cli, 'images:write')
+      const prepared = await prepareVideoRequest(body)
+      await assertReferenceMedia(cli.user.id, prepared.inputMediaIds)
+      const preview = await previewVideoRequest(cli.user.id, prepared)
+      if (preview.meteringDeniedReason) {
+        throw new CliRequestError('FORBIDDEN')
+      }
+      const estimated = preview.quote?.estimated_credits
+      if (body.max_credits !== undefined && estimated !== undefined && estimated > body.max_credits)
+        throw new CliRequestError('MAX_CREDITS_EXCEEDED', {
+          details: { required: estimated, max_credits: body.max_credits },
+        })
+      return cliSuccess({
+        normalized: prepared.normalized,
+        request_hash: prepared.requestHash,
+        adjustments: prepared.adjustments,
+        quote: preview.quote,
+        creates_job: false,
+      })
+    },
+    { body: t.Object(videoRequestFields, { additionalProperties: false }) },
+  )
+  .post(
+    '/v1/video-jobs',
+    async ({ cli, body, request }) => {
+      if (!isCapabilityEnabled('generation:video'))
+        throw new CliRequestError('CAPABILITY_UNAVAILABLE', {
+          message: 'Video generation is unavailable',
+        })
+      requireScope(cli, 'images:write')
+      const prepared = await prepareVideoRequest(body)
+      await assertReferenceMedia(cli.user.id, prepared.inputMediaIds)
+      const rawInputs = prepared.inputMediaIds.length
+        ? prepared.inputMediaIds.map((id) => `aip-media:${id}`)
+        : undefined
+      const inputImages = await withMediaErrors(() =>
+        resolveMediaInputs(cli.user.id, rawInputs, {
+          masked: false,
+          signal: request.signal,
+        }),
+      )
+      const outcome = await createQueueTask({
+        entry: 'cli-strict',
+        provider: prepared.model.provider,
+        model: prepared.model.id,
+        userId: cli.user.id,
+        strictImageRequest: true,
+        video: prepared.video,
+        ...(body.max_credits === undefined ? {} : { maxCredits: body.max_credits }),
+        request: {
+          prompt: prepared.normalized.prompt,
+          n: 1,
+          ...(inputImages ? { input_images: inputImages } : {}),
+          client_request_id: body.idempotency_key,
+        },
+      })
+      return mapCliQueueOutcome(outcome, {
+        cli,
+        request,
+        requestHash: prepared.requestHash,
+        adjustments: prepared.adjustments,
+        upgradeableByMembership: false,
+      })
+    },
+    {
+      body: t.Object(
+        { ...videoRequestFields, idempotency_key: idempotencyKey },
         { additionalProperties: false },
       ),
     },

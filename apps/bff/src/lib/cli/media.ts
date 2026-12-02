@@ -1,6 +1,9 @@
+import { resolvedTaskResultPayload } from '@image-playground/db'
 import { and, desc, eq, isNull, lt, or, type SQL } from 'drizzle-orm'
 import { db, schema } from '../../db/client'
 import { durableMediaStore } from '../durableMediaStore'
+import { extractMeta, resolveImageBytesRef } from '../extractImages'
+import { ObjectStoreHttpError, objectStore } from '../objectStore'
 import {
   accessMedia,
   completeMedia,
@@ -8,6 +11,7 @@ import {
   mediaSummary,
   reserveMedia,
 } from '../projectMedia'
+import { asQueueProvider } from '../queueProvider'
 import { CliRequestError } from './envelope'
 import { artifactId, parseArtifactId } from './jobs'
 
@@ -164,6 +168,15 @@ export async function mediaDownload(userId: string, mediaId: string) {
   }
 }
 
+function isMissingObjectError(error: unknown): boolean {
+  if (error instanceof ObjectStoreHttpError && error.status === 404) return true
+  if ((error as { code?: unknown } | null)?.code === 'NoSuchKey') return true
+  return (
+    error instanceof Error &&
+    (/\(404\)$/.test(error.message) || error.message.startsWith('missing object:'))
+  )
+}
+
 async function ownedArtifact(userId: string, id: string) {
   const parsed = parseArtifactId(id)
   if (!parsed) throw new CliRequestError('NOT_FOUND')
@@ -188,27 +201,112 @@ async function ownedArtifact(userId: string, id: string) {
       ),
     )
     .limit(1)
-  if (!row?.media.object_key) throw new CliRequestError('NOT_FOUND')
-  return { ...parsed, media: row.media, objectKey: row.media.object_key }
+  if (row?.media.object_key) {
+    return {
+      kind: 'media' as const,
+      ...parsed,
+      media: row.media,
+      objectKey: row.media.object_key,
+    }
+  }
+  const [task] = await db
+    .select({
+      provider: schema.tasks.provider,
+      resultPayload: resolvedTaskResultPayload,
+      deletedAt: schema.generation_records.deleted_at,
+    })
+    .from(schema.tasks)
+    .leftJoin(schema.task_payloads, eq(schema.task_payloads.task_id, schema.tasks.id))
+    .leftJoin(
+      schema.generation_records,
+      and(
+        eq(schema.generation_records.id, schema.tasks.id),
+        eq(schema.generation_records.user_id, userId),
+      ),
+    )
+    .where(
+      and(
+        eq(schema.tasks.id, parsed.taskId),
+        eq(schema.tasks.user_id, userId),
+        eq(schema.tasks.kind, 'queue'),
+        eq(schema.tasks.status, 'completed'),
+      ),
+    )
+    .limit(1)
+  if (!task || task.deletedAt !== null) throw new CliRequestError('NOT_FOUND')
+  const provider = asQueueProvider(task.provider)
+  if (!provider) throw new CliRequestError('NOT_FOUND')
+  const ref = resolveImageBytesRef(provider, task.resultPayload, parsed.position)
+  if (!ref || ref.kind !== 'object' || !ref.mime.startsWith('video/'))
+    throw new CliRequestError('NOT_FOUND')
+  const store = ref.store === 'durable' ? durableMediaStore() : objectStore()
+  let bytes: number
+  try {
+    const reader = await store.open(ref.data, AbortSignal.timeout(10_000))
+    bytes = reader.size
+  } catch (error) {
+    if (isMissingObjectError(error)) throw new CliRequestError('NOT_FOUND')
+    throw new CliRequestError('TEMPORARILY_UNAVAILABLE')
+  }
+  const durationSeconds = extractMeta(provider, task.resultPayload).images.find(
+    (item) => item.index === parsed.position,
+  )?.duration_seconds
+  return {
+    kind: 'queue_video' as const,
+    ...parsed,
+    contentType: ref.mime,
+    bytes,
+    durationSeconds,
+    objectKey: ref.data,
+    storeKind: ref.store === 'durable' ? ('durable' as const) : ('object' as const),
+  }
 }
 
 export async function getArtifact(userId: string, id: string) {
-  const { taskId, position, media } = await ownedArtifact(userId, id)
+  const artifact = await ownedArtifact(userId, id)
+  if (artifact.kind === 'media') {
+    return {
+      artifact_id: artifactId(artifact.taskId, artifact.position),
+      job_id: artifact.taskId,
+      ...toCliMedia(mediaSummary(artifact.media)),
+    }
+  }
   return {
-    artifact_id: artifactId(taskId, position),
-    job_id: taskId,
-    ...toCliMedia(mediaSummary(media)),
+    artifact_id: artifactId(artifact.taskId, artifact.position),
+    job_id: artifact.taskId,
+    status: 'ready',
+    bytes: artifact.bytes,
+    content_type: artifact.contentType,
+    width: null,
+    height: null,
+    ...(artifact.durationSeconds === undefined
+      ? {}
+      : { duration_seconds: artifact.durationSeconds }),
   }
 }
 
 /** 每次调用都重新签名：链接过期了按同一个 id 再取一次即可，不影响云端任务。 */
 export async function artifactDownload(userId: string, id: string) {
-  const { taskId, position, media, objectKey } = await ownedArtifact(userId, id)
+  const artifact = await ownedArtifact(userId, id)
+  if (artifact.kind === 'media') {
+    return {
+      artifact_id: artifactId(artifact.taskId, artifact.position),
+      content_type: artifact.media.content_type,
+      bytes: artifact.media.bytes,
+      download_url: durableMediaStore().sign(artifact.objectKey, 'GET'),
+      expires_at: Date.now() + SIGNED_URL_TTL_MS,
+    }
+  }
+  const downloadUrl =
+    artifact.storeKind === 'durable'
+      ? durableMediaStore().sign(artifact.objectKey, 'GET')
+      : objectStore().sign?.(artifact.objectKey, 'GET')
+  if (!downloadUrl) throw new CliRequestError('TEMPORARILY_UNAVAILABLE')
   return {
-    artifact_id: artifactId(taskId, position),
-    content_type: media.content_type,
-    bytes: media.bytes,
-    download_url: durableMediaStore().sign(objectKey, 'GET'),
+    artifact_id: artifactId(artifact.taskId, artifact.position),
+    content_type: artifact.contentType,
+    bytes: artifact.bytes,
+    download_url: downloadUrl,
     expires_at: Date.now() + SIGNED_URL_TTL_MS,
   }
 }

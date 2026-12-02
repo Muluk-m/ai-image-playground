@@ -251,8 +251,78 @@ func newFakeServer(t *testing.T) *fakeServer {
 					"qualities":          []any{"medium"},
 				},
 			},
-			"default_model": "gpt-image-2.5-flare",
+			"default_model":       "gpt-image-2.5-flare",
+			"default_video_model": "grok-imagine-video-1.5-lite",
+			"video_models": []any{
+				map[string]any{
+					"id":                       "grok-imagine-video-1.5-lite",
+					"label":                    "Grok Imagine Video 1.5 Lite",
+					"default":                  true,
+					"durations":                []any{5, 8, 10},
+					"aspect_ratios":            []any{"16:9", "9:16", "1:1"},
+					"resolutions":              []any{"480p", "720p", "1080p"},
+					"default_duration_seconds": 5,
+					"default_aspect_ratio":     "16:9",
+					"default_resolution":       "720p",
+					"first_frame":              true,
+					"last_frame":               false,
+					"max_reference_images":     0,
+					"typical_duration_seconds": 40,
+					"credits_per_second":       map[string]any{"480p": 20, "720p": 20, "1080p": 32},
+					"price":                    map[string]any{"estimated_credits": 100},
+				},
+			},
 		}, "")
+	}))
+	mux.HandleFunc("POST /v1/video-jobs/validate", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		encoded, _ := json.Marshal(body)
+		f.mu.Lock()
+		f.submissions["validate-video"] = string(encoded)
+		fail := f.validateFails > 0
+		if fail {
+			f.validateFails--
+		}
+		f.mu.Unlock()
+		if fail {
+			envelope(w, 503, nil, "TEMPORARILY_UNAVAILABLE")
+			return
+		}
+		envelope(w, 200, map[string]any{
+			"normalized":   body,
+			"request_hash": "vh",
+			"adjustments":  []any{},
+			"quote":        map[string]any{"estimated_credits": 100},
+			"creates_job":  false,
+		}, "")
+	}))
+	mux.HandleFunc("POST /v1/video-jobs", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		key, _ := body["idempotency_key"].(string)
+		encoded, _ := json.Marshal(body)
+		f.mu.Lock()
+		f.submissions[key] = string(encoded)
+		f.submitCalls++
+		quotaUsedUp := f.quotaUsedUp
+		fail := f.failSubmits > 0
+		if fail {
+			f.failSubmits--
+		}
+		f.mu.Unlock()
+		if quotaUsedUp {
+			writeJSON(w, 429, map[string]any{"schema_version": 1, "ok": false, "error": map[string]any{
+				"code": "QUOTA_EXCEEDED", "message": "The daily generation quota is used up",
+				"details": map[string]any{"reset_at": "2099-01-01T00:00:00.000Z"},
+			}})
+			return
+		}
+		if fail {
+			envelope(w, 503, nil, "TEMPORARILY_UNAVAILABLE")
+			return
+		}
+		envelope(w, 200, map[string]any{"job": map[string]any{"job_id": "job-1", "status": "queued", "terminal": false, "next_poll_after_seconds": 2}, "request_hash": "vh", "adjustments": []any{}}, "")
 	}))
 	mux.HandleFunc("POST /v1/image-jobs/validate", authed(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
