@@ -265,11 +265,9 @@ async function uploadCliReference(accessToken: string, userId: string): Promise<
   })
   expect(reserved.status).toBe(200)
   const mediaId = reserved.json.data.media_id as string
-  const [row] = await db
-    .select({ objectKey: schema.media_objects.object_key })
-    .from(schema.media_objects)
-    .where(eq(schema.media_objects.id, mediaId))
-  await durableStore.write(row!.objectKey!, TINY_PNG, 'image/png')
+  const uploadUrl = reserved.json.data.upload_url as string
+  const uploadKey = uploadUrl.replace('https://media.test/', '')
+  await durableStore.write(uploadKey, TINY_PNG, 'image/png')
   const completed = await call('POST', `/v1/media/${mediaId}/complete`, {
     headers: bearer(accessToken),
   })
@@ -383,6 +381,13 @@ describe('CLI video generation routes', () => {
     })
     expect(badLastFrame.status).toBe(400)
     expect(badLastFrame.json.error.code).toBe('INVALID_REQUEST')
+
+    const blankModel = await call('POST', '/v1/video-jobs/validate', {
+      headers: bearer(metered.accessToken),
+      body: { prompt: 'blank model must not fall back', model: '   ' },
+    })
+    expect(blankModel.status).toBe(400)
+    expect(blankModel.json.error.code).toBe('INVALID_REQUEST')
   })
 
   it('submits video jobs (including first_frame), replays idempotently, and serves completed MP4 artifacts', async () => {

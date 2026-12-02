@@ -2176,7 +2176,7 @@ describe('OAuth and CLI access logs', () => {
 
   it('hides video models and rejects video endpoints with CAPABILITY_UNAVAILABLE when generation:video is off', async () => {
     const user = await createUser('no-video-cli-user')
-    const { access_token } = await connectCli(user)
+    const { access_token } = await connect(user)
 
     const caps = await call('GET', '/v1/capabilities', { headers: bearer(access_token) })
     expect(caps.status).toBe(200)

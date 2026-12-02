@@ -402,6 +402,13 @@ func writeCapabilities(b *strings.Builder, value any) {
 				durations += "s (default " + scalar(def) + "s)"
 			}
 			line("durations", durations)
+			if byRes, ok := model.get("durations_by_resolution").(object); ok && len(byRes) > 0 {
+				parts := make([]string, 0, len(byRes))
+				for _, f := range byRes {
+					parts = append(parts, f.key+"="+join(f.value)+"s")
+				}
+				line("durations_by_resolution", strings.Join(parts, ", "))
+			}
 			ratios := join(model.get("aspect_ratios"))
 			if def := model.get("default_aspect_ratio"); ratios != "" && def != nil {
 				ratios += " (default " + scalar(def) + ")"

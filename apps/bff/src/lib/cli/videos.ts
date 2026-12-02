@@ -9,6 +9,7 @@ import {
   VIDEO_MODEL_SUPPORT,
   type VideoAspectRatio,
   type VideoModelSupport,
+  type VideoRequest,
   type VideoResolution,
   videoPromptRejection,
   videoRateMultiplier,
@@ -20,7 +21,6 @@ import { type BffTransaction, loadMeteringPort, type MeteringPort } from '../bil
 import { canonicalJson } from '../canonicalJson'
 import { isCapabilityEnabled } from '../capabilities'
 import { getDiscoveredChannels, resolveQueueModel } from '../channels'
-import type { PersistedVideoRequest } from '../imageArchive'
 import { meteringDecisionOrDenied } from '../metering-decision'
 import {
   modelUnavailable,
@@ -65,7 +65,7 @@ export interface PreparedVideoRequest {
   readonly requestHash: string
   readonly adjustments: readonly []
   readonly model: CliVideoModel
-  readonly video: PersistedVideoRequest
+  readonly video: VideoRequest
   readonly inputMediaIds: readonly string[]
 }
 
@@ -219,24 +219,34 @@ export function normalizeVideoRequest(
     throw new CliRequestError('MODEL_UNAVAILABLE', {
       message: 'No video generation model is available right now',
     })
-  const wanted = body.model?.trim()
-  const model = wanted
-    ? models.find((one) => one.id === wanted || one.label.toLowerCase() === wanted.toLowerCase())
-    : models[0]
+  const model =
+    body.model !== undefined
+      ? (() => {
+          const wanted = body.model.trim()
+          if (!wanted) return undefined
+          return models.find(
+            (one) => one.id === wanted || one.label.toLowerCase() === wanted.toLowerCase(),
+          )
+        })()
+      : models[0]
   if (!model)
     throw new CliRequestError('INVALID_REQUEST', {
       message: 'video model is not available',
       details: { available: models.map((one) => one.id) },
     })
+  const askedResolution = body.resolution?.trim().toLowerCase() as VideoResolution | undefined
+  const resolutionForDefaults =
+    askedResolution !== undefined && model.support.resolutions.includes(askedResolution)
+      ? askedResolution
+      : VIDEO_DEFAULT_RESOLUTION
   const defaults = clampVideoPreset(model.support, {
     duration: VIDEO_DEFAULT_DURATION,
     aspectRatio: VIDEO_DEFAULT_ASPECT_RATIO,
-    resolution: VIDEO_DEFAULT_RESOLUTION,
+    resolution: resolutionForDefaults,
   })
   const durationSeconds = body.duration_seconds ?? defaults.duration
   const aspectRatio = (body.aspect_ratio?.trim() ?? defaults.aspectRatio) as VideoAspectRatio
-  const resolution = (body.resolution?.trim().toLowerCase() ??
-    defaults.resolution) as VideoResolution
+  const resolution = (askedResolution ?? defaults.resolution) as VideoResolution
 
   const firstFrame = body.first_frame_media_id
   const lastFrame = body.last_frame_media_id
@@ -271,7 +281,7 @@ export function normalizeVideoRequest(
     })
   }
 
-  const video: PersistedVideoRequest = {
+  const video: VideoRequest = {
     duration_seconds: durationSeconds,
     aspect_ratio: aspectRatio,
     resolution,

@@ -11,7 +11,7 @@ import (
 func TestVideosValidateUploadsFirstFrameAndSendsFields(t *testing.T) {
 	f := newFakeServer(t)
 	app := newApp(t, f, t.TempDir())
-	signIn(t, app)
+	login(t, app)
 
 	framePath := filepath.Join(t.TempDir(), "first.png")
 	if err := os.WriteFile(framePath, []byte("png-bytes"), 0o644); err != nil {
@@ -49,7 +49,7 @@ func TestVideosCreateWaitsAndDownloadsMP4(t *testing.T) {
 	f := newFakeServer(t)
 	f.artifactType = "video/mp4"
 	app := newApp(t, f, t.TempDir())
-	signIn(t, app)
+	login(t, app)
 
 	outDir := t.TempDir()
 	out, code := run(t, app, "videos", "create",
@@ -98,12 +98,21 @@ func TestVideosLocalValidationErrors(t *testing.T) {
 	if code != ExitInvalid || !strings.Contains(errOut, "Reference file not found") {
 		t.Fatalf("missing first frame: exit %d, stderr %q", code, errOut)
 	}
+
+	_, errOut, code = runText(t, app, "videos", "create", "--prompt", "x", "--max-credits", "-1")
+	if code != ExitInvalid || !strings.Contains(errOut, "--max-credits") {
+		t.Fatalf("negative max-credits: exit %d, stderr %q", code, errOut)
+	}
+
+	if ext := extensionForContentType("video/mp4; codecs=avc1"); ext != ".mp4" {
+		t.Fatalf("extensionForContentType(video/mp4): got %q", ext)
+	}
 }
 
 func TestCapabilitiesTextShowsVideoModels(t *testing.T) {
 	f := newFakeServer(t)
 	app := newApp(t, f, t.TempDir())
-	signIn(t, app)
+	login(t, app)
 
 	out, errOut, code := runText(t, app, "capabilities")
 	if code != ExitOK || errOut != "" {

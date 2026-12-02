@@ -75,7 +75,7 @@ func (a *App) resolveMediaArg(ctx context.Context, c *client.HTTPClient, flagNam
 	return ref, nil
 }
 
-func (f *videoFlags) validateLocal(durationSet bool) (string, error) {
+func (f *videoFlags) validateLocal(durationSet, maxCreditsSet bool) (string, error) {
 	if f.prompt != "" && f.promptFile != "" {
 		return "", fail("USAGE", "use either --prompt or --prompt-file, not both")
 	}
@@ -92,6 +92,9 @@ func (f *videoFlags) validateLocal(durationSet bool) (string, error) {
 	}
 	if durationSet && f.duration <= 0 {
 		return "", fail("USAGE", "--duration must be a positive number of seconds")
+	}
+	if maxCreditsSet && f.maxCredits < 0 {
+		return "", fail("USAGE", "--max-credits must be 0 or a positive number")
 	}
 	if f.firstFrame != "" {
 		if err := validateLocalMediaArg("--first-frame", f.firstFrame); err != nil {
@@ -162,13 +165,16 @@ func cmdVideosValidate(ctx context.Context, a *App, args []string) (any, error) 
 	if _, err := parse(fs, args, 0); err != nil {
 		return nil, err
 	}
-	durationSet := false
+	durationSet, maxCreditsSet := false, false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "duration" {
+		switch f.Name {
+		case "duration":
 			durationSet = true
+		case "max-credits":
+			maxCreditsSet = true
 		}
 	})
-	prompt, err := flags.validateLocal(durationSet)
+	prompt, err := flags.validateLocal(durationSet, maxCreditsSet)
 	if err != nil {
 		return nil, err
 	}
@@ -198,13 +204,15 @@ func cmdVideosCreate(ctx context.Context, a *App, args []string) (any, error) {
 	if _, err := parse(fs, args, 0); err != nil {
 		return nil, err
 	}
-	waitSet, durationSet := false, false
+	waitSet, durationSet, maxCreditsSet := false, false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "wait":
 			waitSet = true
 		case "duration":
 			durationSet = true
+		case "max-credits":
+			maxCreditsSet = true
 		}
 	})
 	if waitSet && *wait < 0 {
@@ -220,7 +228,7 @@ func cmdVideosCreate(ctx context.Context, a *App, args []string) (any, error) {
 	if *key != "" && !idempotencyKeyPattern.MatchString(*key) {
 		return nil, fail("USAGE", "--idempotency-key must be 8-64 characters of letters, digits, _ . : -")
 	}
-	prompt, err := flags.validateLocal(durationSet)
+	prompt, err := flags.validateLocal(durationSet, maxCreditsSet)
 	if err != nil {
 		return nil, err
 	}
