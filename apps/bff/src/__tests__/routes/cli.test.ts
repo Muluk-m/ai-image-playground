@@ -2173,4 +2173,28 @@ describe('OAuth and CLI access logs', () => {
     for (const secret of [device.device_code, device.user_code, bogusDeviceCode, bogusToken])
       expect(serialized).not.toContain(secret)
   })
+
+  it('hides video models and rejects video endpoints with CAPABILITY_UNAVAILABLE when generation:video is off', async () => {
+    const user = await createUser('no-video-cli-user')
+    const { access_token } = await connect(user)
+
+    const caps = await call('GET', '/v1/capabilities', { headers: bearer(access_token) })
+    expect(caps.status).toBe(200)
+    expect(caps.json.data.default_video_model).toBeNull()
+    expect(caps.json.data.video_models).toEqual([])
+
+    const validate = await call('POST', '/v1/video-jobs/validate', {
+      headers: bearer(access_token),
+      body: { prompt: 'a cat walking' },
+    })
+    expect(validate.status).toBe(404)
+    expect(validate.json.error.code).toBe('CAPABILITY_UNAVAILABLE')
+
+    const submit = await call('POST', '/v1/video-jobs', {
+      headers: bearer(access_token),
+      body: { prompt: 'a cat walking', idempotency_key: 'novideo-key-01' },
+    })
+    expect(submit.status).toBe(404)
+    expect(submit.json.error.code).toBe('CAPABILITY_UNAVAILABLE')
+  })
 })

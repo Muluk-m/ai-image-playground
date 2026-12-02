@@ -18,6 +18,8 @@ config.operator = {
   },
 }
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
+const { setObjectStoreForTesting } = await import('../../lib/objectStore')
+await import('../../bootstrap/task-lifecycle')
 const {
   archiveGenerationOutputs,
   generationSourceCheckpoint,
@@ -26,6 +28,7 @@ const {
 } = await import('../../lib/generationMedia')
 const { publishGenerations } = await import('../../db/generation-events')
 const { listGenerations } = await import('../../lib/generations')
+const { reconcileTask } = await import('../../lib/task-reconciliation')
 
 class MediaStorage extends InMemoryObjectStore {
   sign(key: string, method: 'GET' | 'PUT', _contentType?: string) {
@@ -43,9 +46,12 @@ const USER = 'video-archive-owner'
 let storage: MediaStorage
 
 beforeEach(async () => {
+  await db.delete(schema.operator_audits)
+  await db.delete(schema.tasks)
   await db.delete(schema.users)
   storage = new MediaStorage()
   setDurableMediaStoreForTesting(storage)
+  setObjectStoreForTesting(new InMemoryObjectStore())
   const now = Date.now()
   await db.insert(schema.users).values({
     id: USER,
@@ -144,4 +150,112 @@ it('preserves duration_seconds in checkpoints, archives video/mp4 into media_obj
   expect(
     (item.parameters.video as Record<string, unknown> | undefined)?.source_video,
   ).toBeUndefined()
+})
+
+it('reconciles reconciling video tasks via confirm_success and lookup checkpoints with video/mp4', async () => {
+  const request: PersistedSubmitRequest = {
+    prompt: '核查恢复的视频',
+    video: {
+      duration_seconds: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+    },
+  }
+  const mp4Payload = {
+    data: [
+      {
+        b64_json: Buffer.from(SAMPLE_MP4).toString('base64'),
+        mime: 'video/mp4',
+        duration_seconds: 5,
+      },
+    ],
+  }
+  const now = Date.now()
+
+  // 1) confirm_success with inline video/mp4 (no upstream_task_ids returned by upstream)
+  await db.insert(schema.tasks).values({
+    id: 'vid-reconcile-confirm',
+    kind: 'queue',
+    user_id: USER,
+    provider: 'openai-compat',
+    model: 'grok-imagine-video-1.5-lite',
+    status: 'reconciling',
+    reconciliation_required: true,
+    upstream_invocation_count: 1,
+    submitted_at: now - 10_000,
+    started_at: now - 9_000,
+  })
+  await db.insert(schema.task_payloads).values({
+    task_id: 'vid-reconcile-confirm',
+    request_payload: request,
+    metering: {
+      mode: 'none',
+      model: 'grok-imagine-video-1.5-lite',
+      quantity: 5,
+      unitMultiplier: 1,
+    },
+  })
+
+  const confirmed = await reconcileTask('vid-reconcile-confirm', {
+    commandId: 'cmd-confirm-1',
+    operatorId: 'ops-1',
+    evidence: 'upstream returned mp4',
+    action: 'confirm_success',
+    result: mp4Payload,
+  })
+  expect(confirmed.status).toBe('completed')
+  expect(confirmed.reason).toBeUndefined()
+
+  // 2) lookup using spooled archive_payload checkpoint containing video/mp4
+  const checkpoint = await spoolGenerationOutputs(
+    'vid-reconcile-lookup',
+    'openai-compat',
+    mp4Payload,
+    undefined,
+    AbortSignal.timeout(10_000),
+    undefined,
+    { maxBytes: config.operator.quotas['sync:asset-video-bytes'] },
+  )
+  await db.insert(schema.tasks).values({
+    id: 'vid-reconcile-lookup',
+    kind: 'queue',
+    user_id: USER,
+    provider: 'openai-compat',
+    model: 'grok-imagine-video-1.5-lite',
+    status: 'reconciling',
+    reconciliation_required: true,
+    upstream_task_ids: ['up-vid-2'],
+    upstream_invocation_count: 1,
+    submitted_at: now - 8_000,
+    started_at: now - 7_000,
+  })
+  await db.insert(schema.task_payloads).values({
+    task_id: 'vid-reconcile-lookup',
+    request_payload: request,
+    archive_payload: checkpoint,
+    metering: {
+      mode: 'none',
+      model: 'grok-imagine-video-1.5-lite',
+      quantity: 5,
+      unitMultiplier: 1,
+    },
+  })
+
+  const lookedUp = await reconcileTask('vid-reconcile-lookup', {
+    commandId: 'cmd-lookup-1',
+    operatorId: 'ops-1',
+    evidence: 'checkpoint verified',
+    action: 'lookup',
+  })
+  expect(lookedUp.status).toBe('completed')
+  expect(lookedUp.reason).toBeUndefined()
+
+  const page = await listGenerations(USER, 20)
+  const ids = page.items.map((entry) => entry.id)
+  expect(ids).toContain('vid-reconcile-confirm')
+  expect(ids).toContain('vid-reconcile-lookup')
+  for (const item of page.items) {
+    expect(item.archiveStatus).toBe('ready')
+    expect(item.cover?.contentType).toBe('video/mp4')
+  }
 })

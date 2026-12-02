@@ -48,9 +48,12 @@ import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseClou
 import {
   captureTaskVideoPoster,
   fallbackVideoPoster,
+  hasExplicitVideoRoles,
+  isHomeDirectVideoCompatible,
   isVideoTask,
   taskVideoOutputUrl,
   videoGenerationRecordFromTask,
+  videoRequestFromMeta,
 } from '../lib/taskVideo'
 import { createTransparentOutputMeta } from '../lib/transparentImage'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
@@ -129,8 +132,13 @@ export async function retryTask(task: TaskRecord) {
   if (isVideoTask(task)) {
     if (!task.remoteOnly) return retryVideoTask(task)
     const { showToast } = useStore.getState()
+    const sameAccount = accountScope()
     if (!task.apiModel || !task.video) {
       showToast(i18next.t('reject.modelUnsupported', { ns: 'video' }), 'error')
+      return
+    }
+    if (task.inputImageIds.length > 2 && !hasExplicitVideoRoles(task.video)) {
+      showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')
       return
     }
     try {
@@ -140,6 +148,8 @@ export async function retryTask(task: TaskRecord) {
           return { id: await hashDataUrl(dataUrl), dataUrl }
         }),
       )
+      if (!sameAccount()) return
+      const videoRequest = videoRequestFromMeta(task.video, inputImages.length)
       let acknowledged: Promise<void> = Promise.resolve()
       await submitPreparedVideo(
         {
@@ -151,9 +161,11 @@ export async function retryTask(task: TaskRecord) {
             resolution: task.video.resolution,
             ...(task.video.voices?.length ? { voices: [...task.video.voices] } : {}),
           },
+          videoRequest,
           inputImages,
         },
         {
+          isCurrent: sameAccount,
           onAcknowledged: (ack) => {
             acknowledged = ack
           },
@@ -161,7 +173,9 @@ export async function retryTask(task: TaskRecord) {
       )
       await acknowledged
     } catch {
-      showToast(i18next.t('task.inputImageMissing', { ns: 'store' }), 'error')
+      if (sameAccount()) {
+        showToast(i18next.t('task.inputImageMissing', { ns: 'store' }), 'error')
+      }
     }
     return
   }
@@ -254,8 +268,12 @@ export async function reuseConfig(task: TaskRecord) {
     }
     try {
       await reuseCloudGeneration(source, new AbortController().signal)
-    } catch {
-      useStore.getState().showToast(i18next.t('toast.configReuseFailed', { ns: 'store' }), 'error')
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'mode_unsupported'
+          ? i18next.t('reject.modeUnsupported', { ns: 'video' })
+          : i18next.t('toast.configReuseFailed', { ns: 'store' })
+      useStore.getState().showToast(msg, 'error')
       return
     }
     useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
@@ -276,6 +294,10 @@ async function reuseLocalConfig(task: TaskRecord) {
     }
   }
   if (isVideoTask(task) && task.video && task.apiModel) {
+    if (!isHomeDirectVideoCompatible(task.video, task.inputImageIds.length)) {
+      showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')
+      return
+    }
     applyVideoDraftToStore({
       model: task.apiModel,
       duration: task.video.durationSeconds as VideoDuration,
@@ -284,8 +306,9 @@ async function reuseLocalConfig(task: TaskRecord) {
       ...(task.video.voices?.length ? { voices: task.video.voices } : {}),
     })
     useStore.setState({ createTarget: 'video', batchSharedImages: [], batchZoneNotice: null })
-    replaceInputImages(imgs, { prompt: task.prompt })
+    // 先清遮罩再替换视频首尾帧，避免旧遮罩的 targetImageId 把尾帧强行排到第一位导致首尾颠倒。
     clearMaskDraft()
+    replaceInputImages(imgs, { prompt: task.prompt })
     useStore.getState().setAppMode('image')
     showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
     return

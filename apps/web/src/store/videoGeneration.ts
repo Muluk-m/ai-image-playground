@@ -8,7 +8,6 @@ import {
 } from '@image-playground/shared'
 import { accountRequired, requireAccount } from '../auth/loginPrompt'
 import { discardPendingSubmission, queuePendingSubmission } from '../auth/pendingSubmission'
-import { clampDraftToSupport } from '../features/video/lib/draft'
 import { videoRejectionText } from '../features/video/lib/labels'
 import { useVideoStore } from '../features/video/store'
 import type { VideoDraft } from '../features/video/types'
@@ -33,7 +32,12 @@ import { notifyPrivateSubmissionAccepted } from '../lib/privateOverlay'
 import { readRemoteGeneration } from '../lib/remoteGenerations'
 import { watchSubmissionContext } from '../lib/submissionContext'
 import { noteUserSubmittedTasks } from '../lib/submittedTaskAttention'
-import { isVideoTask, taskVideoMetaFromRequest, videoRequestFromMeta } from '../lib/taskVideo'
+import {
+  hasExplicitVideoRoles,
+  isVideoTask,
+  taskVideoMetaFromRequest,
+  videoRequestFromMeta,
+} from '../lib/taskVideo'
 import { DEFAULT_PARAMS, type InputImage, type TaskRecord } from '../types'
 import { updateTaskInStore, useStore } from './state'
 import { genId } from './taskProfile'
@@ -42,7 +46,15 @@ export interface PreparedVideoSubmission {
   prompt: string
   video: VideoDraft
   inputImages: InputImage[]
+  /** 重试既有（含画布/云端）视频任务时保留原始角色与派生模式，不按首页默认首尾帧规则改写。 */
+  videoRequest?: VideoRequest
   clientRequestId?: string
+}
+
+class ScopeChangedError extends Error {
+  constructor() {
+    super('scope_changed')
+  }
 }
 
 export interface PreparedVideoOptions {
@@ -75,9 +87,10 @@ async function runSupervisedVideoJob(args: {
   stored: Promise<unknown>
   submit: () => Promise<string>
   acknowledge?: () => void
+  sameAccount?: () => boolean
 }): Promise<void> {
   const { taskId, createdAt, stored, submit, acknowledge } = args
-  const sameAccount = accountScope()
+  const sameAccount = args.sameAccount ?? accountScope()
   activeVideoTaskIds.add(taskId)
   try {
     await superviseGeneration<string, { requestId: string; outputs: ResultImageMeta[] }>(
@@ -125,9 +138,11 @@ async function runSupervisedVideoJob(args: {
       async () => {
         try {
           await stored
+          if (!sameAccount()) throw new ScopeChangedError()
           const requestId = await submit()
+          if (!sameAccount()) throw new ScopeChangedError()
           const outputs = await awaitQueueOutputs(requestId, (phase) => {
-            transitionVideoTask(taskId, reportEvent(phase))
+            if (sameAccount()) transitionVideoTask(taskId, reportEvent(phase))
           })
           return { requestId, outputs }
         } finally {
@@ -165,7 +180,8 @@ export async function submitPreparedVideo(
   options: PreparedVideoOptions = {},
 ): Promise<string | null> {
   const { showToast } = useStore.getState()
-  const current = options.isCurrent ?? (() => true)
+  const sameAccount = accountScope()
+  const isCurrent = () => (options.isCurrent ? options.isCurrent() : true) && sameAccount()
   const trimmed = input.prompt.trim()
   if (!trimmed) return null
 
@@ -174,12 +190,13 @@ export async function submitPreparedVideo(
     showToast(i18next.t('reject.modelUnsupported', { ns: 'video' }), 'error')
     return null
   }
-  if (input.inputImages.length > 2) {
+  if (!input.videoRequest && input.inputImages.length > 2) {
     showToast(i18next.t('home.maxTwoFrames', { ns: 'video' }), 'error')
     return null
   }
 
-  const videoRequest = buildHomeVideoRequest(input.video, input.inputImages.length)
+  const videoRequest =
+    input.videoRequest ?? buildHomeVideoRequest(input.video, input.inputImages.length)
   const rejection =
     videoRequestRejection(option.modelId, videoRequest, input.inputImages.length) ??
     videoPromptRejection(option.modelId, trimmed)
@@ -190,14 +207,14 @@ export async function submitPreparedVideo(
 
   // 未登录时把完整视频草稿（含首尾帧与参数）暂存，登录后自动继续直出，不再跳画布。
   if (accountRequired()) {
-    if (!current()) return null
+    if (!isCurrent()) return null
     const id = await queuePendingSubmission({
       kind: 'video',
       input,
       ...(options.sourcePath ? { sourcePath: options.sourcePath } : {}),
       ...(options.ownerScope ? { ownerScope: options.ownerScope } : {}),
     })
-    if (!current()) {
+    if (!isCurrent()) {
       await discardPendingSubmission(id)
       return null
     }
@@ -218,7 +235,7 @@ export async function submitPreparedVideo(
   for (const img of input.inputImages) {
     await storeImage(img.dataUrl)
   }
-  if (!current()) return null
+  if (!isCurrent()) return null
 
   const taskId = genId()
   const clientRequestId = input.clientRequestId ?? crypto.randomUUID()
@@ -260,8 +277,10 @@ export async function submitPreparedVideo(
     taskId,
     createdAt,
     stored,
+    sameAccount,
     acknowledge: settleAck,
     submit: async () => {
+      if (!sameAccount()) throw new ScopeChangedError()
       const requestId = await submitVideoRequest({
         channel: option.channel,
         model: option.modelId,
@@ -270,6 +289,7 @@ export async function submitPreparedVideo(
         inputImageDataUrls,
         clientRequestId,
       })
+      if (!sameAccount()) return requestId
       updateTaskInStore(taskId, { bffRequestId: requestId })
       notifyPrivateSubmissionAccepted()
       settleAck()
@@ -329,12 +349,14 @@ export async function submitVideoTask(options: { holdClear?: Promise<unknown> } 
 /** 刷新后恢复仍在运行中的本机视频任务（有 bffRequestId 直接续 poll，否则按幂等键重提）。 */
 export async function resumeVideoTask(task: TaskRecord): Promise<void> {
   if (!isVideoTask(task) || activeVideoTaskIds.has(task.id)) return
+  const sameAccount = accountScope()
   if (task.bffRequestId) {
     const requestId = task.bffRequestId
     await runSupervisedVideoJob({
       taskId: task.id,
       createdAt: task.createdAt,
       stored: Promise.resolve(),
+      sameAccount,
       submit: async () => requestId,
     })
     return
@@ -356,14 +378,17 @@ export async function resumeVideoTask(task: TaskRecord): Promise<void> {
     taskId: task.id,
     createdAt: task.createdAt,
     stored: Promise.resolve(),
+    sameAccount,
     submit: async () => {
       const inputImageDataUrls: string[] = []
       for (const imgId of task.inputImageIds) {
         const dataUrl = await ensureImageCached(imgId)
+        if (!sameAccount()) throw new ScopeChangedError()
         if (!dataUrl)
           throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
         inputImageDataUrls.push(dataUrl)
       }
+      if (!sameAccount()) throw new ScopeChangedError()
       const requestId = await submitVideoRequest({
         channel: option.channel,
         model: option.modelId,
@@ -372,6 +397,7 @@ export async function resumeVideoTask(task: TaskRecord): Promise<void> {
         inputImageDataUrls,
         clientRequestId: task.clientRequestId ?? crypto.randomUUID(),
       })
+      if (!sameAccount()) return requestId
       updateTaskInStore(task.id, { bffRequestId: requestId })
       notifyPrivateSubmissionAccepted()
       return requestId
@@ -379,23 +405,30 @@ export async function resumeVideoTask(task: TaskRecord): Promise<void> {
   })
 }
 
-/** 重试失败或已完成的视频任务：沿用原视频模型、时长/画幅/清晰度与首尾帧重开一单。 */
+/** 重试失败或已完成的视频任务：保留原视频请求参数与输入图角色（含仅尾帧/参考图/关键帧等）重开一单。 */
 export async function retryVideoTask(task: TaskRecord): Promise<void> {
   const { showToast } = useStore.getState()
+  const sameAccount = accountScope()
   if (!task.apiModel || !task.video) {
     showToast(i18next.t('reject.modelUnsupported', { ns: 'video' }), 'error')
+    return
+  }
+  if (task.inputImageIds.length > 2 && !hasExplicitVideoRoles(task.video)) {
+    showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')
     return
   }
   const inputImages: InputImage[] = []
   for (const imgId of task.inputImageIds) {
     const dataUrl = await ensureImageCached(imgId)
+    if (!sameAccount()) return
     if (!dataUrl) {
       showToast(i18next.t('task.inputImageMissing', { ns: 'store' }), 'error')
       return
     }
     inputImages.push({ id: imgId, dataUrl })
   }
-  const option = videoModelOptions().find((item) => item.modelId === task.apiModel)
+  if (!sameAccount()) return
+  const videoRequest = videoRequestFromMeta(task.video, inputImages.length)
   const rawDraft: VideoDraft = {
     model: task.apiModel,
     duration: task.video.durationSeconds as VideoDuration,
@@ -407,10 +440,12 @@ export async function retryVideoTask(task: TaskRecord): Promise<void> {
   await submitPreparedVideo(
     {
       prompt: task.prompt,
-      video: option ? clampDraftToSupport(rawDraft, option.support) : rawDraft,
+      video: rawDraft,
+      videoRequest,
       inputImages,
     },
     {
+      isCurrent: sameAccount,
       onAcknowledged: (ack) => {
         acknowledged = ack
       },

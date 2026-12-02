@@ -3,6 +3,7 @@ import {
   aspectLabel,
   clearRatioCache,
   dimensionsForItem,
+  inspirationCoverReportSrc,
   inspirationImageUrl,
   ratioForItem,
   rememberRatio,
@@ -89,5 +90,21 @@ describe('image ratios', () => {
     expect(inspirationImageUrl('https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg', 0)).toBe(
       'https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg',
     )
+  })
+
+  it('strips query and hash from cover error report URLs', () => {
+    expect(
+      inspirationCoverReportSrc(
+        'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-25-c2dece10aadf.jpg',
+      ),
+    ).toBe(
+      'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/r26-25-c2dece10aadf.jpg',
+    )
+    expect(
+      inspirationCoverReportSrc('https://example.com/covers/a.jpg?token=secret&sig=abc#x'),
+    ).toBe('https://example.com/covers/a.jpg')
+    expect(inspirationCoverReportSrc('not a url')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('data:image/jpeg;base64,abc')).toBe('<invalid-url>')
+    expect(inspirationCoverReportSrc('blob:https://test.muvloom.online/123')).toBe('<invalid-url>')
   })
 })

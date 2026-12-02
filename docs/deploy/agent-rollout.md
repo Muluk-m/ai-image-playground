@@ -103,7 +103,7 @@ AGENT_VIDEO_MODEL=grok-imagine-video-1.5-lite
 `apps/bff/src/lib/agent/models.config.json` 的旧模型兜底，不能覆盖已核实的模型额度。
 三档模型的压缩、出站硬闸与预扣都读取本轮所选模型的 `contextWindow`。
 
-三档模型分别是低 `gpt-6-luna`、中 `gpt-6.1-sol`、深 `gpt-6-astra`。
+三档模型分别是低 `gpt-6-luna`、中 `gpt-6.2-sol`、深 `gpt-6-astra`。
 三档模型按 100 万 token 的预算窗口、128000 token 最大输出处理。
 压缩与出站硬闸预留完整的模型输出额度；旧 output reserve 配置兼容读取但不再参与计算。
 摘要任务仍使用自己的小输出预算；下一句使用 Luna，保留 400 token 输出预算。
@@ -181,7 +181,7 @@ channels.json 声明了并发上限的模型（如 Vertex 的三个）不受它�
 
 | 模型 | 窗口 | 压缩触发点 |
 | --- | ---: | ---: |
-| gpt-6-luna / gpt-6.1-sol / gpt-6-astra | 1000000 | 864000 |
+| gpt-6-luna / gpt-6.2-sol / gpt-6-astra | 1000000 | 864000 |
 
 每轮实际计费仍按上游真实用量结算；长会话接近窗口时，输入消耗可能显著增加。
 摘要模型独立于对话模型，摘要每段不超过 32000 token，并按实际序列化文本及摘要模型的

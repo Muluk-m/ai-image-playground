@@ -32,6 +32,8 @@ export interface ObjectStore {
   deletePrefix(prefix: string): Promise<void>
   /** 按精确键删单个对象，避免 `img-1` 前缀误伤 `img-10`。 */
   deleteObject(key: string): Promise<void>
+  /** 生成临时预签名读写链接（默认 10 分钟），供 CLI 等外部直下场景使用。 */
+  sign?(key: string, method: 'GET' | 'PUT', contentType?: string): string
 }
 
 /** Metadata rejects oversized objects before any body is requested; the stream remains capped too. */
@@ -152,6 +154,14 @@ export class S3ObjectStore implements ObjectStore {
 
   deleteObject(key: string): Promise<void> {
     return traced('delete', {}, () => this.client.delete(this.keyPrefix + key))
+  }
+
+  sign(key: string, method: 'GET' | 'PUT', contentType?: string): string {
+    return this.client.file(this.keyPrefix + key).presign({
+      method,
+      expiresIn: 600,
+      ...(contentType ? { type: contentType } : {}),
+    })
   }
 
   private async writeUntraced(

@@ -25,7 +25,8 @@
     "seconds": "{{seconds}}s"
   },
   "error": {
-    "noModel": "No video model is available right now"
+    "noModel": "No video model is available right now",
+    "submitFailed": "Couldn't submit video. Try again"
   },
   "aspect": {
     "followsFirstFrame": "Follows first frame"

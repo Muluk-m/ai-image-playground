@@ -100,4 +100,8 @@ export class InMemoryObjectStore implements ObjectStore {
     }
     this.objects.delete(key)
   }
+
+  sign(key: string, method: 'GET' | 'PUT'): string {
+    return `https://storage.test/${method.toLowerCase()}/${encodeURIComponent(key)}`
+  }
 }

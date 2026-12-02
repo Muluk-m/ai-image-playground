@@ -25,7 +25,8 @@
     "seconds": "{{seconds}} 秒"
   },
   "error": {
-    "noModel": "暂时没有可用的视频模型"
+    "noModel": "暂时没有可用的视频模型",
+    "submitFailed": "视频提交失败，请重试"
   },
   "aspect": {
     "followsFirstFrame": "随首帧"

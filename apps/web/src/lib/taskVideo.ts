@@ -57,21 +57,83 @@ export function taskVideoMetaFromRequest(
     resolution: video.resolution,
     ...(video.first_frame_index !== undefined ? { firstFrameIndex: video.first_frame_index } : {}),
     ...(video.last_frame_index !== undefined ? { lastFrameIndex: video.last_frame_index } : {}),
+    ...(video.reference_image_indices?.length
+      ? { referenceImageIndices: [...video.reference_image_indices] }
+      : {}),
+    ...(video.keyframes?.length ? { keyframes: video.keyframes.map((kf) => ({ ...kf })) } : {}),
     ...(video.voices?.length ? { voices: [...video.voices] } : {}),
+    ...(video.mode ? { mode: video.mode } : {}),
+    ...(video.source_task_id ? { sourceTaskId: video.source_task_id } : {}),
+    ...(video.source_output_index !== undefined
+      ? { sourceOutputIndex: video.source_output_index }
+      : {}),
   }
 }
 
-/** 由任务元数据与输入图数量组装回提交用的 VideoRequest。 */
+/** 判定视频元数据是否显式携带输入图角色或派生视频模式（如仅尾帧、参考图、关键帧、续写/编辑）。 */
+export function hasExplicitVideoRoles(meta: TaskVideoMeta): boolean {
+  return (
+    meta.firstFrameIndex !== undefined ||
+    meta.lastFrameIndex !== undefined ||
+    Boolean(meta.referenceImageIndices?.length) ||
+    Boolean(meta.keyframes?.length) ||
+    (meta.mode !== undefined && meta.mode !== 'generate') ||
+    Boolean(meta.sourceTaskId)
+  )
+}
+
+/**
+ * 判定一条视频任务参数能否无损载入首页直出输入框：
+ * 首页仅支持普通生成（文生视频 / 首帧 / 首尾帧），不支持仅尾帧、多参考图、关键帧或续写/编辑模式。
+ */
+export function isHomeDirectVideoCompatible(meta: TaskVideoMeta, inputCount: number): boolean {
+  if (meta.mode && meta.mode !== 'generate') return false
+  if (meta.sourceTaskId) return false
+  if (meta.referenceImageIndices?.length || meta.keyframes?.length) return false
+  if (inputCount > 2) return false
+  if (meta.lastFrameIndex !== undefined && meta.firstFrameIndex === undefined) return false
+  if (meta.firstFrameIndex !== undefined && meta.firstFrameIndex !== 0) return false
+  if (meta.lastFrameIndex !== undefined && meta.lastFrameIndex !== 1) return false
+  return true
+}
+
+/**
+ * 由任务元数据与输入图数量组装回提交用的 VideoRequest：
+ * - 若元数据已显式携带帧索引/参考图/关键帧/派生模式，则原样保留（绝不把仅尾帧静默改写成首帧）；
+ * - 仅在首页新建任务（未携带任何角色字段）时按「第 1 张首帧、第 2 张尾帧」默认映射。
+ */
 export function videoRequestFromMeta(meta: TaskVideoMeta, inputCount: number): VideoRequest {
-  const hasFirst = inputCount >= 1
-  const hasLast = inputCount >= 2
+  const explicit = hasExplicitVideoRoles(meta)
+  const firstFrameIndex = explicit
+    ? meta.firstFrameIndex !== undefined && meta.firstFrameIndex < inputCount
+      ? meta.firstFrameIndex
+      : undefined
+    : inputCount >= 1
+      ? 0
+      : undefined
+  const lastFrameIndex = explicit
+    ? meta.lastFrameIndex !== undefined && meta.lastFrameIndex < inputCount
+      ? meta.lastFrameIndex
+      : undefined
+    : inputCount >= 2
+      ? 1
+      : undefined
   return {
     duration_seconds: meta.durationSeconds,
     aspect_ratio: meta.aspectRatio,
     resolution: meta.resolution,
-    ...(hasFirst ? { first_frame_index: meta.firstFrameIndex ?? 0 } : {}),
-    ...(hasLast ? { last_frame_index: meta.lastFrameIndex ?? 1 } : {}),
+    ...(firstFrameIndex !== undefined ? { first_frame_index: firstFrameIndex } : {}),
+    ...(lastFrameIndex !== undefined ? { last_frame_index: lastFrameIndex } : {}),
+    ...(meta.referenceImageIndices?.length
+      ? { reference_image_indices: [...meta.referenceImageIndices] }
+      : {}),
+    ...(meta.keyframes?.length ? { keyframes: meta.keyframes.map((kf) => ({ ...kf })) } : {}),
     ...(meta.voices?.length ? { voices: [...meta.voices] } : {}),
+    ...(meta.mode ? { mode: meta.mode } : {}),
+    ...(meta.sourceTaskId ? { source_task_id: meta.sourceTaskId } : {}),
+    ...(meta.sourceOutputIndex !== undefined
+      ? { source_output_index: meta.sourceOutputIndex }
+      : {}),
   }
 }
 
