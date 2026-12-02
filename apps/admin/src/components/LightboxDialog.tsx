@@ -5,7 +5,7 @@ import { useCallback, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useTask } from '@/lib/queries'
-import { countInputImages, inputImageMaxIdx } from '@/lib/request-helpers'
+import { countInputImages, inputImageMaxIdx, isVideoMime } from '@/lib/request-helpers'
 import { adminApiUrl } from '@/lib/runtime-config'
 
 interface LightboxDialogProps {
@@ -63,6 +63,9 @@ export function LightboxDialog({ taskId, imgIdx, imgKind, fullscreen }: Lightbox
 
   const path = imgKind === 'output' ? 'image' : 'input-image'
   const src = adminApiUrl(`/api/tasks/${encodeURIComponent(taskId)}/${path}?idx=${imgIdx}`)
+  const isVideo =
+    imgKind === 'output' &&
+    isVideoMime(q.data?.result_meta.images.find((img) => img.index === imgIdx)?.mime)
 
   return (
     <Dialog open={open} onOpenChange={(o) => (!o ? close() : null)}>
@@ -93,11 +96,23 @@ export function LightboxDialog({ taskId, imgIdx, imgKind, fullscreen }: Lightbox
           >
             <ChevronLeft />
           </Button>
-          <img
-            src={src}
-            alt={`${imgKind} ${imgIdx + 1}`}
-            className="max-h-full max-w-full object-contain"
-          />
+          {isVideo ? (
+            <video
+              key={src}
+              src={src}
+              aria-label={`${imgKind} ${imgIdx + 1}`}
+              controls
+              autoPlay
+              playsInline
+              className="max-h-full max-w-full object-contain"
+            />
+          ) : (
+            <img
+              src={src}
+              alt={`${imgKind} ${imgIdx + 1}`}
+              className="max-h-full max-w-full object-contain"
+            />
+          )}
           <Button
             variant="ghost"
             size="icon"

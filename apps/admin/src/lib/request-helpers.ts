@@ -50,3 +50,8 @@ export function countInputImages(provider: string, payload: unknown): InputImage
 export function inputImageMaxIdx(count: InputImageCount): number | undefined {
   return count.kind === 'count' ? count.count - 1 : undefined
 }
+
+/** 输出产物按 MIME 区分：视频要用 `<video>`，`<img>` 渲染不了会一直裂图。 */
+export function isVideoMime(mime: string | undefined): boolean {
+  return typeof mime === 'string' && mime.toLowerCase().startsWith('video/')
+}
