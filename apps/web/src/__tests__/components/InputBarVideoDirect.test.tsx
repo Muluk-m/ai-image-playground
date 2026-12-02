@@ -165,4 +165,20 @@ describe('Home InputBar direct video submission', () => {
 
     expect(handoffSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('catches submitVideoTask rejection and shows an error toast instead of leaving unhandled rejection', async () => {
+    vi.spyOn(videoGenerationModule, 'submitVideoTask').mockRejectedValue(new Error('network down'))
+    const showToastSpy = vi.spyOn(useStore.getState(), 'showToast')
+
+    const sendBtn = host.querySelector<HTMLButtonElement>('button[aria-label="生成"]')
+    expect(sendBtn).toBeTruthy()
+
+    await act(async () => {
+      sendBtn?.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(showToastSpy).toHaveBeenCalledWith('视频提交失败，请重试', 'error')
+  })
 })

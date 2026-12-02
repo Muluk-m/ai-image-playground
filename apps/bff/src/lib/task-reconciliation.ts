@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { PersistedSubmitRequest } from '@image-playground/shared'
 import { and, asc, eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { config } from '../config'
@@ -84,17 +85,19 @@ export interface ReconciliationCommand {
 const RECONCILIATION_LEASE_MS = 60_000
 const RECONCILIATION_HEARTBEAT_MS = 10_000
 
-function validResult(task: typeof schema.tasks.$inferSelect, payload: unknown, manual: boolean) {
+function validResult(
+  task: typeof schema.tasks.$inferSelect & { request_payload: PersistedSubmitRequest },
+  payload: unknown,
+  manual: boolean,
+) {
   const images = extractMeta(task.provider, payload).images
+  const isVideo = Boolean(task.request_payload.video)
   return (
     images.length > 0 &&
     images.every((image) => {
       const ref = resolveImageBytesRef(task.provider, payload, image.index)
-      return (
-        ref &&
-        ref.mime.startsWith('image/') &&
-        (!manual || ref.kind === 'b64' || ref.kind === 'url')
-      )
+      const mimeOk = isVideo ? ref?.mime === 'video/mp4' : Boolean(ref?.mime.startsWith('image/'))
+      return Boolean(ref && mimeOk && (!manual || ref.kind === 'b64' || ref.kind === 'url'))
     })
   )
 }

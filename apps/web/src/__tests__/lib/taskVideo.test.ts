@@ -118,6 +118,51 @@ describe('taskVideo helpers and platform generation projection', () => {
       aspect_ratio: '9:16',
       resolution: '720p',
     })
+
+    // Last-frame-only canvas video must preserve last_frame_index: 0 and never turn into first_frame_index: 0.
+    const lastOnly = taskVideoMetaFromRequest({
+      duration_seconds: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      last_frame_index: 0,
+    })
+    expect(videoRequestFromMeta(lastOnly!, 1)).toEqual({
+      duration_seconds: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      last_frame_index: 0,
+    })
+
+    // Reference-image and derived extend modes preserve their explicit roles without injecting frame indices.
+    const refMeta = taskVideoMetaFromRequest({
+      duration_seconds: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      reference_image_indices: [0, 1, 2],
+    })
+    expect(videoRequestFromMeta(refMeta!, 3)).toEqual({
+      duration_seconds: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      reference_image_indices: [0, 1, 2],
+    })
+
+    const extendMeta = taskVideoMetaFromRequest({
+      duration_seconds: 4,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      mode: 'extend',
+      source_task_id: 'src-task-1',
+      source_output_index: 0,
+    })
+    expect(videoRequestFromMeta(extendMeta!, 0)).toEqual({
+      duration_seconds: 4,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+      mode: 'extend',
+      source_task_id: 'src-task-1',
+      source_output_index: 0,
+    })
   })
 
   it('projects cloud video generations into TaskRecord and upgrades local completed video tasks on mergeHistory', () => {

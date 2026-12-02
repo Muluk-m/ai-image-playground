@@ -4,6 +4,8 @@ import type {
   TaskErrorType,
   TaskProgressPhase,
   VideoAspectRatio,
+  VideoKeyframe,
+  VideoMode,
   VideoResolution,
 } from '@image-playground/shared'
 import {
@@ -142,7 +144,12 @@ export interface TaskVideoMeta {
   resolution: VideoResolution
   firstFrameIndex?: number
   lastFrameIndex?: number
+  referenceImageIndices?: number[]
+  keyframes?: VideoKeyframe[]
   voices?: string[]
+  mode?: VideoMode
+  sourceTaskId?: string
+  sourceOutputIndex?: number
 }
 
 export interface TaskRecord {

@@ -3,6 +3,7 @@ import type { InputImage, TaskParams, TaskRecord, TaskVideoMeta } from '../types
 import { createBuiltinEdgeProfile, normalizeSettings } from './apiProfiles'
 import { applyVideoDraftToStore, getAppStorePort } from './appStorePort'
 import { scopedStorageName } from './authScope'
+import { getStoredChannels } from './channels/channelStore'
 import { getPublicChannels } from './channels/publicChannels'
 import { resolveMediaSource } from './cloudMedia'
 import { BASE_DB_NAME, hashDataUrl, openNamedDb } from './db'
@@ -43,11 +44,18 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
     signal.throwIfAborted()
     if (scope !== scopedStorageName(BASE_DB_NAME)) throw new Error('scope_changed')
   }
-  const channel = getPublicChannels().find(
-    (entry) =>
-      entry.kind === (source.provider === 'gemini' ? 'gemini-queue' : 'openai-queue') &&
-      entry.models.some((model) => model.id === source.model),
-  )
+  const expectedKind = source.provider === 'gemini' ? 'gemini-queue' : 'openai-queue'
+  // 视频模型在 `publicChannels` 里会被显式过滤掉，复用云端视频记录时必须查全量 `channelStore`。
+  const channel = source.video
+    ? getStoredChannels().find(
+        (entry) =>
+          entry.kind === expectedKind &&
+          entry.models.some((model) => model.id === source.model && model.media === 'video'),
+      )
+    : getPublicChannels().find(
+        (entry) =>
+          entry.kind === expectedKind && entry.models.some((model) => model.id === source.model),
+      )
   if (!channel) throw new Error('model_unavailable')
   const guard = `${PROMPT_REWRITE_GUARD_PREFIX}\n`
   // 平台投影已剥掉 guard、改由 `no_rewrite` 带着；早先镜像下来的卡提示词里可能还带着前缀。
@@ -101,8 +109,9 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
       ...(source.video.voices?.length ? { voices: source.video.voices } : {}),
     })
     storePort.setState({ createTarget: 'video', batchSharedImages: [], batchZoneNotice: null })
-    state.replaceInputImages(inputs, { prompt: source.prompt })
+    // 先清遮罩再替换视频首尾帧，避免旧遮罩的 targetImageId 把尾帧强行排到第一位导致首尾颠倒。
     state.setMaskDraft(null)
+    state.replaceInputImages(inputs, { prompt: source.prompt })
     state.setAppMode('image')
     return
   }

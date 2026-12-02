@@ -678,10 +678,14 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       batchSendingRef.current = true
       setBatchSending(true)
       const hold = new Promise((resolve) => setTimeout(resolve, BATCH_SEND_FEEDBACK_MS))
-      void submitVideoTask({ holdClear: hold }).finally(() => {
-        batchSendingRef.current = false
-        setBatchSending(false)
-      })
+      void submitVideoTask({ holdClear: hold })
+        .catch(() => {
+          showToast(t('video:error.submitFailed'), 'error')
+        })
+        .finally(() => {
+          batchSendingRef.current = false
+          setBatchSending(false)
+        })
     } else if (activeLook) void submitWithLook(activeLook, lookBody)
     else {
       // 点下去这一刻就锁住按钮，直到服务端受理或提交失败；失败才解锁，好让用户再试。
