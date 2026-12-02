@@ -186,34 +186,43 @@ describe('Lightbox 触控手势', () => {
     const image = lightboxImage()
     const shell = lightboxRoot().querySelector<HTMLDivElement>('[data-lightbox-media-shell]')!
 
-    // Short drag springs back and stays open.
-    vi.spyOn(performance, 'now')
-      .mockReturnValueOnce(0)
-      .mockReturnValueOnce(400)
-      .mockReturnValueOnce(420)
-    fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
-    expect(fireTouch(image, 'touchmove', [{ x: 152, y: 245 }])).toBe(true)
-    expect(shell.style.transform).toContain('translate3d(')
-    fireTouch(image, 'touchend', [])
-    expect(useStore.getState().lightboxImageId).toBe('img-1')
-    expect(shell.style.transform).toBe('')
+    // 用可控时钟代替 mockReturnValueOnce 队列：React / jsdom 等其他调用方也会读
+    // performance.now()，队列里的值会被它们吃掉，慢机器上就串位。
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      // Short drag springs back and stays open.
+      now = 0
+      fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
+      now = 400
+      expect(fireTouch(image, 'touchmove', [{ x: 152, y: 245 }])).toBe(true)
+      expect(shell.style.transform).toContain('translate3d(')
+      now = 420
+      fireTouch(image, 'touchend', [])
+      expect(useStore.getState().lightboxImageId).toBe('img-1')
+      expect(shell.style.transform).toBe('')
 
-    // Fast short drag followed by a pause > 100ms expires stale velocity and springs back.
-    vi.spyOn(performance, 'now')
-      .mockReturnValueOnce(1000)
-      .mockReturnValueOnce(1010)
-      .mockReturnValueOnce(1200)
-    fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
-    expect(fireTouch(image, 'touchmove', [{ x: 151, y: 250 }])).toBe(true)
-    fireTouch(image, 'touchend', [])
-    expect(useStore.getState().lightboxImageId).toBe('img-1')
-    expect(shell.style.transform).toBe('')
+      // Fast short drag followed by a pause > 100ms expires stale velocity and springs back.
+      now = 1000
+      fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
+      now = 1010
+      expect(fireTouch(image, 'touchmove', [{ x: 151, y: 250 }])).toBe(true)
+      now = 1200
+      fireTouch(image, 'touchend', [])
+      expect(useStore.getState().lightboxImageId).toBe('img-1')
+      expect(shell.style.transform).toBe('')
 
-    // Drag past dismiss distance closes Lightbox.
-    fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
-    fireTouch(image, 'touchmove', [{ x: 152, y: 340 }])
-    fireTouch(image, 'touchend', [])
-    expect(useStore.getState().lightboxImageId).toBeNull()
+      // Drag past dismiss distance closes Lightbox.
+      now = 2000
+      fireTouch(image, 'touchstart', [{ x: 150, y: 200 }])
+      now = 2400
+      fireTouch(image, 'touchmove', [{ x: 152, y: 340 }])
+      now = 2420
+      fireTouch(image, 'touchend', [])
+      expect(useStore.getState().lightboxImageId).toBeNull()
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
 
