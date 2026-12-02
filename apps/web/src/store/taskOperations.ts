@@ -49,6 +49,7 @@ import {
   captureTaskVideoPoster,
   fallbackVideoPoster,
   hasExplicitVideoRoles,
+  isHomeDirectVideoCompatible,
   isVideoTask,
   taskVideoOutputUrl,
   videoGenerationRecordFromTask,
@@ -267,8 +268,12 @@ export async function reuseConfig(task: TaskRecord) {
     }
     try {
       await reuseCloudGeneration(source, new AbortController().signal)
-    } catch {
-      useStore.getState().showToast(i18next.t('toast.configReuseFailed', { ns: 'store' }), 'error')
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message === 'mode_unsupported'
+          ? i18next.t('reject.modeUnsupported', { ns: 'video' })
+          : i18next.t('toast.configReuseFailed', { ns: 'store' })
+      useStore.getState().showToast(msg, 'error')
       return
     }
     useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
@@ -289,6 +294,10 @@ async function reuseLocalConfig(task: TaskRecord) {
     }
   }
   if (isVideoTask(task) && task.video && task.apiModel) {
+    if (!isHomeDirectVideoCompatible(task.video, task.inputImageIds.length)) {
+      showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')
+      return
+    }
     applyVideoDraftToStore({
       model: task.apiModel,
       duration: task.video.durationSeconds as VideoDuration,

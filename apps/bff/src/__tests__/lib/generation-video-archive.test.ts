@@ -172,7 +172,7 @@ it('reconciles reconciling video tasks via confirm_success and lookup checkpoint
   }
   const now = Date.now()
 
-  // 1) confirm_success with inline video/mp4
+  // 1) confirm_success with inline video/mp4 (no upstream_task_ids returned by upstream)
   await db.insert(schema.tasks).values({
     id: 'vid-reconcile-confirm',
     kind: 'queue',
@@ -181,7 +181,6 @@ it('reconciles reconciling video tasks via confirm_success and lookup checkpoint
     model: 'grok-imagine-video-1.5-lite',
     status: 'reconciling',
     reconciliation_required: true,
-    upstream_task_ids: ['up-vid-1'],
     upstream_invocation_count: 1,
     submitted_at: now - 10_000,
     started_at: now - 9_000,
@@ -189,7 +188,12 @@ it('reconciles reconciling video tasks via confirm_success and lookup checkpoint
   await db.insert(schema.task_payloads).values({
     task_id: 'vid-reconcile-confirm',
     request_payload: request,
-    metering: { mode: 'none' },
+    metering: {
+      mode: 'none',
+      model: 'grok-imagine-video-1.5-lite',
+      quantity: 5,
+      unitMultiplier: 1,
+    },
   })
 
   const confirmed = await reconcileTask('vid-reconcile-confirm', {
@@ -229,7 +233,12 @@ it('reconciles reconciling video tasks via confirm_success and lookup checkpoint
     task_id: 'vid-reconcile-lookup',
     request_payload: request,
     archive_payload: checkpoint,
-    metering: { mode: 'none' },
+    metering: {
+      mode: 'none',
+      model: 'grok-imagine-video-1.5-lite',
+      quantity: 5,
+      unitMultiplier: 1,
+    },
   })
 
   const lookedUp = await reconcileTask('vid-reconcile-lookup', {

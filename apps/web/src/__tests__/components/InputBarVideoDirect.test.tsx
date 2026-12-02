@@ -168,7 +168,7 @@ describe('Home InputBar direct video submission', () => {
 
   it('catches submitVideoTask rejection and shows an error toast instead of leaving unhandled rejection', async () => {
     vi.spyOn(videoGenerationModule, 'submitVideoTask').mockRejectedValue(new Error('network down'))
-    const showToastSpy = vi.spyOn(useStore.getState(), 'showToast')
+    useStore.setState({ toast: null })
 
     const sendBtn = host.querySelector<HTMLButtonElement>('button[aria-label="生成"]')
     expect(sendBtn).toBeTruthy()
@@ -179,6 +179,9 @@ describe('Home InputBar direct video submission', () => {
       await Promise.resolve()
     })
 
-    expect(showToastSpy).toHaveBeenCalledWith('视频提交失败，请重试', 'error')
+    expect(useStore.getState().toast).toMatchObject({
+      message: '视频提交失败，请重试',
+      type: 'error',
+    })
   })
 })

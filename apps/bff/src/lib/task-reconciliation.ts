@@ -154,8 +154,7 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
     }
     if (task.status !== 'reconciling' || !task.reconciliation_required)
       throw new ReconciliationError('task_not_reconciling')
-    if (task.kind !== 'queue' || task.request_payload.video)
-      throw new ReconciliationError('reconciliation_kind_unsupported', 400)
+    if (task.kind !== 'queue') throw new ReconciliationError('reconciliation_kind_unsupported', 400)
     const [started] = await tx
       .select()
       .from(schema.operator_audits)

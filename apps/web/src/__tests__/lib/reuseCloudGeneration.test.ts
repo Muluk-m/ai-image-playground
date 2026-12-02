@@ -182,3 +182,62 @@ it('复用两帧云端视频前先清旧遮罩，防止尾帧被重排到首位'
   expect(useStore.getState().maskDraft).toBeNull()
   expect(useStore.getState().inputImages.map((img) => img.id)).toEqual([firstId, lastId])
 })
+
+it('首页不支持的仅尾帧或续写云端视频在复用时抛出 mode_unsupported，避免静默改变语义', async () => {
+  setChannels([
+    {
+      id: 'edge-video',
+      label: 'Video',
+      kind: 'openai-queue',
+      defaults: {},
+      models: [
+        {
+          id: 'grok-imagine-video-1.5-lite',
+          label: 'Grok Imagine Video 1.5 Lite',
+          media: 'video',
+          capabilities: [],
+        },
+      ],
+    },
+  ])
+  await expect(
+    reuseCloudGeneration(
+      {
+        provider: 'openai-compat',
+        model: 'grok-imagine-video-1.5-lite',
+        prompt: '仅尾帧视频',
+        params: { ...DEFAULT_PARAMS },
+        video: {
+          durationSeconds: 5,
+          aspectRatio: '16:9',
+          resolution: '720p',
+          lastFrameIndex: 0,
+        },
+        inputs: ['aip-media:last'],
+        mask: null,
+      },
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow('mode_unsupported')
+
+  await expect(
+    reuseCloudGeneration(
+      {
+        provider: 'openai-compat',
+        model: 'grok-imagine-video-1.5-lite',
+        prompt: '续写视频',
+        params: { ...DEFAULT_PARAMS },
+        video: {
+          durationSeconds: 4,
+          aspectRatio: '16:9',
+          resolution: '720p',
+          mode: 'extend',
+          sourceTaskId: 'src-1',
+        },
+        inputs: [],
+        mask: null,
+      },
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow('mode_unsupported')
+})

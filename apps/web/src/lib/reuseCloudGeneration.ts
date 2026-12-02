@@ -7,6 +7,7 @@ import { getStoredChannels } from './channels/channelStore'
 import { getPublicChannels } from './channels/publicChannels'
 import { resolveMediaSource } from './cloudMedia'
 import { BASE_DB_NAME, hashDataUrl, openNamedDb } from './db'
+import { isHomeDirectVideoCompatible } from './taskVideo'
 
 /**
  * 复用一条平台记录所需的全部东西。作品页的卡片已经带着它们（见 `lib/cloudMirror`），
@@ -57,6 +58,9 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
           entry.kind === expectedKind && entry.models.some((model) => model.id === source.model),
       )
   if (!channel) throw new Error('model_unavailable')
+  if (source.video && !isHomeDirectVideoCompatible(source.video, source.inputs.length)) {
+    throw new Error('mode_unsupported')
+  }
   const guard = `${PROMPT_REWRITE_GUARD_PREFIX}\n`
   // 平台投影已剥掉 guard、改由 `no_rewrite` 带着；早先镜像下来的卡提示词里可能还带着前缀。
   const guarded = source.prompt.startsWith(guard)

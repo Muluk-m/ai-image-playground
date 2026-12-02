@@ -83,6 +83,21 @@ export function hasExplicitVideoRoles(meta: TaskVideoMeta): boolean {
 }
 
 /**
+ * 判定一条视频任务参数能否无损载入首页直出输入框：
+ * 首页仅支持普通生成（文生视频 / 首帧 / 首尾帧），不支持仅尾帧、多参考图、关键帧或续写/编辑模式。
+ */
+export function isHomeDirectVideoCompatible(meta: TaskVideoMeta, inputCount: number): boolean {
+  if (meta.mode && meta.mode !== 'generate') return false
+  if (meta.sourceTaskId) return false
+  if (meta.referenceImageIndices?.length || meta.keyframes?.length) return false
+  if (inputCount > 2) return false
+  if (meta.lastFrameIndex !== undefined && meta.firstFrameIndex === undefined) return false
+  if (meta.firstFrameIndex !== undefined && meta.firstFrameIndex !== 0) return false
+  if (meta.lastFrameIndex !== undefined && meta.lastFrameIndex !== 1) return false
+  return true
+}
+
+/**
  * 由任务元数据与输入图数量组装回提交用的 VideoRequest：
  * - 若元数据已显式携带帧索引/参考图/关键帧/派生模式，则原样保留（绝不把仅尾帧静默改写成首帧）；
  * - 仅在首页新建任务（未携带任何角色字段）时按「第 1 张首帧、第 2 张尾帧」默认映射。
