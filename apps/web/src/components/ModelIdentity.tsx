@@ -8,6 +8,7 @@ import { Icon } from './ui/icon'
 const COMPACT_MODEL_NAMES: Readonly<Record<string, string>> = {
   'gpt-6-luna': 'GPT-6 Luna',
   'gpt-6.1-sol': 'GPT-6.1 Sol',
+  'gpt-6.2-sol': 'GPT-6.2 Sol',
   'gpt-6-astra': 'GPT-6 Astra',
   'gpt-image-2': 'Image 2',
   'gpt-image-2.5-flare': 'Image 2.5 Flare',

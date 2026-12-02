@@ -60,3 +60,12 @@ Pi 0.85.1 的 `buildBaseOptions` 默认使用 model.maxTokens，但会按剩余�
 
 Astra 沿用 100 万输入预算窗口和 128000 输出预算。本次验证参数接受与短响应完成，
 不代表实测满窗口或输出满 128K，也不将上表的旧模型官方额度结论转用为 Astra 的官方额度。
+
+## 2026-12-02：中等档升级到 gpt-6.2-sol
+
+中等档默认模型从 `gpt-6.1-sol` 升级为 `gpt-6.2-sol`（`thinking.config.json` 与 AI Code Review 工作流同步切换）。
+`models.config.json` 保留 `gpt-6.1-sol` 条目并新增 `gpt-6.2-sol`，避免仍在后台数据库路由中指向旧模型或重放历史消息时丢失 100 万窗口 / 128K 输出预算与 `inlineReasoningTags` 配置。
+
+从测试环境 BFF 容器使用现用 sub2api 网关发送流式 Chat Completions 核验：
+- `gpt-6.2-sol`：`max_tokens=128000`、`reasoning_effort=medium`、`stream_options.include_usage=true`，HTTP 200、`finish_reason=stop`，正常返回文本与 `usage`（输入 9、输出 5 token）。
+- 沿用 100 万输入预算窗口（官方窗口 105 万）与 128000 输出预算；已在后台 `agent_model_settings` 落库的环境需另行在 Admin「Agent 路由与渠道」切换对应档位。
