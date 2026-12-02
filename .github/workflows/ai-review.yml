@@ -59,7 +59,7 @@ concurrency:
 
 env:
   LLM_URL: https://sub2api.qiliangjia.org/v1/chat/completions
-  LLM_MODEL: gpt-6.2-sol
+  LLM_MODEL: gpt-6.1-sol
   # 低于这一级的意见只进 Job Summary，不刷到 PR 上。
   MIN_SEVERITY: P1
   # 每个请求附带的 LLM 参数（JSON）与 ocr 评审力度；留空即 ocr / 网关默认。
