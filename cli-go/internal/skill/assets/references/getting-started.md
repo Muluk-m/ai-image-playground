@@ -7,8 +7,10 @@ non-empty also list available video models and mark `default_video_model`. Use I
 are missing or ambiguous. For each image model, mention what it can output beyond regular
 images, from its `output_formats` (for example "can also make animated GIFs and SVG
 vectors directly"). Do not hard-code a model catalog, invent strengths that the
-response does not show, or include prices unless asked. Reuse the capabilities
-response from setup.
+response does not show, or include prices unless asked. Reuse the `capabilities`
+response when you already fetched it; if initial onboarding ran `muvloom setup`
+(whose summary omits `video_models`), run `muvloom capabilities` once so video models
+are listed accurately.
 
 Show the invocation appropriate to the host where the Skill was installed:
 
@@ -20,7 +22,7 @@ Show the invocation appropriate to the host where the Skill was installed:
 | WorkBuddy | In a new task, type `/muv` and select `muvloom` / 幕芽 | `/muv 用这张商品照片制作一套电商图` |
 | 豆包工作 | In a new work task, type `/muv`, or `/` / `@` and search for muv, 幕芽 or muvloom | `/muv 用这张商品照片制作一套电商图` |
 | Any host, when a model lists `gif` | Ask for an animation by name | `用幕芽做一个小猫挥手的 GIF 动图` |
-| Any host, when `video_models` is non-empty | Ask for a video clip by name | `用幕芽生成一段 5 秒的视频` |
+| Any host, when `video_models` is non-empty | Ask for a video clip by name | `用幕芽生成一段小猫挥手的短视频` |
 | Other hosts | Type `/muv` (or the host's equivalent slash) to find 幕芽; natural language also works | `用幕芽生成一张小猫表情包` |
 
 Also explain that natural-language requests using 幕芽, muya or muvloom can select
