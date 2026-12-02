@@ -264,3 +264,75 @@ it.each([
   const label = screen.getByText('n')
   expect(label.nextElementSibling).toHaveTextContent(shown)
 })
+
+function outputTask(images: Array<{ index: number; mime: string }>): TaskDetail {
+  return {
+    id: 'media-task',
+    source: 'chat',
+    kind: 'queue',
+    provider: 'openai-compat',
+    model: 'grok-imagine-video-1.5-lite',
+    status: 'completed',
+    submitted_at: 1000,
+    started_at: 1000,
+    completed_at: 2000,
+    error_type: null,
+    upstream_status: null,
+    gpt_route: null,
+    gpt_key_fingerprint: null,
+    prompt: '海浪',
+    upstream_invocation_count: 1,
+    attempt_count: 1,
+    request_payload: { prompt: '海浪' },
+    result_meta: { images },
+    error_message: null,
+    upstream_body: null,
+    device_id: null,
+    user_id: null,
+    next_retry_at: null,
+  }
+}
+
+it('renders video results with a playable <video> instead of a broken <img>', () => {
+  const task = outputTask([{ index: 0, mime: 'video/mp4' }])
+  taskQuery.mockReturnValue({ isPending: false, isError: false, data: task })
+  const { container } = render(
+    <TooltipProvider>
+      <TaskDetailView taskId={task.id} />
+    </TooltipProvider>,
+  )
+  const video = container.querySelector('video')
+  expect(video).not.toBeNull()
+  expect(video?.getAttribute('src')).toContain('/api/tasks/media-task/image?idx=0')
+  expect(video?.hasAttribute('controls')).toBe(true)
+  expect(screen.queryByAltText('输出图 1')).not.toBeInTheDocument()
+})
+
+it.each(['image/gif', 'image/svg+xml', 'image/png'])('keeps %s results as <img>', (mime) => {
+  const task = outputTask([{ index: 0, mime }])
+  taskQuery.mockReturnValue({ isPending: false, isError: false, data: task })
+  const { container } = render(
+    <TooltipProvider>
+      <TaskDetailView taskId={task.id} />
+    </TooltipProvider>,
+  )
+  expect(screen.getByAltText('输出图 1').getAttribute('src')).toContain(
+    '/api/tasks/media-task/image?idx=0',
+  )
+  expect(container.querySelector('video')).toBeNull()
+})
+
+it('renders each result by its own mime when a task mixes video and images', () => {
+  const task = outputTask([
+    { index: 0, mime: 'image/png' },
+    { index: 1, mime: 'video/mp4' },
+  ])
+  taskQuery.mockReturnValue({ isPending: false, isError: false, data: task })
+  const { container } = render(
+    <TooltipProvider>
+      <TaskDetailView taskId={task.id} />
+    </TooltipProvider>,
+  )
+  expect(screen.getAllByRole('img')).toHaveLength(1)
+  expect(container.querySelectorAll('video')).toHaveLength(1)
+})
