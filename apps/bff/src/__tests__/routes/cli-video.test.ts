@@ -536,6 +536,7 @@ describe('CLI video generation routes', () => {
         prompt: 'slow push-in over the product bottle',
         parameters: {},
         actual_parameters: {},
+        revision: 1n,
         created_at: Date.now(),
         deleted_at: Date.now(),
       })
