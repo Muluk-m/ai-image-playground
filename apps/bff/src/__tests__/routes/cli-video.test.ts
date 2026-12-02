@@ -514,11 +514,35 @@ describe('CLI video generation routes', () => {
     })
     expect(foreign.status).toBe(404)
 
-    // Soft-deleted generation hides the video artifact from both jobs and artifacts endpoints.
+    // Missing/expired queue object returns 404 on artifact endpoints.
+    await queueStore.deleteObject(objectKey)
+    const afterExpireArtifact = await call('GET', `/v1/artifacts/art_${jobId}_0`, {
+      headers: bearer(user.accessToken),
+    })
+    expect(afterExpireArtifact.status).toBe(404)
+
+    // Soft-deleted generation record (when present) hides the video artifact from jobs as well.
+    await queueStore.write(objectKey, FAKE_MP4, 'video/mp4')
     await db
-      .update(schema.generation_records)
-      .set({ deleted_at: Date.now() })
-      .where(eq(schema.generation_records.id, jobId))
+      .insert(schema.generation_records)
+      .values({
+        id: jobId,
+        user_id: user.id,
+        source: { kind: 'studio' },
+        provider: 'openai-compat',
+        model: 'grok-imagine-video-1.5-lite',
+        status: 'completed',
+        archive_status: 'none',
+        prompt: 'slow push-in over the product bottle',
+        parameters: {},
+        actual_parameters: {},
+        created_at: Date.now(),
+        deleted_at: Date.now(),
+      })
+      .onConflictDoUpdate({
+        target: schema.generation_records.id,
+        set: { deleted_at: Date.now() },
+      })
     const afterDeleteJob = await call('GET', `/v1/jobs/${jobId}`, {
       headers: bearer(user.accessToken),
     })

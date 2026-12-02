@@ -18,7 +18,7 @@ func TestVideosValidateUploadsFirstFrameAndSendsFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, code := run(t, app, "videos", "validate",
+	r := execute(t, app, "videos", "validate",
 		"--prompt", "a gentle dolly zoom",
 		"--model", "grok-imagine-video-1.5-lite",
 		"--duration", "8",
@@ -27,8 +27,8 @@ func TestVideosValidateUploadsFirstFrameAndSendsFields(t *testing.T) {
 		"--first-frame", framePath,
 		"--max-credits", "300",
 	)
-	if code != ExitOK || out["ok"] != true {
-		t.Fatalf("videos validate: exit %d, %v", code, out)
+	if r.code != ExitOK || r.out["ok"] != true {
+		t.Fatalf("videos validate: exit %d, %v", r.code, r.out)
 	}
 	f.mu.Lock()
 	raw := f.submissions["validate-video"]
@@ -52,17 +52,17 @@ func TestVideosCreateWaitsAndDownloadsMP4(t *testing.T) {
 	login(t, app)
 
 	outDir := t.TempDir()
-	out, code := run(t, app, "videos", "create",
+	r := execute(t, app, "videos", "create",
 		"--prompt", "sunrise over mountains",
 		"--duration", "5",
 		"--resolution", "720p",
 		"--idempotency-key", "video-cli-key-1",
 		"--download", outDir,
 	)
-	if code != ExitOK || out["ok"] != true {
-		t.Fatalf("videos create: exit %d, %v", code, out)
+	if r.code != ExitOK || r.out["ok"] != true {
+		t.Fatalf("videos create: exit %d, %v", r.code, r.out)
 	}
-	data := out["data"].(map[string]any)
+	data := r.out["data"].(map[string]any)
 	downloads := data["downloads"].([]any)
 	if len(downloads) != 1 {
 		t.Fatalf("expected 1 download, got %v", downloads)
