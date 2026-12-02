@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countInputImages, inputImageMaxIdx } from '../../lib/request-helpers'
+import { countInputImages, inputImageMaxIdx, isVideoMime } from '../../lib/request-helpers'
 
 describe('countInputImages', () => {
   it('counts archived input references and a mask in BFF resolver order', () => {
@@ -25,5 +25,15 @@ describe('countInputImages', () => {
         ],
       }),
     ).toEqual({ kind: 'count', count: 1 })
+  })
+})
+
+describe('isVideoMime', () => {
+  it('only treats video/* as video; gif and svg stay images', () => {
+    expect(isVideoMime('video/mp4')).toBe(true)
+    expect(isVideoMime('Video/WebM')).toBe(true)
+    expect(isVideoMime('image/gif')).toBe(false)
+    expect(isVideoMime('image/svg+xml')).toBe(false)
+    expect(isVideoMime(undefined)).toBe(false)
   })
 })

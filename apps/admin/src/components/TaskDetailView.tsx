@@ -8,7 +8,7 @@ import { TaskReconciliation } from '@/components/TaskReconciliation'
 import { Button } from '@/components/ui/button'
 import { adminTime, duration, shortId } from '@/lib/format'
 import { useTask } from '@/lib/queries'
-import { countInputImages, extractPrompt } from '@/lib/request-helpers'
+import { countInputImages, extractPrompt, isVideoMime } from '@/lib/request-helpers'
 import { adminApiUrl } from '@/lib/runtime-config'
 import type { TaskDetail } from '@/lib/types'
 import { gptRouteLabel, TASK_SOURCE_LABELS } from '../../contracts'
@@ -233,24 +233,44 @@ function TaskDetailContent({ task }: { task: TaskDetail }) {
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              {outputImages.map((img) => (
-                <Button
-                  key={img.index}
-                  type="button"
-                  variant="ghost"
-                  onClick={() => openLightbox('output', img.index)}
-                  className="block aspect-square h-auto w-full overflow-hidden rounded border bg-muted p-0 hover:bg-muted"
-                >
-                  <img
-                    src={adminApiUrl(
-                      `/api/tasks/${encodeURIComponent(task.id)}/image?idx=${img.index}`,
-                    )}
-                    alt={`输出图 ${img.index + 1}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                </Button>
-              ))}
+              {outputImages.map((img) => {
+                const src = adminApiUrl(
+                  `/api/tasks/${encodeURIComponent(task.id)}/image?idx=${img.index}`,
+                )
+                if (isVideoMime(img.mime)) {
+                  return (
+                    <div
+                      key={img.index}
+                      className="block aspect-square h-auto w-full overflow-hidden rounded border bg-muted p-0"
+                    >
+                      <video
+                        src={src}
+                        aria-label={`输出视频 ${img.index + 1}`}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  )
+                }
+                return (
+                  <Button
+                    key={img.index}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => openLightbox('output', img.index)}
+                    className="block aspect-square h-auto w-full overflow-hidden rounded border bg-muted p-0 hover:bg-muted"
+                  >
+                    <img
+                      src={src}
+                      alt={`输出图 ${img.index + 1}`}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  </Button>
+                )
+              })}
             </div>
           )}
         </section>
