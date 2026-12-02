@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { PersistedSubmitRequest } from '@image-playground/shared'
 import { and, asc, eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { config } from '../config'
@@ -84,17 +85,19 @@ export interface ReconciliationCommand {
 const RECONCILIATION_LEASE_MS = 60_000
 const RECONCILIATION_HEARTBEAT_MS = 10_000
 
-function validResult(task: typeof schema.tasks.$inferSelect, payload: unknown, manual: boolean) {
+function validResult(
+  task: typeof schema.tasks.$inferSelect & { request_payload: PersistedSubmitRequest },
+  payload: unknown,
+  manual: boolean,
+) {
   const images = extractMeta(task.provider, payload).images
+  const isVideo = Boolean(task.request_payload.video)
   return (
     images.length > 0 &&
     images.every((image) => {
       const ref = resolveImageBytesRef(task.provider, payload, image.index)
-      return (
-        ref &&
-        ref.mime.startsWith('image/') &&
-        (!manual || ref.kind === 'b64' || ref.kind === 'url')
-      )
+      const mimeOk = isVideo ? ref?.mime === 'video/mp4' : Boolean(ref?.mime.startsWith('image/'))
+      return Boolean(ref && mimeOk && (!manual || ref.kind === 'b64' || ref.kind === 'url'))
     })
   )
 }
@@ -151,8 +154,7 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
     }
     if (task.status !== 'reconciling' || !task.reconciliation_required)
       throw new ReconciliationError('task_not_reconciling')
-    if (task.kind !== 'queue' || task.request_payload.video)
-      throw new ReconciliationError('reconciliation_kind_unsupported', 400)
+    if (task.kind !== 'queue') throw new ReconciliationError('reconciliation_kind_unsupported', 400)
     const [started] = await tx
       .select()
       .from(schema.operator_audits)
@@ -328,6 +330,9 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
               )
             }
             const cloud = Boolean(task.user_id && isCapabilityEnabled('accounts:sync'))
+            const outputMaxBytes = task.request_payload.video
+              ? config.operator.quotas['sync:asset-video-bytes']
+              : config.operator.quotas['sync:asset-image-bytes']
             // Each lease owns its output prefix; a late expired operator cannot overwrite a successor's originals.
             const archiveId = checkpoint ? taskId : `${taskId}/reconciliation/${token}`
             const archived = cloud
@@ -337,17 +342,23 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
                   payload,
                   transform,
                   controller.signal,
+                  undefined,
+                  { maxBytes: outputMaxBytes },
                 )
               : await archiveOutputImages(archiveId, task.provider, payload, transform, {
                   signal: controller.signal,
-                  maxBytes: config.operator.quotas['sync:asset-image-bytes'],
-                  validateBytes: async (bytes) => {
-                    // Decode the actual downloaded/base64 bytes before writing or settling.
-                    await sharp(bytes, {
-                      limitInputPixels: MEDIA_IMAGE_MAX_PIXELS,
-                      failOn: 'warning',
-                    }).stats()
-                  },
+                  maxBytes: outputMaxBytes,
+                  ...(task.request_payload.video
+                    ? {}
+                    : {
+                        validateBytes: async (bytes) => {
+                          // Decode the actual downloaded/base64 bytes before writing or settling.
+                          await sharp(bytes, {
+                            limitInputPixels: MEDIA_IMAGE_MAX_PIXELS,
+                            failOn: 'warning',
+                          }).stats()
+                        },
+                      }),
                 })
             if (cloud && (await missingGenerationOutputs(archiveId, task.provider, archived)).size)
               throw new Error('archive_checkpoint_incomplete')

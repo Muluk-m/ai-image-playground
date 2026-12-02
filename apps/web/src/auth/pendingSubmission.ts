@@ -1,10 +1,11 @@
 import type { AgentDraft } from '../features/agent/lib/references'
 import type { VideoDraft } from '../features/video/types'
-import type { PreparedSubmission } from '../store'
+import type { PreparedSubmission, PreparedVideoSubmission } from '../store'
 
 /** This tab's one interrupted send. Separate from scoped workspace storage so login adoption cannot move it. */
 export type PendingSubmission = (
   | { kind: 'image'; input: PreparedSubmission; template?: true }
+  | { kind: 'video'; input: PreparedVideoSubmission }
   | {
       kind: 'heroCanvas'
       draft: AgentDraft

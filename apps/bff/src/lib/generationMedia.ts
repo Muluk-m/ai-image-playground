@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { PersistedSubmitRequest, QueueProvider } from '@image-playground/shared'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { config } from '../config'
 import { db, schema } from '../db/client'
 import type { GenerationMediaLink } from '../modules/execution'
@@ -21,6 +21,7 @@ import { log } from './logger'
 import { type ObjectStore, objectStore } from './objectStore'
 import type { BffTransaction } from './private-overlay'
 import { lockMediaOwner, MediaError, storeGeneratedImage, storeMedia } from './projectMedia'
+import { archiveVideoObjectRef } from './projectVideoMedia'
 import { isObject } from './type-guards'
 import { UpstreamResultUnknownError } from './upstream'
 import { receiptFields } from './upstream/adapters/platform'
@@ -166,7 +167,11 @@ export function generationSourceCheckpoint(id: string, provider: QueueProvider, 
   const refs = meta.images.map((image) => {
     const ref = resolveImageBytesRef(provider, payload, image.index)
     if (!ref) throw new Error('generation_image_missing')
-    return { ...ref, index: image.index }
+    return {
+      ...ref,
+      index: image.index,
+      ...(image.duration_seconds !== undefined ? { duration_seconds: image.duration_seconds } : {}),
+    }
   })
   if (!refs.length) return null
   // 部分出图记下的缺口（upstream/partial.ts）跟着检查点走：归档重试后仍按交付张数结算。
@@ -182,6 +187,7 @@ export function generationSourceCheckpoint(id: string, provider: QueueProvider, 
       data: refs.map((ref) => ({
         ...(ref.kind === 'url' ? { url: ref.data } : { object: `${id}/out/${ref.index}` }),
         mime: ref.mime,
+        ...(ref.duration_seconds !== undefined ? { duration_seconds: ref.duration_seconds } : {}),
       })),
     }
   // Vertex 429 回落记下的实际模型（upstream.ts）要跟着检查点走，归档重试后结果里还看得到。
@@ -211,6 +217,7 @@ export async function spoolGenerationOutputs(
   transform: OutputTransform | undefined,
   signal: AbortSignal,
   known?: KnownMediaBytes,
+  options?: { readonly maxBytes?: number },
 ) {
   const durable = () => (known ? known.recording(durableMediaStore()) : durableMediaStore())
   if (
@@ -275,7 +282,7 @@ export async function spoolGenerationOutputs(
         archiveOutputImages(id, provider, structuredClone(payload), transform, {
           store: durable(),
           retainOnFailure: true,
-          maxBytes: config.operator.quotas['sync:asset-image-bytes'],
+          maxBytes: options?.maxBytes ?? config.operator.quotas['sync:asset-image-bytes'],
           signal,
         }),
       )
@@ -480,7 +487,8 @@ export async function archiveGenerationOutputs(
     for (const image of extractMeta(provider, payload).images) {
       if (missing.has(image.index)) continue
       const source = resolveImageBytesRef(provider, payload, image.index)
-      if (!source || !source.mime.startsWith('image/')) throw new Error('generation_image_missing')
+      if (!source || (!source.mime.startsWith('image/') && source.mime !== 'video/mp4'))
+        throw new Error('generation_image_missing')
       if (source.kind !== 'object') throw new Error('generation_image_not_archived')
       jobs.push({
         role: 'output',
@@ -494,6 +502,11 @@ export async function archiveGenerationOutputs(
     // 从前一张一张串行：带一张输入图的编辑要多等一整轮确认（生产约 4–5 s）。
     // 两张并行：本实例的确认处理位也是两张起步，不至于把排队挤满。
     const archive = async ({ role, position, ref }: (typeof jobs)[number]) => {
+      if (role === 'output' && ref.mime === 'video/mp4') {
+        const media = await archiveVideoObjectRef(userId, ref)
+        known?.forget(ref.store === 'durable' ? 'durable' : 'object', ref.object)
+        return { role, position, mediaId: media.id } satisfies GenerationMediaLink
+      }
       const store = ref.store === 'durable' ? 'durable' : 'object'
       const remembered = known?.get(store, ref.object)
       if (remembered) checkMediaSize(remembered.length)
@@ -543,6 +556,26 @@ export async function publishGenerationImages(
       ),
     )
   if (owned.length !== ids.length) throw new Error('generation_media_not_ready')
+  // Rolling-upgrade safeguard: an in-flight video task submitted before video records
+  // entered generation_records may finish on a new worker before publishGenerations
+  // (which runs after billing settlement to preserve lock order) creates its parent row.
+  const [existingGeneration] = await tx
+    .select({ id: schema.generation_records.id })
+    .from(schema.generation_records)
+    .where(eq(schema.generation_records.id, id))
+    .limit(1)
+  if (!existingGeneration) {
+    await tx.execute(sql`
+      INSERT INTO ${schema.generation_records}
+        (id, user_id, provider, model, status, archive_status, prompt, created_at, started_at, completed_at, revision)
+      SELECT ${schema.tasks.id}, ${schema.tasks.user_id}, ${schema.tasks.provider}, ${schema.tasks.model}, ${schema.tasks.status},
+        'none', COALESCE(payload.request_payload ->> 'prompt', ''), ${schema.tasks.submitted_at}, ${schema.tasks.started_at}, ${schema.tasks.completed_at}, 0::bigint
+      FROM ${schema.tasks}
+      INNER JOIN ${schema.task_payloads} payload ON payload.task_id = ${schema.tasks.id}
+      WHERE ${schema.tasks.id} = ${id} AND ${schema.tasks.user_id} = ${userId}
+      ON CONFLICT (id) DO NOTHING
+    `)
+  }
   await tx
     .insert(schema.generation_images)
     .values(

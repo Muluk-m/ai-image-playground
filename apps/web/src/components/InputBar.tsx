@@ -6,6 +6,9 @@ import {
   isGptImage26Model,
   parseImageSize,
   SYNC_PROMPT_MAX_LENGTH,
+  videoPromptRejection,
+  videoRateMultiplier,
+  videoRequestRejection,
 } from '@image-playground/shared'
 import {
   type ReactNode,
@@ -17,9 +20,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { createPortal } from 'react-dom'
-import AgentParamsChip, {
-  AgentExecutionSettings,
-} from '../features/agent/components/AgentParamsChip'
+import AgentParamsChip from '../features/agent/components/AgentParamsChip'
 import AgentSkillBadge from '../features/agent/components/AgentSkillBadge'
 import { useAssetSlots } from '../features/agent/components/useAssetSlots'
 import { getLeadingAgentSkill } from '../features/agent/lib/agentSkillMentions'
@@ -61,6 +62,8 @@ import {
 } from '../features/library/lib/lookSubmit'
 import { buildTemplateMenuGroups, getSlashTemplateQuery } from '../features/library/lib/templates'
 import { useLibraryStore } from '../features/library/store'
+import { videoRejectionText } from '../features/video/lib/labels'
+import { useVideoStore } from '../features/video/store'
 import { useImageInputScope } from '../hooks/useImageInputScope'
 import { usePasteImageFiles } from '../hooks/usePasteImageFiles'
 import { describeError, useTranslation } from '../i18n'
@@ -77,7 +80,9 @@ import {
   quickGenerateAdmission,
 } from '../lib/batchGenerate'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
+import { getStoredChannels, subscribeChannels } from '../lib/channels/channelStore'
 import { getPublicChannels } from '../lib/channels/publicChannels'
+import { videoModelOptions } from '../lib/channels/videoChannels'
 import { getAttachmentLimits, isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { confirmImageBatch } from '../lib/confirmImageBatch'
 import { getSafeBoundingClientRect } from '../lib/domRect'
@@ -117,12 +122,14 @@ import {
   referenceRefusalMessage,
   referenceTally,
 } from '../lib/referenceDraft'
+import { videoRequestFromMeta } from '../lib/taskVideo'
 import { useUnusableReferences } from '../lib/unusableReferences'
 import { cn } from '../lib/utils'
 import {
   removeMultipleTasks,
   storeImageFromFile,
   submitTask,
+  submitVideoTask,
   updateTaskInStore,
   useStore,
 } from '../store'
@@ -195,6 +202,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     'library',
     'task',
     'store',
+    'video',
   ])
   const prompt = useStore((s) => s.prompt)
   const setPrompt = useStore((s) => s.setPrompt)
@@ -289,16 +297,27 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
   const activeView = clientProfileToApiProfile(activeProfile)
-  const hasSubmitApiConfig = activeProfile.source === 'builtin-edge' || Boolean(activeView.apiKey)
+  const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
   const submitImageCount = getSubmissionImageCount(prompt, slotValues, params.n)
-  const generateLabel =
-    submitImageCount > 1
-      ? t('submit.generateCount', { count: submitImageCount })
-      : t('common:action.generate')
-  // 首屏「画布」档：这句话不直接出图，交给一个新建的画布项目当第一轮。走智能体，不看出图的 API 配置。
+  // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
   const createTarget = useStore((s) => s.createTarget)
   const isBatchMode = inline && createTarget === 'batch'
-  const toCanvas = inline && createTarget !== 'generate' && createTarget !== 'batch'
+  const isVideoMode = inline && createTarget === 'video'
+  const toCanvas = inline && createTarget !== 'generate' && createTarget !== 'batch' && !isVideoMode
+  const generateLabel =
+    !isVideoMode && submitImageCount > 1
+      ? t('submit.generateCount', { count: submitImageCount })
+      : t('common:action.generate')
+  const videoDraft = useVideoStore((s) => s.draft)
+  const videoOption = useMemo(() => {
+    if (!isVideoMode) return null
+    void storedChannels
+    const options = videoModelOptions()
+    return options.find((item) => item.modelId === videoDraft.model) ?? options[0] ?? null
+  }, [isVideoMode, videoDraft.model, storedChannels])
+  const hasSubmitApiConfig = isVideoMode
+    ? Boolean(videoOption)
+    : activeProfile.source === 'builtin-edge' || Boolean(activeView.apiKey)
   const batchSharedImages = useStore((s) => s.batchSharedImages)
   const batchZoneNotice = useStore((s) => s.batchZoneNotice)
   // 挂着模板胶囊时提交走模板组装（素材条数要与素材位对上），不走批量生图。
@@ -319,7 +338,30 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     ? referenceRefusalMessage('overflow', batchSharedLimit)
     : null
   const generateOverflow =
-    !isBatchMode && !toCanvas && !maskDraft && !activeLook && inputImages.length > batchMergeLimit
+    !isBatchMode &&
+    !isVideoMode &&
+    !toCanvas &&
+    !maskDraft &&
+    !activeLook &&
+    inputImages.length > batchMergeLimit
+  const videoNotice = useMemo(() => {
+    if (!isVideoMode) return null
+    if (!videoOption) return t('video:error.noModel')
+    if (inputImages.length > 2) return t('video:home.maxTwoFrames')
+    const req = videoRequestFromMeta(
+      {
+        durationSeconds: videoDraft.duration,
+        aspectRatio: videoDraft.aspectRatio,
+        resolution: videoDraft.resolution,
+        ...(videoDraft.voices?.length ? { voices: [...videoDraft.voices] } : {}),
+      },
+      inputImages.length,
+    )
+    const rejection =
+      videoRequestRejection(videoOption.modelId, req, inputImages.length) ??
+      (isBlankPrompt(prompt) ? null : videoPromptRejection(videoOption.modelId, prompt.trim()))
+    return rejection ? videoRejectionText(rejection) : null
+  }, [isVideoMode, videoOption, inputImages.length, videoDraft, prompt, t])
   // 逐张生成每张遍历原图按 n=1 出图，提示词槽展开几条就再乘几条，与实际发出的任务数一致。
   const batchImageCount = batchActive
     ? inputImages.length * getSubmissionImageCount(prompt, slotValues, 1)
@@ -341,12 +383,22 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     premium.member,
     quoteDirect,
   )
-  const quoteDegrade = quotedImage26Degrade(activeView.model, quoteRequest, quoteDirect)
-  const submissionGuard = usePrivateSubmissionGuard({
-    model: activeView.model,
-    quantity: batchActive ? batchImageCount : submitImageCount,
-    unitMultiplier,
-  })
+  const quoteDegrade = isVideoMode
+    ? null
+    : quotedImage26Degrade(activeView.model, quoteRequest, quoteDirect)
+  const submissionGuard = usePrivateSubmissionGuard(
+    isVideoMode && videoOption
+      ? {
+          model: videoOption.modelId,
+          quantity: videoDraft.duration,
+          unitMultiplier: videoRateMultiplier(videoOption.modelId, videoDraft.resolution),
+        }
+      : {
+          model: activeView.model,
+          quantity: batchActive ? batchImageCount : submitImageCount,
+          unitMultiplier,
+        },
+  )
   // 按钮上的积分按单张报价 × 张数算，与逐张扣费同一口径。
   const perImageGuard = usePrivateSubmissionGuard({
     model: activeView.model,
@@ -356,7 +408,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const batchTotalCredits = batchActive
     ? batchCredits(batchImageCount, perImageGuard.estimatedCredits)
     : undefined
-  const image26 = isGptImage26Model(activeView.model)
+  const image26 = !isVideoMode && isGptImage26Model(activeView.model)
   const image26Unavailable = useMemo(() => {
     if (!image26) return false
     return getPublicChannels().some((channel) =>
@@ -532,16 +584,17 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       .map((line) => line.text)
       .join('\n') || null
   const canSubmit = Boolean(
-    (!promptBlank || activeLook) &&
+    (!promptBlank || (!isVideoMode && activeLook)) &&
       hasSubmitApiConfig &&
       !submissionGuard.blocked &&
-      !gifNotice &&
+      !videoNotice &&
+      (!isVideoMode ? !gifNotice : true) &&
       !generateOverflow &&
       !batchNoEditSupport &&
       !batchSharedOverflow &&
       !batchTaskCountOverflow &&
       !batchNeedsLoopImages &&
-      (lookCheck?.ok ?? true) &&
+      (isVideoMode || (lookCheck?.ok ?? true)) &&
       oversizedIndexes.length === 0 &&
       oversizedSharedIndexes.length === 0 &&
       failedIndexes.length === 0 &&
@@ -563,13 +616,14 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       ? !promptBlank && !oversizedNotice && !uploadsBlocked
       : canSubmit && !skillNeedsCanvas)
   // 提交按钮悬停时说明为什么点不了；画布档不看出图的 API 配置，也就没有这些原因。
-  const promptMissing = promptBlank && (toCanvas || !activeLook)
+  const promptMissing = promptBlank && (toCanvas || isVideoMode || !activeLook)
   const batchBlockingNotice =
     batchNoEditNotice ?? batchSharedOverflowNotice ?? batchTaskOverflowNotice
   const blockedByReferences =
     referenceNotice ?? sharedReferenceNotice ?? (uploadsBlocked ? uploadProgress : null)
   const submitBlockedTip =
-    gifNotice ??
+    videoNotice ??
+    (!isVideoMode ? gifNotice : null) ??
     (generateOverflow
       ? t('batch.overflowInImageMode', { max: batchMergeLimit, count: inputImages.length })
       : batchBlockingNotice
@@ -588,7 +642,14 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
                     ? t('submit.promptRequired')
                     : null)
   const submit = () => {
-    if (image26Unavailable || gifNotice || lookSubmitting || batchSendingRef.current) return
+    if (
+      image26Unavailable ||
+      videoNotice ||
+      (!isVideoMode && gifNotice) ||
+      lookSubmitting ||
+      batchSendingRef.current
+    )
+      return
     if (toCanvas) {
       if (canvasSubmittingRef.current) return
       // 发的就是点击这一刻的草稿：重传期间用户再改文字或附件，这次就作罢，由他重新发送。
@@ -613,6 +674,18 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
           setCanvasSubmitting(false)
         }
       })()
+    } else if (isVideoMode) {
+      batchSendingRef.current = true
+      setBatchSending(true)
+      const hold = new Promise((resolve) => setTimeout(resolve, BATCH_SEND_FEEDBACK_MS))
+      void submitVideoTask({ holdClear: hold })
+        .catch(() => {
+          showToast(t('video:error.submitFailed'), 'error')
+        })
+        .finally(() => {
+          batchSendingRef.current = false
+          setBatchSending(false)
+        })
     } else if (activeLook) void submitWithLook(activeLook, lookBody)
     else {
       // 点下去这一刻就锁住按钮，直到服务端受理或提交失败；失败才解锁，好让用户再试。
@@ -643,16 +716,18 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         ? t('submit.submitting')
         : toCanvas
           ? t('submit.startCanvas')
-          : maskDraft
-            ? t('submit.maskEdit')
-            : batchActive
-              ? batchTotalCredits === undefined
-                ? t('batch.sendLabel', { count: batchImageCount })
-                : t('batch.sendLabelCredits', {
-                    count: batchImageCount,
-                    credits: batchTotalCredits.toLocaleString(),
-                  })
-              : generateLabel
+          : isVideoMode
+            ? generateLabel
+            : maskDraft
+              ? t('submit.maskEdit')
+              : batchActive
+                ? batchTotalCredits === undefined
+                  ? t('batch.sendLabel', { count: batchImageCount })
+                  : t('batch.sendLabelCredits', {
+                      count: batchImageCount,
+                      credits: batchTotalCredits.toLocaleString(),
+                    })
+                : generateLabel
   const submitShortcut = (() => {
     const coarse =
       typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false)
@@ -668,10 +743,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       ? t('submit.startCanvas')
       : hasSubmitApiConfig
         ? submitShortcut
-          ? maskDraft
+          ? !isVideoMode && maskDraft
             ? t('submit.maskEditShortcut', { shortcut: submitShortcut })
             : t('submit.generateShortcut', { shortcut: submitShortcut })
-          : maskDraft
+          : !isVideoMode && maskDraft
             ? t('submit.maskEdit')
             : generateLabel
         : t('submit.noModel'))
@@ -681,13 +756,18 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   // 批量生图模式放得下 50 张遍历原图；普通图片生成与遮罩/模板只按模型的合并上限（16 张）。
   const admission = toCanvas
     ? CANVAS_HANDOFF_ADMISSION
-    : isBatchMode
-      ? quickGenerateAdmission(modelAdmission)
-      : modelAdmission
+    : isVideoMode
+      ? {
+          acceptsReferences: Boolean(videoOption?.support.firstFrame),
+          limit: videoOption?.support.lastFrame ? 2 : videoOption?.support.firstFrame ? 1 : 0,
+        }
+      : isBatchMode
+        ? quickGenerateAdmission(modelAdmission)
+        : modelAdmission
   const sharedAdmission = useMemo(() => batchSharedAdmission(modelAdmission), [modelAdmission])
   const acceptsReferences = admission.acceptsReferences
-  // 遮罩是出图那一刻的事，始终归生图模型：画布档把图交出去时不带遮罩。
-  const supportsMask = modelAdmission.acceptsReferences
+  // 遮罩是出图那一刻的事，始终归生图模型：画布档和视频档不带遮罩。
+  const supportsMask = !isVideoMode && modelAdmission.acceptsReferences
   const atImageLimit = inputImages.length >= admission.limit
   const attachDisabled = atImageLimit || !acceptsReferences
   const attachDisabledReason = referenceRefusalMessage(
@@ -1735,6 +1815,11 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             </Hint>
           )
         )}
+        {isVideoMode && idx < 2 && (
+          <span className="pointer-events-none absolute inset-x-0.5 bottom-0.5 z-10 rounded-sm bg-black/55 px-1 py-0.5 text-center text-label-sm leading-none text-white">
+            {idx === 0 ? t('video:frameSlot.first') : t('video:frameSlot.last')}
+          </span>
+        )}
         <Hint
           tooltip={t('common:action.remove')}
           side="right"
@@ -1766,6 +1851,20 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     return (
       <div className="contents">
         <div className="contents">{inputImages.map((img, idx) => renderImageThumb(img, idx))}</div>
+        {isVideoMode && inputImages.length === 2 && (
+          <Hint tooltip={t('video:home.swapFrames')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('video:home.swapFrames')}
+              className="self-center text-muted-foreground"
+              onClick={() => useStore.getState().moveInputImage(1, 0)}
+            >
+              <Icon name="replace" size="xs" />
+            </Button>
+          </Hint>
+        )}
         {touchDragPreview?.src &&
           createPortal(
             <div
@@ -1984,7 +2083,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             }
           >
             {/* 输入框 */}
-            {activeLook && !toCanvas && (
+            {activeLook && !toCanvas && !isVideoMode && (
               <LookCapsule
                 look={activeLook}
                 issue={lookCheck && !lookCheck.ok ? lookCheck : null}
@@ -2112,13 +2211,18 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             mode={inline ? <HomeTargetPicker /> : undefined}
             status={
               // 参考区展开时原因句已在参考图上方，输入框下不再重复一遍；批量双区没有折叠条，始终在下方展示。
-              gifNotice ||
+              videoNotice ||
+              (!isVideoMode && gifNotice) ||
               batchBlockingNotice ||
               sharedReferenceNotice ||
               (referenceNotice &&
                 (isBatchMode || !(referencesExpanded && inputImages.length > 0))) ? (
                 <span role="alert" className="text-xs leading-snug text-destructive">
-                  {gifNotice ?? batchBlockingNotice ?? sharedReferenceNotice ?? referenceNotice}
+                  {videoNotice ??
+                    (!isVideoMode ? gifNotice : null) ??
+                    batchBlockingNotice ??
+                    sharedReferenceNotice ??
+                    referenceNotice}
                 </span>
               ) : (
                 <>
@@ -2166,9 +2270,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             }
           >
             {creationMode === 'video' ? (
-              <CanvasVideoParams hasFirstFrame={false}>
-                <AgentExecutionSettings />
-              </CanvasVideoParams>
+              <CanvasVideoParams hasFirstFrame={inputImages.length > 0} />
             ) : creationMode === 'agent' ? (
               <AgentParamsChip />
             ) : (

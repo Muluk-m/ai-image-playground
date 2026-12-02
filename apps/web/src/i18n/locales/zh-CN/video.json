@@ -25,7 +25,8 @@
     "seconds": "{{seconds}} 秒"
   },
   "error": {
-    "noModel": "暂时没有可用的视频模型"
+    "noModel": "暂时没有可用的视频模型",
+    "submitFailed": "视频提交失败，请重试"
   },
   "aspect": {
     "followsFirstFrame": "随首帧"
@@ -125,5 +126,9 @@
   },
   "resolution": {
     "upscaled": "{{target}} 由 {{source}} 放大"
+  },
+  "home": {
+    "maxTwoFrames": "首页视频生成最多添加首帧、尾帧共 2 张参考图",
+    "swapFrames": "对调首尾帧"
   }
 }

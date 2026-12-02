@@ -539,9 +539,12 @@ export async function submitVideoRequest(input: VideoSubmitInput): Promise<strin
  * 只等到 completed 并交出输出元信息。视频字节不落 IndexedDB —— 播放由 <video>
  * 直接打 BFF 输出端点，这里拉一遍只会把 mp4 读进内存又丢掉。
  */
-export async function awaitQueueOutputs(requestId: string): Promise<ResultImageMeta[]> {
+export async function awaitQueueOutputs(
+  requestId: string,
+  onStatus?: CallApiOptions['onQueueStatus'],
+): Promise<ResultImageMeta[]> {
   const base = bffBaseUrl()
-  const inlined = await poll(base, requestId)
+  const inlined = await poll(base, requestId, onStatus)
   const meta = inlined ?? (await fetchResultMeta(base, requestId))
   if (!meta.images?.length) {
     throw new UserFacingError(i18next.t('queue.noOutput', { ns: 'lib' }))

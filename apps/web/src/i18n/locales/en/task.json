@@ -2,7 +2,8 @@
   "download": {
     "start": "Download started",
     "failed": "Download failed",
-    "export": "Export images"
+    "export": "Export images",
+    "video": "Download video"
   },
   "action": {
     "retryTask": "Retry task",
@@ -30,13 +31,17 @@
     "format": "Format",
     "moderation": "Moderation",
     "count": "Count",
-    "compression": "Compression"
+    "compression": "Compression",
+    "duration": "Duration",
+    "aspectRatio": "Aspect ratio",
+    "resolution": "Resolution"
   },
   "card": {
     "generating": "Generating...",
     "progress": "Generating {{percent}}%",
     "gifBadge": "GIF · {{count}}",
     "svgBadge": "Vector",
+    "videoBadge": "Video",
     "batchQueued": "Queued",
     "phase": {
       "queued": "Queued...",
@@ -81,6 +86,9 @@
     "copyReference": "Copy reference image",
     "loadingImage": "Loading image",
     "loadingOriginal": "Loading full image",
+    "videoPlaybackFailed": "Couldn't load video",
+    "videoReload": "Retry",
+    "videoLoading": "Loading video",
     "paramsSection": "Parameters",
     "source": "Source",
     "createdAt": "Created {{time}}",

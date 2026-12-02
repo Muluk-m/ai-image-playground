@@ -25,7 +25,8 @@
     "seconds": "{{seconds}}s"
   },
   "error": {
-    "noModel": "No video model is available right now"
+    "noModel": "No video model is available right now",
+    "submitFailed": "Couldn't submit video. Try again"
   },
   "aspect": {
     "followsFirstFrame": "Follows first frame"
@@ -125,5 +126,9 @@
   },
   "resolution": {
     "upscaled": "{{target}} upscaled from {{source}}"
+  },
+  "home": {
+    "maxTwoFrames": "Direct video accepts up to 2 images (first and last frame)",
+    "swapFrames": "Swap first & last frames"
   }
 }

@@ -1,11 +1,13 @@
-import { PROMPT_REWRITE_GUARD_PREFIX } from '@image-playground/shared'
-import type { InputImage, TaskParams, TaskRecord } from '../types'
+import { PROMPT_REWRITE_GUARD_PREFIX, type VideoDuration } from '@image-playground/shared'
+import type { InputImage, TaskParams, TaskRecord, TaskVideoMeta } from '../types'
 import { createBuiltinEdgeProfile, normalizeSettings } from './apiProfiles'
-import { getAppStorePort } from './appStorePort'
+import { applyVideoDraftToStore, getAppStorePort } from './appStorePort'
 import { scopedStorageName } from './authScope'
+import { getStoredChannels } from './channels/channelStore'
 import { getPublicChannels } from './channels/publicChannels'
 import { resolveMediaSource } from './cloudMedia'
 import { BASE_DB_NAME, hashDataUrl, openNamedDb } from './db'
+import { isHomeDirectVideoCompatible } from './taskVideo'
 
 /**
  * 复用一条平台记录所需的全部东西。作品页的卡片已经带着它们（见 `lib/cloudMirror`），
@@ -16,6 +18,7 @@ export interface CloudReuseSource {
   model: string
   prompt: string
   params: TaskParams
+  video?: TaskVideoMeta
   /** `aip-media:` 引用，像素仍在平台上。 */
   inputs: readonly string[]
   mask: string | null
@@ -29,6 +32,7 @@ export function cloudReuseSourceFromTask(task: TaskRecord): CloudReuseSource | n
     model: task.apiModel,
     prompt: task.prompt,
     params: task.params,
+    ...(task.video ? { video: task.video } : {}),
     inputs: task.inputImageIds,
     mask: task.maskImageId ?? null,
   }
@@ -41,12 +45,22 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
     signal.throwIfAborted()
     if (scope !== scopedStorageName(BASE_DB_NAME)) throw new Error('scope_changed')
   }
-  const channel = getPublicChannels().find(
-    (entry) =>
-      entry.kind === (source.provider === 'gemini' ? 'gemini-queue' : 'openai-queue') &&
-      entry.models.some((model) => model.id === source.model),
-  )
+  const expectedKind = source.provider === 'gemini' ? 'gemini-queue' : 'openai-queue'
+  // 视频模型在 `publicChannels` 里会被显式过滤掉，复用云端视频记录时必须查全量 `channelStore`。
+  const channel = source.video
+    ? getStoredChannels().find(
+        (entry) =>
+          entry.kind === expectedKind &&
+          entry.models.some((model) => model.id === source.model && model.media === 'video'),
+      )
+    : getPublicChannels().find(
+        (entry) =>
+          entry.kind === expectedKind && entry.models.some((model) => model.id === source.model),
+      )
   if (!channel) throw new Error('model_unavailable')
+  if (source.video && !isHomeDirectVideoCompatible(source.video, source.inputs.length)) {
+    throw new Error('mode_unsupported')
+  }
   const guard = `${PROMPT_REWRITE_GUARD_PREFIX}\n`
   // 平台投影已剥掉 guard、改由 `no_rewrite` 带着；早先镜像下来的卡提示词里可能还带着前缀。
   const guarded = source.prompt.startsWith(guard)
@@ -90,6 +104,21 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
   current()
   const storePort = getAppStorePort()
   const state = storePort.getState()
+  if (source.video) {
+    applyVideoDraftToStore({
+      model: source.model,
+      duration: source.video.durationSeconds as VideoDuration,
+      aspectRatio: source.video.aspectRatio,
+      resolution: source.video.resolution,
+      ...(source.video.voices?.length ? { voices: source.video.voices } : {}),
+    })
+    storePort.setState({ createTarget: 'video', batchSharedImages: [], batchZoneNotice: null })
+    // 先清遮罩再替换视频首尾帧，避免旧遮罩的 targetImageId 把尾帧强行排到第一位导致首尾颠倒。
+    state.setMaskDraft(null)
+    state.replaceInputImages(inputs, { prompt: source.prompt })
+    state.setAppMode('image')
+    return
+  }
   const settings = normalizeSettings(state.settings)
   const profile =
     settings.profiles.find(
@@ -102,7 +131,7 @@ export async function reuseCloudGeneration(source: CloudReuseSource, signal: Abo
     activeProfileId: profile.id,
   })
   state.setParams(params)
-  if (state.createTarget === 'batch') {
+  if (state.createTarget === 'batch' || state.createTarget === 'video') {
     storePort.setState({ createTarget: 'generate', batchSharedImages: [], batchZoneNotice: null })
   }
   // 条与提示词一起换：这句话按这条记录自己的参考图序号写成，分两步写会按旧条把它重排坏。

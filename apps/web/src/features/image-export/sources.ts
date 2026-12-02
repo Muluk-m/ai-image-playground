@@ -3,6 +3,7 @@ import { fetchImageDataUrl, queueOutputUrl } from '../../lib/channels/queueClien
 import { resolveMediaSource } from '../../lib/cloudMedia'
 import { loadImageOriginal } from '../../lib/imageSource'
 import { bffBaseUrl } from '../../lib/runtimeConfig'
+import { isVideoTask, taskVideoOutputUrl } from '../../lib/taskVideo'
 import type { TaskRecord } from '../../types'
 import type { AssetItem, StoredReferenceLoader } from '../agent/lib/assetItems'
 import type { CanvasDoc } from '../canvas/lib/canvasDoc'
@@ -18,8 +19,26 @@ export async function originalBlob(source: string, signal?: AbortSignal): Promis
   return response.blob()
 }
 export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] {
-  return tasks.flatMap((task) =>
-    (task.outputImages ?? []).map((ref, index) => ({
+  return tasks.flatMap((task): ExportSource[] => {
+    if (isVideoTask(task)) {
+      if (task.status !== 'done') return []
+      const url = taskVideoOutputUrl(task)
+      if (!url) return []
+      return [
+        {
+          id: `${task.id}:video`,
+          name: `video-${stamp(task.createdAt)}`,
+          media: 'video',
+          load: async (signal?: AbortSignal) => {
+            signal?.throwIfAborted()
+            const response = await authenticatedBffFetch(url, { signal })
+            if (!response.ok) throw new Error('Video unavailable')
+            return response.blob()
+          },
+        },
+      ]
+    }
+    return (task.outputImages ?? []).map((ref, index) => ({
       id: `${task.id}:${ref}`,
       name: `image-${stamp(task.createdAt)}${task.outputImages.length > 1 ? `-${index + 1}` : ''}`,
       media: 'image' as const,
@@ -29,8 +48,8 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
         if (!source) throw new Error('Original image unavailable')
         return originalBlob(source, signal)
       },
-    })),
-  )
+    }))
+  })
 }
 function stamp(time: number) {
   const date = new Date(time)

@@ -3,9 +3,12 @@ import { parseImageSize } from '@image-playground/shared'
 import type { TaskRecord } from '../types'
 import { clampRatio } from './masonry'
 import { parseRatio } from './size'
+import { isVideoTask } from './taskVideo'
 
 /** 作品页签的来源筛选。历史上没记来源的平台记录只出现在「全部」里。 */
 export type WorksFilter = 'all' | 'studio' | 'agent' | 'canvas'
+/** 作品页签的媒体类型筛选。 */
+export type WorksMediaFilter = 'all' | 'image' | 'video'
 export type WorkSource = 'studio' | 'agent' | 'canvas' | 'unknown'
 
 export type WorksCounts = Record<WorksFilter, number>
@@ -42,13 +45,26 @@ export function matchesWorksFilter(source: WorkSource, filter: WorksFilter): boo
   return filter === 'all' || source === filter
 }
 
+export function matchesWorksMediaFilter(
+  task: Pick<TaskRecord, 'mediaKind' | 'video'>,
+  mediaFilter: WorksMediaFilter,
+): boolean {
+  if (mediaFilter === 'all') return true
+  const video = isVideoTask(task)
+  return mediaFilter === 'video' ? video : !video
+}
+
 /**
- * 瀑布流里这张卡的高/宽。实测像素优先，其次请求的尺寸或 Gemini 比例；都没有就用默认比例。
+ * 瀑布流里这张卡的高/宽。实测像素优先，其次视频请求的画幅、请求的尺寸或 Gemini 比例；都没有就用默认比例。
  * 布局只认已知比例、不等图片加载：卡片不会在图片到达后跳位。
  */
 export function workRatio(task: TaskRecord): number {
   const measured = task.measuredSize ? parseImageSize(task.measuredSize) : null
   if (measured) return clampRatio(measured.height / measured.width)
+  if (task.video?.aspectRatio) {
+    const videoRatio = parseRatio(task.video.aspectRatio)
+    if (videoRatio) return clampRatio(videoRatio.height / videoRatio.width)
+  }
   const actual = task.actualParams?.size ? parseImageSize(task.actualParams.size) : null
   if (actual) return clampRatio(actual.height / actual.width)
   const requested = task.params.size ? parseImageSize(task.params.size) : null

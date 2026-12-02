@@ -148,7 +148,7 @@ async function resolveSourceVideo(
   // 归档跑在 completed 之前，所以完成任务的输出一定已经落到对象存储。
   if (!ref || ref.kind !== 'object' || !ref.mime.startsWith('video/'))
     return { reason: '源任务的这一条输出不是视频' }
-  return { ref: { object: ref.data, mime: ref.mime } }
+  return { ref: { object: ref.data, mime: ref.mime, ...(ref.store ? { store: ref.store } : {}) } }
 }
 
 export const submitRoutes = new Elysia()

@@ -19,6 +19,7 @@ import { activityFromRecord, showsGenerationTimer } from '../lib/generationActiv
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'
+import { downloadTaskVideo, hasTaskOutput, isVideoTask, taskVideoOutputUrl } from '../lib/taskVideo'
 import { workProjectId, workSource } from '../lib/works'
 import {
   editOutputImage,
@@ -31,6 +32,7 @@ import {
   useStore,
 } from '../store'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
+import { VideoPlayer } from './assistant-ui/elements/video-player'
 import { GenerationTerminalFace, generationTerminalPhase } from './generationTerminal'
 import { ModelLogo } from './ModelIdentity'
 import Overlay from './patterns/Overlay'
@@ -39,7 +41,7 @@ import { Icon } from './ui/icon'
 import { OverflowText } from './ui/overflowTitle'
 
 export default function DetailModal() {
-  const { t } = useTranslation(['task', 'common'])
+  const { t } = useTranslation(['task', 'common', 'video'])
   const tasks = useHistoryTasks()
   const detailTaskId = useStore((s) => s.detailTaskId)
   const setDetailTaskId = useStore((s) => s.setDetailTaskId)
@@ -132,7 +134,9 @@ export default function DetailModal() {
     }
   }, [task])
 
-  const currentOutputImageId = task?.outputImages?.[imageIndex] || ''
+  const videoTask = task ? isVideoTask(task) : false
+  const videoUrl = task && videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
+  const currentOutputImageId = videoTask ? '' : task?.outputImages?.[imageIndex] || ''
   const currentOutputPreviewSrc = currentOutputImageId
     ? outputPreviewSrcs[currentOutputImageId] || ''
     : ''
@@ -285,7 +289,15 @@ export default function DetailModal() {
     setDetailTaskId(null)
   }
 
+  const hasOutput = hasTaskOutput(task)
+
   const handleExport = () => {
+    if (videoTask) {
+      void downloadTaskVideo(task).then((ok) => {
+        if (!ok) showToast(t('download.failed'), 'error')
+      })
+      return
+    }
     const sources = taskExportSources([task])
     if (sources.length === 0) return
     openImageExport(sources)
@@ -521,7 +533,27 @@ export default function DetailModal() {
                 )}
               </>
             )}
-            {task.status === 'done' && outputLen === 0 && (
+            {task.status === 'done' && videoTask && videoUrl && (
+              <div className="flex w-full max-w-[calc(100%-2rem)] items-center justify-center">
+                <VideoPlayer
+                  src={videoUrl}
+                  label={task.prompt || t('card.videoBadge')}
+                  errorLabel={t('detail.videoPlaybackFailed')}
+                  retryLabel={t('detail.videoReload')}
+                  loadingLabel={t('detail.videoLoading')}
+                  aspectRatio={task.video?.aspectRatio?.replace(':', ' / ') ?? '16 / 9'}
+                />
+              </div>
+            )}
+            {task.status === 'done' && videoTask && !videoUrl && (
+              <div
+                data-empty-output=""
+                className="flex items-center justify-center text-muted-foreground"
+              >
+                <Icon name="video" size="lg" />
+              </div>
+            )}
+            {task.status === 'done' && !videoTask && outputLen === 0 && (
               <div
                 data-empty-output=""
                 className="flex items-center justify-center text-muted-foreground"
@@ -529,7 +561,7 @@ export default function DetailModal() {
                 <Icon name="image" size="lg" />
               </div>
             )}
-            {task.status === 'done' && outputLen > 0 && !outputDisplaySrc && (
+            {task.status === 'done' && !videoTask && outputLen > 0 && !outputDisplaySrc && (
               <div className="flex flex-col items-center gap-2 text-muted-foreground">
                 <Icon name="loading" size="lg" className="animate-spin text-primary" />
                 <span className="text-xs">{t('detail.loadingImage')}</span>
@@ -757,7 +789,7 @@ export default function DetailModal() {
                     )}
                   </div>
                   <div className="flex gap-2 flex-wrap">
-                    {allInputImageIds.map((imgId) => {
+                    {allInputImageIds.map((imgId, idx) => {
                       const isMaskTarget = imgId === maskTargetId
                       return (
                         <div key={imgId} className="relative group inline-block">
@@ -774,6 +806,11 @@ export default function DetailModal() {
                             {isMaskTarget && (
                               <span className="absolute left-1 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-label-sm leading-none text-primary-foreground font-semibold tracking-wider backdrop-blur-sm z-10 pointer-events-none">
                                 MASK
+                              </span>
+                            )}
+                            {videoTask && idx < 2 && (
+                              <span className="pointer-events-none absolute inset-x-1 bottom-1 z-10 rounded-sm bg-black/55 px-1 py-0.5 text-center text-label-sm leading-none text-white">
+                                {idx === 0 ? t('video:frameSlot.first') : t('video:frameSlot.last')}
                               </span>
                             )}
                           </div>
@@ -818,66 +855,88 @@ export default function DetailModal() {
                   </span>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-2 text-xs mb-4">
-                <div className="bg-card rounded-lg px-3 py-2">
-                  <span className="text-muted-foreground">{t('param.size')}</span>
-                  <br />
-                  <DetailParamValue
-                    task={task}
-                    paramKey="size"
-                    className="font-medium"
-                    actualParams={currentActualParams}
-                    measuredSize={measuredSizeOf(parseImageSize(currentImageSize ?? ''))}
-                  />
-                </div>
-                <div className="bg-card rounded-lg px-3 py-2">
-                  <span className="text-muted-foreground">{t('param.quality')}</span>
-                  <br />
-                  <DetailParamValue
-                    task={task}
-                    paramKey="quality"
-                    className="font-medium"
-                    actualParams={currentActualParams}
-                  />
-                </div>
-                <div className="bg-card rounded-lg px-3 py-2">
-                  <span className="text-muted-foreground">{t('param.format')}</span>
-                  <br />
-                  <DetailParamValue
-                    task={task}
-                    paramKey="output_format"
-                    className="font-medium"
-                    actualParams={currentActualParams}
-                  />
-                </div>
-                <div className="bg-card rounded-lg px-3 py-2">
-                  <span className="text-muted-foreground">{t('param.moderation')}</span>
-                  <br />
-                  <DetailParamValue
-                    task={task}
-                    paramKey="moderation"
-                    className="font-medium"
-                    actualParams={currentActualParams}
-                  />
-                </div>
-                <div className="bg-card rounded-lg px-3 py-2">
-                  <span className="text-muted-foreground">{t('param.count')}</span>
-                  <br />
-                  <DetailParamValue task={task} paramKey="n" className="font-medium" />
-                </div>
-                {task.params.output_compression != null && (
+              {videoTask && task.video ? (
+                <div className="grid grid-cols-2 gap-2 text-xs mb-4">
                   <div className="bg-card rounded-lg px-3 py-2">
-                    <span className="text-muted-foreground">{t('param.compression')}</span>
+                    <span className="text-muted-foreground">{t('param.duration')}</span>
+                    <br />
+                    <span className="font-medium font-mono">
+                      {t('video:shared.seconds', { seconds: task.video.durationSeconds })}
+                    </span>
+                  </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.aspectRatio')}</span>
+                    <br />
+                    <span className="font-medium font-mono">{task.video.aspectRatio}</span>
+                  </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.resolution')}</span>
+                    <br />
+                    <span className="font-medium font-mono">{task.video.resolution}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 text-xs mb-4">
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.size')}</span>
                     <br />
                     <DetailParamValue
                       task={task}
-                      paramKey="output_compression"
+                      paramKey="size"
+                      className="font-medium"
+                      actualParams={currentActualParams}
+                      measuredSize={measuredSizeOf(parseImageSize(currentImageSize ?? ''))}
+                    />
+                  </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.quality')}</span>
+                    <br />
+                    <DetailParamValue
+                      task={task}
+                      paramKey="quality"
                       className="font-medium"
                       actualParams={currentActualParams}
                     />
                   </div>
-                )}
-              </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.format')}</span>
+                    <br />
+                    <DetailParamValue
+                      task={task}
+                      paramKey="output_format"
+                      className="font-medium"
+                      actualParams={currentActualParams}
+                    />
+                  </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.moderation')}</span>
+                    <br />
+                    <DetailParamValue
+                      task={task}
+                      paramKey="moderation"
+                      className="font-medium"
+                      actualParams={currentActualParams}
+                    />
+                  </div>
+                  <div className="bg-card rounded-lg px-3 py-2">
+                    <span className="text-muted-foreground">{t('param.count')}</span>
+                    <br />
+                    <DetailParamValue task={task} paramKey="n" className="font-medium" />
+                  </div>
+                  {task.params.output_compression != null && (
+                    <div className="bg-card rounded-lg px-3 py-2">
+                      <span className="text-muted-foreground">{t('param.compression')}</span>
+                      <br />
+                      <DetailParamValue
+                        task={task}
+                        paramKey="output_compression"
+                        className="font-medium"
+                        actualParams={currentActualParams}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 时间 */}
               <div className="text-xs text-muted-foreground mb-4">
@@ -907,36 +966,38 @@ export default function DetailModal() {
                 <Icon name="reuse" />
                 {t('action.reuse')}
               </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={handleEdit}
-                disabled={!outputLen}
-                className="col-span-4 sm:flex-1"
-              >
-                <Icon name="edit" />
-                {t('action.editOutput')}
-              </Button>
+              {!videoTask && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleEdit}
+                  disabled={!outputLen}
+                  className="col-span-4 sm:flex-1"
+                >
+                  <Icon name="edit" />
+                  {t('action.editOutput')}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="secondary"
                 onClick={handleSendToCanvas}
-                disabled={!outputLen}
+                disabled={!hasOutput}
                 className="col-span-4 sm:flex-1"
               >
                 <Icon name="sendToCanvas" />
                 {t('action.sendToCanvas')}
               </Button>
               <div className="col-span-4 flex items-center justify-end gap-1 sm:contents">
-                {outputLen > 0 && (
+                {hasOutput && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
                     onClick={handleExport}
                     className="flex-1 text-muted-foreground hover:text-foreground sm:flex-none sm:w-9"
-                    title={t('download.export')}
-                    aria-label={t('download.export')}
+                    title={videoTask ? t('download.video') : t('download.export')}
+                    aria-label={videoTask ? t('download.video') : t('download.export')}
                   >
                     <Icon name="download" />
                   </Button>

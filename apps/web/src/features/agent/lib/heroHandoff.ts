@@ -72,6 +72,14 @@ export async function startCanvasFromComposer(
   // 新项目的对话输入框：服务端没收下（图太大、选区无效、网络断了…）时这句话连同参考图放回这里，
   // 与对话输入框里发失败同一个收场——错误卡说原因，草稿留着改完再发，不会凭空没了。
   const projectDraft = currentProjectDraft(useAgentStore.getState().conversationId)
+  if (mode === 'video') {
+    useStore.setState((state) => ({
+      projectCreationTargets: {
+        ...state.projectCreationTargets,
+        [projectDraft.key]: 'video',
+      },
+    }))
+  }
   let returnedId: string | undefined
   const result = await useAgentStore.getState().send(
     submission.text,

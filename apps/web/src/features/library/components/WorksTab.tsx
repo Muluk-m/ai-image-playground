@@ -30,10 +30,13 @@ import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
 import { isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
+import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
 import {
   matchesWorksFilter,
+  matchesWorksMediaFilter,
   type WorksFilter,
+  type WorksMediaFilter,
   workProjectId,
   workRatio,
   workSource,
@@ -51,6 +54,12 @@ const FILTER_LABEL = {
   agent: 'works.agent',
   canvas: 'works.canvas',
 } as const satisfies Record<WorksFilter, string>
+const MEDIA_FILTERS: readonly WorksMediaFilter[] = ['all', 'image', 'video']
+const MEDIA_FILTER_LABEL = {
+  all: 'works.mediaAll',
+  image: 'works.mediaImage',
+  video: 'works.mediaVideo',
+} as const satisfies Record<WorksMediaFilter, string>
 const SKELETON_RATIOS = [1.33, 1, 1.5, 0.75, 1.25, 1, 1.4, 0.8, 1.2, 1.33, 0.9, 1.1]
 
 function useCompact(): boolean {
@@ -84,22 +93,31 @@ export default function WorksTab({ search }: { search: string }) {
   const rows = useStore((s) => s.platformGenerations)
   const historyReady = useSyncExternalStore(subscribeHistoryReady, isHistoryReady, () => false)
   const [filter, setFilter] = useState<WorksFilter>('all')
+  const [mediaFilter, setMediaFilter] = useState<WorksMediaFilter>('all')
   const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
   const query = search.trim().toLowerCase()
 
   const ordered = useMemo(() => [...tasks].sort((a, b) => b.createdAt - a.createdAt), [tasks])
+  const mediaOrdered = useMemo(
+    () =>
+      mediaFilter === 'all'
+        ? ordered
+        : ordered.filter((task) => matchesWorksMediaFilter(task, mediaFilter)),
+    [ordered, mediaFilter],
+  )
   const visible = useMemo(
     () =>
-      ordered.filter(
+      mediaOrdered.filter(
         (task) =>
           matchesWorksFilter(workSource(task, rowsById), filter) && matchesSearch(task, query),
       ),
-    [ordered, rowsById, filter, query],
+    [mediaOrdered, rowsById, filter, query],
   )
-  // 搜索时只数读下来的；否则按服务端总数，加减本机新出的与刚删的。
+  // 搜索或按媒体类型筛选时按过滤后的列表数；否则按服务端总数，加减本机新出的与刚删的。
   const counts = useMemo(
-    () => worksCounts(ordered, rowsById, query ? null : cloud.snapshot),
-    [ordered, rowsById, query, cloud.snapshot],
+    () =>
+      worksCounts(mediaOrdered, rowsById, query || mediaFilter !== 'all' ? null : cloud.snapshot),
+    [mediaOrdered, rowsById, query, mediaFilter, cloud.snapshot],
   )
   const visibleIds = useMemo(() => visible.map((task) => task.id), [visible])
 
@@ -118,6 +136,15 @@ export default function WorksTab({ search }: { search: string }) {
           value={filter}
           onChange={setFilter}
           label={t('works.filterAria')}
+        />
+        <SegmentedTabs
+          tabs={MEDIA_FILTERS.map((one) => ({
+            value: one,
+            label: t(MEDIA_FILTER_LABEL[one]),
+          }))}
+          value={mediaFilter}
+          onChange={setMediaFilter}
+          label={t('works.mediaFilterAria')}
         />
         {cloud.failed && (
           <Button type="button" variant="outline" size="sm" onClick={cloud.reload}>
@@ -140,7 +167,7 @@ export default function WorksTab({ search }: { search: string }) {
         // 筛到的还没读到：继续往后读，直到有一张或读完。
         <LoadMoreSentinel loading={cloud.loading} onLoadMore={cloud.loadMore} />
       ) : (
-        <EmptyState title={t(query ? 'works.noMatch' : 'works.empty')} />
+        <EmptyState title={t(query || mediaFilter !== 'all' ? 'works.noMatch' : 'works.empty')} />
       )}
       <TaskBulkActions visibleTaskIds={visibleIds} placement="page" />
     </div>
@@ -345,8 +372,13 @@ const WorkTile = memo(function WorkTile({
 }: TileProps) {
   const { t } = useTranslation('library')
   const { t: tTask } = useTranslation('task')
+  const videoTask = isVideoTask(task)
+  const videoUrl = videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
+  const videoRef = useRef<HTMLVideoElement>(null)
   const format = task.params.output_format
-  const preview = useImagePreview(task.status === 'done' ? task.outputImages?.[0] : undefined)
+  const preview = useImagePreview(
+    !videoTask && task.status === 'done' ? task.outputImages?.[0] : undefined,
+  )
   const open = (event: ReactMouseEvent) => onOpen(task.id, event)
   const onKeyDown = (event: KeyboardEvent) => {
     // 卡里的按钮自己处理回车和空格；冒泡上来的不能被卡片截走。
@@ -372,7 +404,28 @@ const WorkTile = memo(function WorkTile({
       )}
       style={style}
     >
-      {preview ? (
+      {videoTask && videoUrl ? (
+        <video
+          ref={videoRef}
+          src={videoUrl}
+          muted
+          playsInline
+          loop
+          preload="metadata"
+          crossOrigin="use-credentials"
+          aria-label={task.prompt || tTask('card.videoBadge')}
+          className="size-full object-cover"
+          onMouseEnter={() => {
+            void videoRef.current?.play().catch(() => {})
+          }}
+          onMouseLeave={() => {
+            const el = videoRef.current
+            if (!el) return
+            el.pause()
+            el.currentTime = 0
+          }}
+        />
+      ) : preview ? (
         <WorkTileImage url={preview.url} imageId={task.outputImages[0] ?? ''} />
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground">
@@ -385,9 +438,17 @@ const WorkTile = memo(function WorkTile({
               className={task.cancelled ? undefined : 'text-destructive'}
             />
           ) : (
-            <Icon name="image" size="lg" />
+            <Icon name={videoTask ? 'video' : 'image'} size="lg" />
           )}
         </div>
+      )}
+      {videoTask && task.status === 'done' && (
+        <span className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-1 rounded-sm bg-black/55 px-1.5 py-0.5 font-mono text-label-sm text-white">
+          <Icon name="play" size="xs" />
+          {task.video
+            ? formatVideoDuration(task.video.actualDurationSeconds ?? task.video.durationSeconds)
+            : tTask('card.videoBadge')}
+        </span>
       )}
       {source === 'canvas' && (
         <span className="absolute bottom-1 right-1 rounded-sm bg-black/60 px-1.5 py-0.5 text-label-sm text-white">

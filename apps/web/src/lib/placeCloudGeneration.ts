@@ -2,10 +2,14 @@ import {
   type GenerationDetail,
   type GenerationImage,
   projectArtifactId,
+  type VideoDuration,
+  type VideoGenerationRecord,
 } from '@image-playground/shared'
 import { getAppStorePort, getCanvasWorkspaceProvider } from './appStorePort'
 import { accountScope } from './authScope'
 import { promptFromGeneration } from './platformGenerations'
+import { bffBaseUrl } from './runtimeConfig'
+import { captureTaskVideoPoster, fallbackVideoPoster } from './taskVideo'
 
 /** Explicit history placement targets the project selected at the click, never a later project. */
 export async function placeCloudGeneration(
@@ -23,6 +27,24 @@ export async function placeCloudGeneration(
     canvasProvider.currentWorkspace() === workspace &&
     canvasProvider.currentProjectId() === projectId
   const artifactId = image.artifactId ?? projectArtifactId(detail.id, image.index)
+  const isVideo = image.contentType.startsWith('video/') || Boolean(detail.parameters.video)
+  const videoReq = detail.parameters.video
+  const prompt = promptFromGeneration(detail)
+  const videoGeneration: VideoGenerationRecord | undefined =
+    isVideo && videoReq
+      ? {
+          model: detail.model,
+          duration: videoReq.duration_seconds as VideoDuration,
+          aspectRatio: videoReq.aspect_ratio,
+          resolution: videoReq.resolution,
+          ...(videoReq.voices?.length ? { voices: [...videoReq.voices] } : {}),
+        }
+      : undefined
+  const dataUrl = isVideo
+    ? ((await captureTaskVideoPoster(
+        `${bffBaseUrl()}/api/media/${encodeURIComponent(image.mediaId)}/content`,
+      )) ?? fallbackVideoPoster(videoReq?.aspect_ratio))
+    : `aip-media:${image.mediaId}`
   await workspace.ready
   if (!isCurrent()) return
   if (workspace.getSnapshot().loadFailed) throw new Error('project_unavailable')
@@ -31,8 +53,19 @@ export async function placeCloudGeneration(
       {
         artifactId,
         taskId: detail.id,
-        name: promptFromGeneration(detail),
-        dataUrl: `aip-media:${image.mediaId}`,
+        name: prompt,
+        dataUrl,
+        ...(isVideo
+          ? {
+              prompt,
+              video: {
+                mediaId: image.mediaId,
+                taskId: detail.id,
+                outputIndex: image.index,
+                ...(videoGeneration ? { generation: videoGeneration } : {}),
+              },
+            }
+          : {}),
       },
     ],
     { isCurrent },

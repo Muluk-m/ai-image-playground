@@ -60,6 +60,7 @@ import { referenceAdmission, referenceRefusalMessage } from '../lib/referenceDra
 import { batchAttempts } from '../lib/setHistory'
 import { watchSubmissionContext } from '../lib/submissionContext'
 import { noteUserSubmittedTasks } from '../lib/submittedTaskAttention'
+import { isVideoTask } from '../lib/taskVideo'
 import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
 import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
 import { clearPendingPersistedMaskDraft, getPendingPersistedMaskDraft } from './persistence'
@@ -78,6 +79,7 @@ import {
   markInterruptedOpenAIRunningTasks,
 } from './taskProfile'
 import type { PreparedSubmission, PreparedSubmissionOptions } from './types'
+import { resumeVideoTask } from './videoGeneration'
 
 /** 迁移写入失败不能挡住后面的平台任务恢复。 */
 async function persistTaskMigration(tasks: readonly TaskRecord[]): Promise<void> {
@@ -897,6 +899,10 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
   if (activeGenerationTaskIds.has(task.id)) return
   activeGenerationTaskIds.add(task.id)
   try {
+    if (isVideoTask(task)) {
+      await resumeVideoTask(task)
+      return
+    }
     const { settings } = useStore.getState()
     const taskProfile = getTaskApiProfile(settings, task)
     if (!taskProfile && task.apiProfileId) {
