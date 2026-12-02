@@ -2,8 +2,9 @@
 
 After `auth status` is ready and `capabilities` succeeds, briefly tell the user the
 connection is ready. List all models returned by this account's current
-`capabilities`: show their labels and mark `default_model`. Use IDs when labels
-are missing or ambiguous. For each model, mention what it can output beyond regular
+`capabilities`: show their labels and mark `default_model`, and if `video_models` is
+non-empty also list available video models and mark `default_video_model`. Use IDs when labels
+are missing or ambiguous. For each image model, mention what it can output beyond regular
 images, from its `output_formats` (for example "can also make animated GIFs and SVG
 vectors directly"). Do not hard-code a model catalog, invent strengths that the
 response does not show, or include prices unless asked. Reuse the capabilities
@@ -19,6 +20,7 @@ Show the invocation appropriate to the host where the Skill was installed:
 | WorkBuddy | In a new task, type `/muv` and select `muvloom` / 幕芽 | `/muv 用这张商品照片制作一套电商图` |
 | 豆包工作 | In a new work task, type `/muv`, or `/` / `@` and search for muv, 幕芽 or muvloom | `/muv 用这张商品照片制作一套电商图` |
 | Any host, when a model lists `gif` | Ask for an animation by name | `用幕芽做一个小猫挥手的 GIF 动图` |
+| Any host, when `video_models` is non-empty | Ask for a video clip by name | `用幕芽生成一段 5 秒的视频` |
 | Other hosts | Type `/muv` (or the host's equivalent slash) to find 幕芽; natural language also works | `用幕芽生成一张小猫表情包` |
 
 Also explain that natural-language requests using 幕芽, muya or muvloom can select
@@ -28,8 +30,8 @@ invocation is not visible yet, refresh the host's skill list or reopen the
 session; natural-language requests remain usable. Do not invent a slash alias
 that the host has not registered.
 
-If setup was part of an image request, give this brief introduction and continue
-that request (1–3 images generate directly; 4+ image e-commerce sets present a
+If setup was part of an image or video request, give this brief introduction and continue
+that request (1–3 images or a single video generate directly; 4+ image e-commerce sets present a
 shot plan and zero-cost `images validate` credit estimate first, and every result
 syncs to **Assets → Works / 资产 → 作品** on the Muvloom web workbench).
 Installation-only setup ends here without a sample generation.
