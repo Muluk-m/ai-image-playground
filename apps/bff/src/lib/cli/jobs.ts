@@ -1,9 +1,20 @@
-import { resolvedTaskArchivePayload, taskHasArchivePayloadSql } from '@image-playground/db'
-import { type CliJobStatus, projectCliJobStatus, type TaskStatus } from '@image-playground/shared'
-import { and, desc, eq, inArray, isNull, lt, not, or, type SQL } from 'drizzle-orm'
+import {
+  resolvedTaskArchivePayload,
+  resolvedTaskResultPayload,
+  taskHasArchivePayloadSql,
+} from '@image-playground/db'
+import {
+  type CliJobStatus,
+  projectCliJobStatus,
+  type TaskStatus,
+  VIDEO_MODEL_SUPPORT,
+} from '@image-playground/shared'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, not, or, type SQL } from 'drizzle-orm'
 import { db, schema } from '../../db/client'
 import { cancelTasks, readTaskPayloads } from '../../modules/execution'
 import { loadMeteringPort } from '../billing-ports'
+import { extractMeta, resolveImageBytesRef } from '../extractImages'
+import { asQueueProvider } from '../queueProvider'
 import { taskProgressPhase } from '../task-progress'
 import { cancelUpstreamOfCancelledTasks } from '../upstream-cancel'
 import { CliRequestError } from './envelope'
@@ -27,14 +38,19 @@ const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   object_storage_error: 'The result could not be saved; credits were refunded',
   unknown: 'The job failed; credits were refunded',
 }
+const VIDEO_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
+  upstream_error: 'The model failed to generate this video; credits were refunded',
+  upstream_no_image: 'The model returned no video; credits were refunded',
+}
 export const JOB_LIST_MAX = 50
 
 export type { CliJobStatus }
 
 export interface CliArtifactRef {
   readonly artifact_id: string
-  readonly media_id: string
+  readonly media_id?: string
   readonly content_type: string
+  readonly duration_seconds?: number
 }
 
 export interface CliJob {
@@ -55,6 +71,7 @@ export interface CliJob {
 const jobBaseColumns = {
   id: schema.tasks.id,
   status: schema.tasks.status,
+  provider: schema.tasks.provider,
   model: schema.tasks.model,
   client_request_id: schema.tasks.client_request_id,
   upstream_task_ids: schema.tasks.upstream_task_ids,
@@ -69,14 +86,17 @@ const jobBaseColumns = {
 const jobColumns = {
   ...jobBaseColumns,
   archive_payload: resolvedTaskArchivePayload,
+  result_payload: resolvedTaskResultPayload,
 } as const
 
 type JobRow = {
   id: string
   status: TaskStatus
+  provider: string
   model: string
   client_request_id: string | null
   archive_payload: unknown
+  result_payload: unknown
   upstream_task_ids: string[] | null
   lease_expires_at: number | null
   submitted_at: number
@@ -145,12 +165,60 @@ async function toJobs(rows: readonly JobRow[], userId: string): Promise<CliJob[]
           .catch(() => null)
       : null,
   ])
-  const artifactsByTask = new Map<string, typeof artifacts>()
-  for (const row of artifacts)
-    artifactsByTask.set(row.taskId, [...(artifactsByTask.get(row.taskId) ?? []), row])
+  const artifactsByTask = new Map<string, CliArtifactRef[]>()
+  for (const row of artifacts) {
+    const list = artifactsByTask.get(row.taskId) ?? []
+    list.push({
+      artifact_id: artifactId(row.taskId, row.position),
+      media_id: row.mediaId,
+      content_type: row.contentType,
+    })
+    artifactsByTask.set(row.taskId, list)
+  }
+  // 视频任务不进 generation_images，成片留在队列对象存储；补齐 result_payload 里的 video/* 产物。
+  const unarchivedSucceeded = rows.filter(
+    (row) => row.status === 'completed' && !artifactsByTask.has(row.id) && row.result_payload,
+  )
+  if (unarchivedSucceeded.length) {
+    const deletedRows = await db
+      .select({ id: schema.generation_records.id })
+      .from(schema.generation_records)
+      .where(
+        and(
+          inArray(
+            schema.generation_records.id,
+            unarchivedSucceeded.map((row) => row.id),
+          ),
+          eq(schema.generation_records.user_id, userId),
+          isNotNull(schema.generation_records.deleted_at),
+        ),
+      )
+    const deletedIds = new Set(deletedRows.map((row) => row.id))
+    for (const row of unarchivedSucceeded) {
+      if (deletedIds.has(row.id)) continue
+      const provider = asQueueProvider(row.provider)
+      if (!provider) continue
+      const extracted = extractMeta(provider, row.result_payload).images
+      const videoArtifacts: CliArtifactRef[] = []
+      for (const image of extracted) {
+        const ref = resolveImageBytesRef(provider, row.result_payload, image.index)
+        if (!ref || ref.kind !== 'object' || !ref.mime.startsWith('video/')) continue
+        videoArtifacts.push({
+          artifact_id: artifactId(row.id, image.index),
+          content_type: ref.mime,
+          ...(image.duration_seconds === undefined
+            ? {}
+            : { duration_seconds: image.duration_seconds }),
+        })
+      }
+      if (videoArtifacts.length) artifactsByTask.set(row.id, videoArtifacts)
+    }
+  }
   return rows.map((row) => {
     const status = statusOf(row)
     const isTerminal = status === 'succeeded' || status === 'failed' || status === 'canceled'
+    const isVideo = Object.prototype.hasOwnProperty.call(VIDEO_MODEL_SUPPORT, row.model)
+    const errorKey = row.error_type ?? 'unknown'
     return {
       job_id: row.id,
       status,
@@ -165,11 +233,7 @@ async function toJobs(rows: readonly JobRow[], userId: string): Promise<CliJob[]
         : { next_poll_after_seconds: POLL_AFTER_SECONDS }),
       ...(status === 'succeeded'
         ? {
-            artifacts: (artifactsByTask.get(row.id) ?? []).map((one) => ({
-              artifact_id: artifactId(row.id, one.position),
-              media_id: one.mediaId,
-              content_type: one.contentType,
-            })),
+            artifacts: artifactsByTask.get(row.id) ?? [],
           }
         : {}),
       ...(status === 'failed'
@@ -179,7 +243,10 @@ async function toJobs(rows: readonly JobRow[], userId: string): Promise<CliJob[]
                 row.error_type === 'plan_required'
                   ? 'PLAN_REQUIRED'
                   : (row.error_type ?? 'unknown'),
-              message: FAILURE_MESSAGES[row.error_type ?? 'unknown'] ?? FAILURE_MESSAGES.unknown!,
+              message:
+                (isVideo ? VIDEO_FAILURE_MESSAGES[errorKey] : undefined) ??
+                FAILURE_MESSAGES[errorKey] ??
+                FAILURE_MESSAGES.unknown!,
             },
           }
         : {}),
@@ -254,7 +321,11 @@ export async function cancelJob(userId: string, jobId: string): Promise<CliJob> 
     const [locked] = await tx.select(jobBaseColumns).from(schema.tasks).where(access).for('update')
     if (!locked) throw new CliRequestError('NOT_FOUND')
     const payload = (await readTaskPayloads(tx, [locked.id])).get(locked.id)
-    const row = { ...locked, archive_payload: payload?.archive_payload ?? null }
+    const row = {
+      ...locked,
+      archive_payload: payload?.archive_payload ?? null,
+      result_payload: payload?.result_payload ?? null,
+    }
     if (row.status === 'cancelled') return []
     if (!['queued', 'in_progress'].includes(row.status) || row.archive_payload)
       throw new CliRequestError('JOB_NOT_CANCELLABLE', {

@@ -380,11 +380,76 @@ func writeCapabilities(b *strings.Builder, value any) {
 			fmt.Fprintf(b, "  svg (--output-format svg): %s\n", credits(svg.get("price")))
 		}
 	}
+	if videoModels, _ := o.get("video_models").([]any); len(videoModels) > 0 {
+		fmt.Fprintf(b, "\ndefault_video_model: %s\n", scalar(o.get("default_video_model")))
+		for _, item := range videoModels {
+			model, _ := item.(object)
+			header := scalar(model.get("id"))
+			if label := model.get("label"); label != nil {
+				header += "  " + scalar(label)
+			}
+			if model.get("default") == true {
+				header += "  (default)"
+			}
+			b.WriteString("\n" + header + "\n")
+			line := func(key string, text string) {
+				if text != "" {
+					fmt.Fprintf(b, "  %s: %s\n", key, text)
+				}
+			}
+			durations := join(model.get("durations"))
+			if def := model.get("default_duration_seconds"); durations != "" && def != nil {
+				durations += "s (default " + scalar(def) + "s)"
+			}
+			line("durations", durations)
+			if byRes, ok := model.get("durations_by_resolution").(object); ok && len(byRes) > 0 {
+				parts := make([]string, 0, len(byRes))
+				for _, f := range byRes {
+					parts = append(parts, f.key+"="+join(f.value)+"s")
+				}
+				line("durations_by_resolution", strings.Join(parts, ", "))
+			}
+			ratios := join(model.get("aspect_ratios"))
+			if def := model.get("default_aspect_ratio"); ratios != "" && def != nil {
+				ratios += " (default " + scalar(def) + ")"
+			}
+			line("aspect_ratios", ratios)
+			resolutions := join(model.get("resolutions"))
+			if def := model.get("default_resolution"); resolutions != "" && def != nil {
+				resolutions += " (default " + scalar(def) + ")"
+			}
+			line("resolutions", resolutions)
+			var inputs []string
+			if model.get("first_frame") == true {
+				inputs = append(inputs, "first_frame")
+			}
+			if model.get("last_frame") == true {
+				inputs = append(inputs, "last_frame")
+			}
+			if refs := model.get("max_reference_images"); refs != nil && scalar(refs) != "0" {
+				inputs = append(inputs, "refs(max "+scalar(refs)+")")
+			}
+			if len(inputs) > 0 {
+				line("inputs", strings.Join(inputs, ", "))
+			}
+			if perSec, ok := model.get("credits_per_second").(object); ok && len(perSec) > 0 {
+				parts := make([]string, 0, len(perSec))
+				for _, f := range perSec {
+					parts = append(parts, f.key+"="+scalar(f.value)+"/s")
+				}
+				line("credits_per_second", strings.Join(parts, ", "))
+			}
+			line("price", credits(model.get("price")))
+			if seconds := model.get("typical_duration_seconds"); seconds != nil {
+				line("typical_duration_seconds", scalar(seconds))
+			}
+		}
+	}
 	if limits, ok := o.get("limits").(object); ok {
 		b.WriteString("\nlimits:\n")
 		writeValue(b, limits, "  ")
 	}
-	b.WriteString("\nPrices are base estimates; `muvloom images validate` quotes an exact request. `--json` lists every field.\n")
+	b.WriteString("\nPrices are base estimates; `muvloom images validate` and `muvloom videos validate` quote an exact request. `--json` lists every field.\n")
 }
 
 func join(value any) string {

@@ -33,7 +33,7 @@ const globalFlagsHelp = commandFlagsHelp + "  -v, --version   Print the CLI vers
 
 func mainHelp() string {
 	var b strings.Builder
-	b.WriteString("muvloom: generate images with Muvloom (幕芽) from the command line\n\n")
+	b.WriteString("muvloom: generate images and videos with Muvloom (幕芽) from the command line\n\n")
 	b.WriteString("USAGE\n  muvloom <command> [flags]\n")
 	width := 0
 	for _, section := range commandList {
@@ -90,6 +90,7 @@ func groupHelp(name string, subs []command) string {
 var placeholders = map[string]string{
 	"prompt": "TEXT", "prompt-file": "FILE", "model": "ID", "aspect-ratio": "RATIO",
 	"image-size": "SIZE", "quality": "LEVEL", "ref": "FILE|MEDIA_ID", "max-credits": "N",
+	"duration": "SECONDS", "resolution": "RES", "first-frame": "FILE|MEDIA_ID", "last-frame": "FILE|MEDIA_ID",
 	"output-format": "gif|svg", "frames": "N", "frame-duration-ms": "MS", "frame-size": "WxH",
 	"idempotency-key": "KEY", "wait": "SECONDS", "download": "DIR", "limit": "N", "cursor": "ID",
 	"timeout": "SECONDS", "output": "DIR", "artifacts download:output": "PATH", "media download:output": "PATH", "origin": "URL", "host": "auto|claude-code|codex|workbuddy|cursor|windsurf|cline|openclaw|generic", "scope": "user|project", "auto": "on|off",
@@ -111,6 +112,13 @@ var examples = map[string][]string{
 	"images validate": {
 		`muvloom images validate --prompt "a poster" --image-size 4K`,
 	},
+	"videos create": {
+		`muvloom videos create --prompt "a cat walking along a sunny windowsill" --duration 5 --aspect-ratio 16:9 --resolution 720p --download ./out`,
+		`muvloom videos create --prompt "slow cinematic camera push-in" --first-frame ./frame.png --duration 5 --download ./out`,
+	},
+	"videos validate": {
+		`muvloom videos validate --prompt "a sunset timelapse" --duration 8 --resolution 1080p`,
+	},
 	"jobs wait":          {"muvloom jobs wait JOB_ID --timeout 300"},
 	"jobs list":          {"muvloom jobs list --idempotency-key KEY   # find a job whose submit response was lost"},
 	"artifacts download": {"muvloom artifacts download ARTIFACT_ID --output ./out/cat"},
@@ -126,6 +134,8 @@ var notes = map[string]string{
 	"images create": "Models, sizes, output formats and their limits: muvloom capabilities.\n" +
 		"A GIF or SVG takes no --ref, --aspect-ratio, --image-size or --quality.",
 	"images validate": "Same flags as images create. Creates nothing and charges nothing.",
+	"videos create":   "Video models, durations, resolutions, aspect ratios and frame limits: muvloom capabilities.",
+	"videos validate": "Same flags as videos create. Creates nothing and charges nothing.",
 	"auth login": "Opens the approval page in the system default browser and waits. Run it again after a timeout: it resumes the same sign-in. In a remote or cloud host with no browser control, set MUVLOOM_NO_BROWSER=1 and use --no-wait, then give the user verification_uri_complete to open in their default browser.\n" +
 		"Do not launch a specific browser such as Chrome.",
 	"setup":         "Installs the Skill (--host auto by default; pass --host none to skip), connects your Muvloom account (opening the system default browser if needed), reads live capabilities, and runs a zero-cost `images validate` smoke check.",

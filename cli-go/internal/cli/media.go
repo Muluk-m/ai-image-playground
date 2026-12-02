@@ -200,8 +200,8 @@ func (a *App) downloadTo(ctx context.Context, c *client.HTTPClient, path, target
 		return download{}, err
 	}
 	if filepath.Ext(target) == "" {
-		if exts, _ := mime.ExtensionsByType(signed.ContentType); len(exts) > 0 {
-			target += preferredExt(signed.ContentType, exts)
+		if ext := extensionForContentType(signed.ContentType); ext != "" {
+			target += ext
 		}
 	}
 	if err := a.checkStorageURL(signed.DownloadURL); err != nil {
@@ -253,8 +253,12 @@ func (a *App) checkStorageURL(raw string) error {
 	return fail("INVALID_RESPONSE", "Refusing to transfer files over a non-https storage URL")
 }
 
-func preferredExt(contentType string, exts []string) string {
-	switch contentType {
+func extensionForContentType(contentType string) string {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.ToLower(strings.TrimSpace(contentType))
+	}
+	switch mediaType {
 	case "image/jpeg":
 		return ".jpg"
 	case "image/png":
@@ -265,8 +269,13 @@ func preferredExt(contentType string, exts []string) string {
 		return ".gif"
 	case "image/svg+xml":
 		return ".svg"
+	case "video/mp4":
+		return ".mp4"
 	}
-	return exts[0]
+	if exts, _ := mime.ExtensionsByType(contentType); len(exts) > 0 {
+		return exts[0]
+	}
+	return ""
 }
 
 func fileExists(target string) *Failure {
