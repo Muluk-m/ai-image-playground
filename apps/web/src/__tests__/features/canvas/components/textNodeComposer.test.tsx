@@ -21,7 +21,7 @@ afterEach(() => {
 })
 
 it('shows readable model names and OpenAI logos while submitting the selected opaque id', async () => {
-  const models = ['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra'].map((model) => ({
+  const models = ['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6-astra'].map((model) => ({
     id: `upstream-gateway::${model}`,
     model,
     label: model,
@@ -47,6 +47,7 @@ it('shows readable model names and OpenAI logos while submitting the selected op
   expect(options.map((option) => option.textContent)).toEqual([
     'GPT-6 Luna',
     'GPT-6.1 Sol',
+    'GPT-6.2 Sol',
     'GPT-6 Astra',
   ])
   for (const option of options) {
@@ -55,10 +56,10 @@ it('shows readable model names and OpenAI logos while submitting the selected op
     expect(option.textContent).not.toContain('网关')
     expect(option.getAttribute('aria-label')).toBe(option.textContent)
   }
-  await act(async () => options[1]!.click())
-  expect(trigger.textContent).toBe('GPT-6.1 Sol')
+  await act(async () => options[2]!.click())
+  expect(trigger.textContent).toBe('GPT-6.2 Sol')
   act(() => host.querySelector<HTMLButtonElement>('button[aria-label="生成文本"]')!.click())
-  expect(submit).toHaveBeenCalledWith(models[1]!.id)
+  expect(submit).toHaveBeenCalledWith(models[2]!.id)
 })
 
 it('preserves a configured model label instead of replacing it with the model id', async () => {
