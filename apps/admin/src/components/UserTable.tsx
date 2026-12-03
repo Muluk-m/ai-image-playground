@@ -124,7 +124,8 @@ export function RegistrationOrigin({
   )
 }
 
-function SummaryValue({ summary }: { summary: PrivateAdminUserSummary | undefined }) {
+export function SummaryValue({ summary }: { summary: PrivateAdminUserSummary | undefined }) {
+  const showSecondary = summary === undefined || Boolean(summary.secondary || summary.badge)
   return (
     <span className="block min-w-0 text-right">
       <span
@@ -134,13 +135,15 @@ function SummaryValue({ summary }: { summary: PrivateAdminUserSummary | undefine
       >
         {summary?.primary ?? '…'}
       </span>
-      <span
-        className="mt-0.5 flex min-w-0 items-center justify-end gap-1 text-[10px] text-muted-foreground"
-        style={summary?.accent ? { color: summary.accent } : undefined}
-      >
-        {summary?.badge}
-        <span className="truncate">{summary?.secondary ?? '读取中'}</span>
-      </span>
+      {showSecondary ? (
+        <span
+          className="mt-0.5 flex min-w-0 items-center justify-end gap-1 text-[10px] text-muted-foreground"
+          style={summary?.accent ? { color: summary.accent } : undefined}
+        >
+          {summary?.badge}
+          <span className="truncate">{summary?.secondary ?? '读取中'}</span>
+        </span>
+      ) : null}
     </span>
   )
 }
