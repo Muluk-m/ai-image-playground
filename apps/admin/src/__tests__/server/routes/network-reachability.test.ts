@@ -187,6 +187,27 @@ describe('Admin /api/ops/reachability routes', () => {
     ).toBe(true)
   })
 
+  it('normalizes stale running history rows to failed on read', async () => {
+    await writer.db.delete(writer.schema.network_reachability_checks)
+    const now = Date.now()
+    await writer.db.insert(writer.schema.network_reachability_checks).values({
+      id: 'zombie-running',
+      trigger: 'schedule',
+      schedule_slot: '2026-12-01',
+      status: 'running',
+      started_at: now - 20 * 60_000,
+    })
+    const cookie = await login()
+    const response = await app.handle(
+      new Request('http://localhost/api/ops/reachability', { headers: { cookie } }),
+    )
+    expect(response.status).toBe(200)
+    const data = (await response.json()) as ReachabilityOverview
+    expect(data.running).toBe(false)
+    expect(data.history[0]?.status).toBe('failed')
+    expect(data.history[0]?.error).toBe('检查中途中断（进程重启或发布）')
+  })
+
   it('forwards settings update and manual run to BFF with internal token and operator header', async () => {
     const cookie = await login()
     const put = await app.handle(

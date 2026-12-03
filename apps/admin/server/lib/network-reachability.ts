@@ -58,15 +58,18 @@ interface ProjectedCheckRow {
   alert_delivery: ReachabilityAlertDelivery | null
 }
 
-function toCheck(row: ProjectedCheckRow): ReachabilityCheck {
+function toCheck(row: ProjectedCheckRow, now: number): ReachabilityCheck {
+  // 进程异常退出后尚未被下次巡检回收的过期 running 记录，在展示层直接收敛为失败，避免界面永久卡在「进行中」。
+  const staleRunning =
+    row.status === 'running' && now - row.started_at >= REACHABILITY_THRESHOLDS.RUNNING_STALE_MS
   return {
     id: row.id,
     trigger: row.trigger,
-    status: row.status,
+    status: staleRunning ? 'failed' : row.status,
     started_at: row.started_at,
     finished_at: row.finished_at,
     operator_id: row.operator_id,
-    error: row.error,
+    error: staleRunning ? '检查中途中断（进程重启或发布）' : row.error,
     results: Array.isArray(row.results) ? row.results : null,
     alerts: Array.isArray(row.alerts) ? row.alerts : null,
     alert_delivery: row.alert_delivery,
@@ -141,8 +144,8 @@ export async function readReachabilityOverview(now = Date.now()): Promise<Reacha
   )
   return {
     settings,
-    latest: latestRows[0] ? toCheck(latestRows[0]) : null,
-    history: historyRows.map(toCheck),
+    latest: latestRows[0] ? toCheck(latestRows[0], now) : null,
+    history: historyRows.map((entry) => toCheck(entry, now)),
     running,
     next_scheduled_at: settings.enabled
       ? nextReachabilitySchedule(now, lastScheduled[0]?.slot ?? null)

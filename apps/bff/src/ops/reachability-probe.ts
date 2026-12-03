@@ -198,12 +198,18 @@ export function createGlobalpingProber(options: ReachabilityProbeOptions = {}) {
       if (!measurement || typeof measurement !== 'object') {
         throw new GlobalpingError('探测服务返回格式异常')
       }
-      if (measurement.status !== 'in-progress') {
+      if (measurement.status === 'finished') {
+        if (!Array.isArray(measurement.results)) {
+          throw new GlobalpingError('探测服务返回格式异常')
+        }
         // 探针自身断线（offline）或未完成（in-progress）不代表目标不可达，剔除出样本。
-        const valid = (measurement.results ?? []).filter(
+        const valid = measurement.results.filter(
           (entry) => entry.result?.status !== 'offline' && entry.result?.status !== 'in-progress',
         )
         return { id, probes: valid.map(probeFromGlobalping) }
+      }
+      if (measurement.status !== 'in-progress') {
+        throw new GlobalpingError('探测服务测量失败')
       }
       if (now() >= deadline) throw new GlobalpingError('单次探测等待超时')
     }

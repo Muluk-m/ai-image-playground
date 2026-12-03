@@ -4,6 +4,7 @@ import {
   DEFAULT_REACHABILITY_SETTINGS,
   EMPTY_REACHABILITY_ALERT_STATE,
   REACHABILITY_THRESHOLDS,
+  type ReachabilityAlertDelivery,
   type ReachabilityAlertState,
   type ReachabilitySettings,
   type ReachabilityTarget,
@@ -31,8 +32,42 @@ const settingsTable = schema.network_reachability_settings
 const SETTINGS_ID = 1
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
 const ERROR_MAX_LENGTH = 300
-/** 单次检查的整体时限，短于 RUNNING_STALE_MS，避免超时的旧检查与接替的新检查并发竞争。 */
+/** 单次检查的整体时限，短于 RUNNING_STALE_MS，为告警发送与落库留足安全余量。 */
 const RUN_TIMEOUT_MS = REACHABILITY_THRESHOLDS.RUNNING_STALE_MS - 60_000
+/** 告警发送超时上限；小于租约余量，确保发送期间不会被另一进程按过期回收。 */
+const ALERT_SEND_TIMEOUT_MS = 15_000
+const LEASE_HEADROOM_MS = 30_000
+
+const manualControllers = new Set<AbortController>()
+const manualInFlight = new Set<Promise<unknown>>()
+
+/** BFF 优雅退出时调用：中止所有在途手动检查并等待其把运行中记录收敛为失败。 */
+export async function stopManualReachabilityChecks(): Promise<void> {
+  for (const controller of manualControllers) controller.abort()
+  await Promise.allSettled([...manualInFlight])
+}
+
+/** 仅允许公网全球单播 IPv6（2000::/3，排除 2001:db8::/32 文档保留段），拒绝回环、链路本地、ULA 等不可公网探测地址。 */
+export function isPublicIpv6(address: string): boolean {
+  if (!isIPv6(address)) return false
+  // 排除带 IPv4 尾部的混合写法（如 ::ffff:127.0.0.1）与 zone index。
+  if (address.includes('.') || address.includes('%')) return false
+  const parts = address.split('::')
+  if (parts.length > 2) return false
+  const head = parts[0] ? parts[0].split(':') : []
+  const tail = parts[1] ? parts[1].split(':') : []
+  const missing = 8 - head.length - tail.length
+  if (parts.length === 1 ? head.length !== 8 : missing < 1) return false
+  const groups = [...head, ...Array<string>(parts.length === 2 ? missing : 0).fill('0'), ...tail]
+  const first = Number.parseInt(groups[0]!, 16)
+  const second = Number.parseInt(groups[1]!, 16)
+  if (!Number.isFinite(first) || !Number.isFinite(second)) return false
+  // Global Unicast: 2000::/3 (0x2000..0x3fff)
+  if (first < 0x2000 || first > 0x3fff) return false
+  // RFC 3849 Documentation prefix: 2001:db8::/32
+  if (first === 0x2001 && second === 0x0db8) return false
+  return true
+}
 
 export interface ReachabilityDeps {
   prober: ReachabilityProber
@@ -124,7 +159,7 @@ function normalizeAddresses(addresses: readonly string[]): string[] {
   const normalized = [
     ...new Set(addresses.map((address) => address.trim().toLowerCase()).filter(Boolean)),
   ]
-  if (normalized.some((address) => !isIPv6(address))) {
+  if (normalized.some((address) => !isPublicIpv6(address))) {
     throw new ReachabilitySettingsError('invalid_ipv6_address')
   }
   if (normalized.length > REACHABILITY_THRESHOLDS.MAX_IPV6_ADDRESSES) {
@@ -246,7 +281,21 @@ class SafeRunFailure extends Error {
   readonly name = 'SafeRunFailure'
 }
 
-/** 跑完一条已占好的检查并落库。先原子提交完成态抢占所有权再发告警，避免被回收的旧检查发出重复/乱序告警。 */
+async function sendWithTimeout(send: AlertSender, messages: AlertMessage[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      send(messages),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('alert send timed out')), ALERT_SEND_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/** 跑完一条已占好的检查并落库。保持 running 互斥占位直到告警发送与 alert_state 落库完成。 */
 export async function runReachabilityCheck(
   id: string,
   deps: ReachabilityDeps,
@@ -275,11 +324,38 @@ export async function runReachabilityCheck(
         sample ? `所有运营商均未取到探测结果：${sample}` : '所有运营商均未取到探测结果',
       )
     }
+    const [active] = await db
+      .select({ status: checks.status, started_at: checks.started_at })
+      .from(checks)
+      .where(eq(checks.id, id))
+      .limit(1)
+    if (!active || active.status !== 'running') return 'failed'
+    const currentNow = now()
+    // 确认租约还剩足够余量，保证告警发送期间（≤15s）不会被其他进程按超时回收，同时保持 running 唯一锁不释放。
+    if (
+      currentNow - active.started_at >=
+      REACHABILITY_THRESHOLDS.RUNNING_STALE_MS - LEASE_HEADROOM_MS
+    ) {
+      throw new SafeRunFailure('检查超时未完成')
+    }
     const prior = await previousAlertState(id)
-    const stepped = stepReachabilityAlerts(results, prior, now())
-    const hasAlerts = stepped.messages.length > 0
-    // 原子抢占完成态：若该行已被另一进程按超时回收为 failed，此处更新命中 0 行，绝不发出重复告警。
-    // 待发告警时先按 prior 留存 alert_state，送达后再推进；发失败或中途崩掉则下次检查自动重发。
+    const stepped = stepReachabilityAlerts(results, prior, currentNow)
+    let delivery: ReachabilityAlertDelivery = 'none'
+    let state = stepped.state
+    if (stepped.messages.length > 0) {
+      try {
+        await sendWithTimeout(deps.send, stepped.messages)
+        delivery = 'sent'
+      } catch (error) {
+        // 没送到就不推进状态：下一次检查会把同样的变化再报一遍。
+        delivery = 'failed'
+        state = prior ?? EMPTY_REACHABILITY_ALERT_STATE
+        log.warn(
+          { event: 'ops.reachability_alert_failed', err: errorText(error) },
+          'network reachability alert was not delivered; it will be retried on the next check',
+        )
+      }
+    }
     const committed = await db
       .update(checks)
       .set({
@@ -287,27 +363,12 @@ export async function runReachabilityCheck(
         finished_at: now(),
         results,
         alerts: stepped.messages,
-        alert_delivery: hasAlerts ? 'failed' : 'none',
-        alert_state: hasAlerts ? (prior ?? EMPTY_REACHABILITY_ALERT_STATE) : stepped.state,
+        alert_delivery: delivery,
+        alert_state: state,
       })
       .where(and(eq(checks.id, id), eq(checks.status, 'running')))
       .returning({ id: checks.id })
-    if (committed.length === 0) return 'failed'
-    if (hasAlerts) {
-      try {
-        await deps.send(stepped.messages)
-        await db
-          .update(checks)
-          .set({ alert_delivery: 'sent', alert_state: stepped.state })
-          .where(eq(checks.id, id))
-      } catch (error) {
-        log.warn(
-          { event: 'ops.reachability_alert_failed', err: errorText(error) },
-          'network reachability alert was not delivered; it will be retried on the next check',
-        )
-      }
-    }
-    return 'completed'
+    return committed.length > 0 ? 'completed' : 'failed'
   } catch (error) {
     const safeMessage = error instanceof SafeRunFailure ? error.message : '检查执行异常'
     log.warn(
@@ -334,7 +395,7 @@ export async function runReachabilityCheck(
   }
 }
 
-/** 后台「立即检查」：占好位置后在后台跑，立即返回 id；已有检查在跑时返回 null。 */
+/** 后台「立即检查」：占好位置后纳入生命周期管理并在后台跑，立即返回 id；已有检查在跑时返回 null。 */
 export async function startManualReachabilityCheck(
   operatorId: string,
   deps: ReachabilityDeps,
@@ -347,7 +408,13 @@ export async function startManualReachabilityCheck(
     slot: null,
   })
   if (!id) return null
-  void runReachabilityCheck(id, deps)
+  const controller = new AbortController()
+  manualControllers.add(controller)
+  const task = runReachabilityCheck(id, deps, controller.signal).finally(() => {
+    manualControllers.delete(controller)
+    manualInFlight.delete(task)
+  })
+  manualInFlight.add(task)
   return { id }
 }
 

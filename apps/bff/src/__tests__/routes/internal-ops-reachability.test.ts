@@ -26,9 +26,11 @@ const reader = createDb(databaseUrl)
 const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const {
+  isPublicIpv6,
   reachabilitySiteTargets,
   runReachabilityCheck,
   runScheduledReachabilityCheck,
+  stopManualReachabilityChecks,
   updateReachabilitySettings,
 } = await import('../../lib/network-reachability')
 const { setManualReachabilityDepsForTesting } = await import('../../routes/internal-ops')
@@ -309,5 +311,49 @@ describe('internal network reachability routes & scheduler', () => {
       .where(eq(reader.schema.network_reachability_checks.id, 'reaped-run'))
     expect(row?.status).toBe('failed')
     expect(row?.error).toBe('检查中途中断（进程重启或发布）')
+  })
+
+  it('rejects non-public IPv6 addresses and aborts in-flight manual checks on shutdown', async () => {
+    expect(isPublicIpv6('2606:4700:3030::6815:1001')).toBe(true)
+    for (const nonPublic of [
+      '::1',
+      'fe80::1',
+      'fc00::1',
+      'fd12:3456::1',
+      '2001:db8::1',
+      '::ffff:127.0.0.1',
+    ]) {
+      expect(isPublicIpv6(nonPublic)).toBe(false)
+      const res = await call('/settings', 'PUT', {
+        enabled: true,
+        ipv6_addresses: [nonPublic],
+        ipv6_host: null,
+      })
+      expect(res.status).toBe(400)
+    }
+
+    setManualReachabilityDepsForTesting({
+      prober: {
+        async probe(targets, signal) {
+          await new Promise<void>((resolveWait) => {
+            if (signal?.aborted) resolveWait()
+            else signal?.addEventListener('abort', () => resolveWait(), { once: true })
+          })
+          return buildResults(targets, () => 0)
+        },
+      },
+      send: async () => {},
+    })
+    const started = await call('/run', 'POST')
+    expect(started.status).toBe(202)
+    const { id } = (await started.json()) as { id: string }
+
+    await stopManualReachabilityChecks()
+    const [row] = await reader.db
+      .select()
+      .from(reader.schema.network_reachability_checks)
+      .where(eq(reader.schema.network_reachability_checks.id, id))
+    expect(row?.status).toBe('failed')
+    expect(row?.error).toBe('检查被中止（进程停止）')
   })
 })
