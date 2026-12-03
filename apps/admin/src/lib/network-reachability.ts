@@ -1,6 +1,6 @@
 import type { ReachabilityOverview, ReachabilitySettings } from '@image-playground/shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiClient } from './api-client'
+import { apiClient, formatAdminError } from './api-client'
 
 export const REACHABILITY_KEY = ['ops', 'reachability'] as const
 
@@ -60,5 +60,5 @@ export function reachabilityErrorText(error: unknown): string {
       ? (error as { body?: { error?: unknown } }).body?.error
       : undefined
   if (typeof code === 'string' && SETTINGS_ERRORS[code]) return SETTINGS_ERRORS[code]
-  return error instanceof Error ? error.message : '操作失败'
+  return formatAdminError(error)
 }

@@ -25,7 +25,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { isoTime } from '@/lib/format'
+import { adminTime } from '@/lib/format'
 import {
   parseAddressList,
   reachabilityErrorText,
@@ -299,7 +299,7 @@ function SettingsForm({ overview }: { overview: ReachabilityOverview }) {
         ) : null}
         {settings.updated_at ? (
           <span className="text-xs text-muted-foreground">
-            {settings.operator_id} 于 {isoTime(settings.updated_at)} 修改
+            {settings.operator_id} 于 {adminTime(settings.updated_at)} 修改
           </span>
         ) : null}
       </div>

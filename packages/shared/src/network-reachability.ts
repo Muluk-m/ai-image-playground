@@ -299,8 +299,18 @@ export function stepReachabilityAlerts(
     })
   }
   if (ipv6Opened.length > 0) {
-    const states = Object.values(ipv6)
-    const allOpen = states.length > 0 && states.every((value) => value === 'reachable')
+    const ipv6Results = results.filter((entry) => entry.target.kind === 'ipv6')
+    // 只有每个观察中的 IPv6 地址在三家运营商都有确切记录、全部为 reachable，且本轮未退化到 partial，才提示可重开 IPv6。
+    const allOpen =
+      ipv6Results.length > 0 &&
+      ipv6Results.every((entry) =>
+        REACHABILITY_CARRIERS.every((carrier) => {
+          const current = entry.carriers.find((item) => item.carrier === carrier)
+          return (
+            ipv6[`${entry.target.id}|${carrier}`] === 'reachable' && current?.verdict !== 'partial'
+          )
+        }),
+      )
     messages.push({
       rule: 'reachability-ipv6',
       kind: 'resolved',

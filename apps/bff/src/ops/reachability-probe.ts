@@ -153,8 +153,15 @@ export function createGlobalpingProber(options: ReachabilityProbeOptions = {}) {
         { method: 'GET' },
         signal,
       )) as GlobalpingMeasurement | null
-      if (measurement?.status !== 'in-progress') {
-        return { id, probes: (measurement?.results ?? []).map(probeFromGlobalping) }
+      if (!measurement || typeof measurement !== 'object') {
+        throw new GlobalpingError('globalping returned an unreadable measurement')
+      }
+      if (measurement.status !== 'in-progress') {
+        // 探针自身断线（offline）或未完成（in-progress）不代表目标不可达，剔除出样本。
+        const valid = (measurement.results ?? []).filter(
+          (entry) => entry.result?.status !== 'offline' && entry.result?.status !== 'in-progress',
+        )
+        return { id, probes: valid.map(probeFromGlobalping) }
       }
       if (now() >= deadline) throw new GlobalpingError('globalping measurement timed out')
     }

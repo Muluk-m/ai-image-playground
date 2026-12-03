@@ -138,4 +138,55 @@ describe('createGlobalpingProber', () => {
       results[0]!.carriers.every((c) => c.verdict === 'unknown' && c.error === 'aborted'),
     ).toBe(true)
   })
+
+  it('excludes offline probes and reports unreadable measurement bodies as errors', async () => {
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { locations: Array<{ asn: number }> }
+        const id = body.locations[0]?.asn === 4134 ? 'm_ok' : 'm_bad_json'
+        return Response.json({ id })
+      }
+      if (String(_input).endsWith('/m_bad_json')) {
+        return new Response('not-json', { status: 200 })
+      }
+      return Response.json({
+        id: 'm_ok',
+        status: 'finished',
+        results: [
+          {
+            probe: { city: 'OfflineCity', asn: 4134, network: 'CT' },
+            result: { status: 'offline', statusCode: null },
+          },
+          {
+            probe: { city: 'Good1', asn: 4134, network: 'CT' },
+            result: {
+              status: 'finished',
+              statusCode: 200,
+              resolvedAddress: '104.21.16.1',
+              timings: { total: 100 },
+            },
+          },
+          {
+            probe: { city: 'Good2', asn: 4134, network: 'CT' },
+            result: {
+              status: 'finished',
+              statusCode: 200,
+              resolvedAddress: '104.21.16.1',
+              timings: { total: 120 },
+            },
+          },
+        ],
+      })
+    }) as typeof fetch
+
+    const prober = createGlobalpingProber({ fetchImpl, sleep: async () => {} })
+    const [result] = await prober.probe([SITE_A])
+    const telecom = result!.carriers.find((c) => c.carrier === 'telecom')!
+    expect(telecom.total).toBe(2)
+    expect(telecom.reachable).toBe(2)
+    expect(telecom.verdict).toBe('ok')
+    const unicom = result!.carriers.find((c) => c.carrier === 'unicom')!
+    expect(unicom.verdict).toBe('unknown')
+    expect(unicom.error).toContain('unreadable')
+  })
 })

@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ErrorState, Page, PendingState } from '@/components/Page'
 import { Button } from '@/components/ui/button'
 import { NetworkReachabilityBoard } from '@/features/network/NetworkReachabilityBoard'
-import { isoTime } from '@/lib/format'
+import { adminTime } from '@/lib/format'
 import {
   reachabilityErrorText,
   useReachability,
@@ -19,14 +19,15 @@ function NetworkReachabilityPage() {
   const { run } = useReachabilityActions()
   const running = query.data?.running || run.isPending
   const next = query.data?.next_scheduled_at
+  const description = !query.data
+    ? '电信、联通、移动访问站点与观察中的 IPv6 地址'
+    : next
+      ? `电信、联通、移动访问站点与观察中的 IPv6 地址 · 下次定时检查 ${adminTime(next)}`
+      : '电信、联通、移动访问站点与观察中的 IPv6 地址 · 定时检查未开启'
   return (
     <Page
       crumbs={[{ label: '网络可达性' }]}
-      description={
-        next
-          ? `电信、联通、移动访问站点与观察中的 IPv6 地址 · 下次定时检查 ${isoTime(next)}`
-          : '电信、联通、移动访问站点与观察中的 IPv6 地址 · 定时检查未开启'
-      }
+      description={description}
       actions={
         <div className="flex flex-wrap items-center gap-3">
           {run.isError ? (

@@ -32,6 +32,8 @@ const settingsTable = schema.network_reachability_settings
 const SETTINGS_ID = 1
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
 const ERROR_MAX_LENGTH = 300
+/** 单次检查的整体时限，短于 RUNNING_STALE_MS，避免超时的旧检查与接替的新检查并发竞争。 */
+const RUN_TIMEOUT_MS = REACHABILITY_THRESHOLDS.RUNNING_STALE_MS - 60_000
 
 export interface ReachabilityDeps {
   prober: ReachabilityProber
@@ -240,6 +242,15 @@ function errorText(error: unknown): string {
   return redactLogText(message).slice(0, ERROR_MAX_LENGTH)
 }
 
+async function isStillRunning(id: string): Promise<boolean> {
+  const [row] = await db
+    .select({ status: checks.status })
+    .from(checks)
+    .where(eq(checks.id, id))
+    .limit(1)
+  return row?.status === 'running'
+}
+
 /** 跑完一条已占好的检查并落库。从不抛出；返回最终状态。 */
 export async function runReachabilityCheck(
   id: string,
@@ -247,13 +258,27 @@ export async function runReachabilityCheck(
   signal?: AbortSignal,
 ): Promise<'completed' | 'failed'> {
   const now = deps.now ?? Date.now
+  const timeoutSignal = AbortSignal.timeout(RUN_TIMEOUT_MS)
+  const runSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   try {
     const settings = await readReachabilitySettings()
     const targets = reachabilityTargets(settings)
     if (targets.length === 0) throw new Error('没有可检查的站点：部署没有配置任何公网域名')
-    const results = await deps.prober.probe(targets, signal)
-    // 停机时中途收手：这一次不算数，不拿一半是「没测成」的结果去推进告警状态。
+    const results = await deps.prober.probe(targets, runSignal)
+    // 停机或总时限到达时中途收手：这一次不算数，不拿残缺结果推进告警状态。
     if (signal?.aborted) throw new Error('检查被中止（进程停止）')
+    if (timeoutSignal.aborted) throw new Error('检查超时未完成')
+    // 全部目标的全部运营商一个探针都没拿到（Globalping 不可用/限流等）算检查失败，好触发自检告警。
+    if (results.every((entry) => entry.carriers.every((carrier) => carrier.total === 0))) {
+      const sample = results
+        .flatMap((entry) => entry.carriers)
+        .map((carrier) => carrier.error)
+        .find(Boolean)
+      throw new Error(
+        sample ? `所有运营商均未取到探测结果：${sample}` : '所有运营商均未取到探测结果',
+      )
+    }
+    if (!(await isStillRunning(id))) return 'failed'
     const prior = await previousAlertState(id)
     const stepped = stepReachabilityAlerts(results, prior, now())
     let delivery: ReachabilityAlertDelivery = 'none'
@@ -272,7 +297,7 @@ export async function runReachabilityCheck(
         )
       }
     }
-    await db
+    const updated = await db
       .update(checks)
       .set({
         status: 'completed',
@@ -282,8 +307,9 @@ export async function runReachabilityCheck(
         alert_delivery: delivery,
         alert_state: state,
       })
-      .where(eq(checks.id, id))
-    return 'completed'
+      .where(and(eq(checks.id, id), eq(checks.status, 'running')))
+      .returning({ id: checks.id })
+    return updated.length > 0 ? 'completed' : 'failed'
   } catch (error) {
     const message = errorText(error)
     log.warn(
@@ -299,7 +325,7 @@ export async function runReachabilityCheck(
         // 进程停机导致的中断释放当天的定时槽位，重启后的 worker 会补跑这一次。
         ...(signal?.aborted ? { schedule_slot: null } : {}),
       })
-      .where(eq(checks.id, id))
+      .where(and(eq(checks.id, id), eq(checks.status, 'running')))
       .catch((err) =>
         log.warn(
           { event: 'ops.reachability_check_persist_failed', check_id: id, err: errorText(err) },

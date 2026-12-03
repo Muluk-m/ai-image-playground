@@ -190,4 +190,28 @@ describe('stepReachabilityAlerts', () => {
     expect(step4.messages[0]?.kind).toBe('firing')
     expect(step4.messages[0]?.text).toContain('又不可达了')
   })
+
+  it('does not claim all carriers are reachable when one carrier is unknown or partial', () => {
+    const missingMobile: ReachabilityTargetResult[] = [
+      {
+        target: IPV6,
+        carriers: [carrier('telecom', 4, 4), carrier('unicom', 4, 4), carrier('mobile', 0, 0)],
+      },
+    ]
+    const step1 = stepReachabilityAlerts(missingMobile, null, T0)
+    expect(step1.messages).toHaveLength(1)
+    expect(step1.messages[0]?.detail?.all_reachable).toBe(false)
+    expect(step1.messages[0]?.text).not.toContain('三家运营商全部可达')
+
+    const partialMobile: ReachabilityTargetResult[] = [
+      {
+        target: IPV6,
+        carriers: [carrier('telecom', 4, 4), carrier('unicom', 4, 4), carrier('mobile', 2, 4)],
+      },
+    ]
+    const step2 = stepReachabilityAlerts(partialMobile, null, T0)
+    expect(step2.messages).toHaveLength(1)
+    expect(step2.messages[0]?.detail?.all_reachable).toBe(false)
+    expect(step2.messages[0]?.text).not.toContain('三家运营商全部可达')
+  })
 })

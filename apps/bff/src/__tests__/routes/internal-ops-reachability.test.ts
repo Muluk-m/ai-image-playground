@@ -235,4 +235,39 @@ describe('internal network reachability routes & scheduler', () => {
     expect(stale?.status).toBe('failed')
     expect(stale?.schedule_slot).toBeNull()
   })
+
+  it('marks run as failed and alerts when Globalping returns zero probes across all carriers', async () => {
+    await updateReachabilitySettings({
+      enabled: true,
+      ipv6Addresses: [],
+      ipv6Host: null,
+      operatorId: 'nain',
+    })
+    const sent: AlertMessage[][] = []
+    const outcome = await runScheduledReachabilityCheck({
+      now: () => Date.parse('2026-12-06T02:10:00Z'),
+      prober: {
+        async probe(targets) {
+          return targets.map((target) => ({
+            target,
+            carriers: REACHABILITY_CARRIERS.map((carrier) => ({
+              carrier,
+              reachable: 0,
+              total: 0,
+              verdict: 'unknown' as const,
+              error: 'globalping answered 503',
+              probes: [],
+            })),
+          }))
+        },
+      },
+      send: async (messages) => {
+        sent.push(messages)
+      },
+    })
+    expect(outcome).toBe('failed')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.[0]?.text).toContain('每日网络可达性检查没有完成')
+    expect(sent[0]?.[0]?.text).toContain('globalping answered 503')
+  })
 })

@@ -151,7 +151,7 @@ describe('NetworkReachabilityBoard', () => {
 
     expect(screen.getByText('最新结果')).toBeTruthy()
     expect(screen.getAllByText('api.muvloom.online').length).toBeGreaterThan(0)
-    expect(screen.getByText('2606:4700:3030::6815:1001')).toBeTruthy()
+    expect(screen.getAllByText('2606:4700:3030::6815:1001').length).toBeGreaterThan(0)
     expect(screen.getByText('未通过的节点')).toBeTruthy()
     expect(screen.getByText('read ECONNRESET')).toBeTruthy()
     expect(screen.getByText('这次发出的告警')).toBeTruthy()
