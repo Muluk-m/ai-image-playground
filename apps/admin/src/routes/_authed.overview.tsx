@@ -32,6 +32,7 @@ import {
   type GenerationUsersOverview,
   parseTimeWindow,
   type TimeWindow,
+  type TodayModelStat,
 } from '../../contracts'
 
 export const Route = createFileRoute('/_authed/overview')({
@@ -115,6 +116,7 @@ function OverviewPage() {
             </p>
           ) : null}
           <GenerationUsers overview={query.data} />
+          <GenerationModels models={query.data.models ?? []} window={query.data.window} />
           <OverviewActivity key={JSON.stringify(selection)} data={query.data.activity} />
         </>
       ) : query.isError ? (
@@ -335,5 +337,97 @@ function GenerationUsers({ overview }: { overview: GenerationUsersOverview }) {
         </CardContent>
       </Card>
     </>
+  )
+}
+
+function modelShare(tasks: number, totalTasks: number): string {
+  if (totalTasks <= 0 || tasks <= 0) return '0%'
+  const pct = (tasks / totalTasks) * 100
+  return pct < 1 ? '<1%' : `${Math.round(pct)}%`
+}
+
+function GenerationModels({ models, window }: { models: TodayModelStat[]; window: TimeWindow }) {
+  // 直接对本表聚合结果求和作为表头总数与占比分母，避免与并发查询的 summary.tasks 出现短暂不一致。
+  const totalTasks = models.reduce((sum, stat) => sum + stat.tasks, 0)
+  return (
+    <Card className="min-w-0">
+      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 p-4">
+        <CardTitle className="text-sm">各模型生成任务</CardTitle>
+        {models.length ? (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {models.length} 个模型 · {totalTasks} 次
+          </span>
+        ) : null}
+      </CardHeader>
+      <CardContent className="overflow-x-auto p-0">
+        {models.length ? (
+          <Table className="min-w-[640px]" aria-label="各模型生成任务">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">模型</TableHead>
+                <TableHead className="text-right">任务</TableHead>
+                <TableHead className="text-right">占比</TableHead>
+                <TableHead className="text-right">成功</TableHead>
+                <TableHead className="text-right">失败</TableHead>
+                <TableHead className="text-right">上游调用</TableHead>
+                <TableHead className="pr-4 text-right">明细</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {models.map((stat) => (
+                <TableRow key={stat.model}>
+                  <TableCell className="max-w-72 pl-4">
+                    <Link
+                      to="/tasks"
+                      search={{ ...window, model: stat.model }}
+                      className="block truncate font-mono text-xs font-medium hover:underline"
+                    >
+                      {stat.model}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="text-right font-mono font-medium tabular-nums">
+                    {stat.tasks}
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    {modelShare(stat.tasks, totalTasks)}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {stat.completed}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {stat.failed ? (
+                      <Link
+                        to="/tasks"
+                        search={{ ...window, model: stat.model, status: 'failed' }}
+                        className="text-danger hover:underline"
+                        aria-label={`${stat.model}的失败任务`}
+                      >
+                        {stat.failed}
+                      </Link>
+                    ) : (
+                      '0'
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                    {stat.upstream_invocations}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right">
+                    <Link
+                      to="/tasks"
+                      search={{ ...window, model: stat.model }}
+                      className="whitespace-nowrap text-sm text-success hover:underline"
+                    >
+                      看任务 →
+                    </Link>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <p className="p-6 text-sm text-muted-foreground">所选时间内没有生成任务</p>
+        )}
+      </CardContent>
+    </Card>
   )
 }
