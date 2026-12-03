@@ -174,4 +174,26 @@ describe('NetworkReachabilityBoard', () => {
     renderBoard({ ...overview, latest: null, history: [] })
     expect(screen.getByText('还没有检查记录')).toBeTruthy()
   })
+
+  it('labels a completed history check with empty results as 未测到 rather than 全部可达', () => {
+    renderBoard({
+      ...overview,
+      history: [
+        {
+          id: 'empty-check',
+          trigger: 'manual',
+          status: 'completed',
+          started_at: NOW,
+          finished_at: NOW,
+          operator_id: 'nain',
+          error: null,
+          alert_delivery: 'none',
+          alerts: [],
+          results: [],
+        },
+      ],
+    })
+    expect(screen.getByText('未测到')).toBeTruthy()
+    expect(screen.queryByText('全部可达')).toBeNull()
+  })
 })

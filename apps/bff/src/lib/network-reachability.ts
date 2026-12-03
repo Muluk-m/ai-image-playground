@@ -4,7 +4,6 @@ import {
   DEFAULT_REACHABILITY_SETTINGS,
   EMPTY_REACHABILITY_ALERT_STATE,
   REACHABILITY_THRESHOLDS,
-  type ReachabilityAlertDelivery,
   type ReachabilityAlertState,
   type ReachabilitySettings,
   type ReachabilityTarget,
@@ -242,16 +241,12 @@ function errorText(error: unknown): string {
   return redactLogText(message).slice(0, ERROR_MAX_LENGTH)
 }
 
-async function isStillRunning(id: string): Promise<boolean> {
-  const [row] = await db
-    .select({ status: checks.status })
-    .from(checks)
-    .where(eq(checks.id, id))
-    .limit(1)
-  return row?.status === 'running'
+/** 面向后台展示与告警的受控失败文案；非预期异常只写日志，不把内部细节落到展示字段。 */
+class SafeRunFailure extends Error {
+  readonly name = 'SafeRunFailure'
 }
 
-/** 跑完一条已占好的检查并落库。从不抛出；返回最终状态。 */
+/** 跑完一条已占好的检查并落库。先原子提交完成态抢占所有权再发告警，避免被回收的旧检查发出重复/乱序告警。 */
 export async function runReachabilityCheck(
   id: string,
   deps: ReachabilityDeps,
@@ -263,57 +258,60 @@ export async function runReachabilityCheck(
   try {
     const settings = await readReachabilitySettings()
     const targets = reachabilityTargets(settings)
-    if (targets.length === 0) throw new Error('没有可检查的站点：部署没有配置任何公网域名')
+    if (targets.length === 0) {
+      throw new SafeRunFailure('没有可检查的站点：部署没有配置任何公网域名')
+    }
     const results = await deps.prober.probe(targets, runSignal)
     // 停机或总时限到达时中途收手：这一次不算数，不拿残缺结果推进告警状态。
-    if (signal?.aborted) throw new Error('检查被中止（进程停止）')
-    if (timeoutSignal.aborted) throw new Error('检查超时未完成')
+    if (signal?.aborted) throw new SafeRunFailure('检查被中止（进程停止）')
+    if (timeoutSignal.aborted) throw new SafeRunFailure('检查超时未完成')
     // 全部目标的全部运营商一个探针都没拿到（Globalping 不可用/限流等）算检查失败，好触发自检告警。
     if (results.every((entry) => entry.carriers.every((carrier) => carrier.total === 0))) {
       const sample = results
         .flatMap((entry) => entry.carriers)
         .map((carrier) => carrier.error)
         .find(Boolean)
-      throw new Error(
+      throw new SafeRunFailure(
         sample ? `所有运营商均未取到探测结果：${sample}` : '所有运营商均未取到探测结果',
       )
     }
-    if (!(await isStillRunning(id))) return 'failed'
     const prior = await previousAlertState(id)
     const stepped = stepReachabilityAlerts(results, prior, now())
-    let delivery: ReachabilityAlertDelivery = 'none'
-    let state = stepped.state
-    if (stepped.messages.length > 0) {
-      try {
-        await deps.send(stepped.messages)
-        delivery = 'sent'
-      } catch (error) {
-        // 没送到就不推进状态：下一次检查会把同样的变化再报一遍。
-        delivery = 'failed'
-        state = prior ?? EMPTY_REACHABILITY_ALERT_STATE
-        log.warn(
-          { event: 'ops.reachability_alert_failed', err: errorText(error) },
-          'network reachability alert was not delivered; it will be retried on the next check',
-        )
-      }
-    }
-    const updated = await db
+    const hasAlerts = stepped.messages.length > 0
+    // 原子抢占完成态：若该行已被另一进程按超时回收为 failed，此处更新命中 0 行，绝不发出重复告警。
+    // 待发告警时先按 prior 留存 alert_state，送达后再推进；发失败或中途崩掉则下次检查自动重发。
+    const committed = await db
       .update(checks)
       .set({
         status: 'completed',
         finished_at: now(),
         results,
         alerts: stepped.messages,
-        alert_delivery: delivery,
-        alert_state: state,
+        alert_delivery: hasAlerts ? 'failed' : 'none',
+        alert_state: hasAlerts ? (prior ?? EMPTY_REACHABILITY_ALERT_STATE) : stepped.state,
       })
       .where(and(eq(checks.id, id), eq(checks.status, 'running')))
       .returning({ id: checks.id })
-    return updated.length > 0 ? 'completed' : 'failed'
+    if (committed.length === 0) return 'failed'
+    if (hasAlerts) {
+      try {
+        await deps.send(stepped.messages)
+        await db
+          .update(checks)
+          .set({ alert_delivery: 'sent', alert_state: stepped.state })
+          .where(eq(checks.id, id))
+      } catch (error) {
+        log.warn(
+          { event: 'ops.reachability_alert_failed', err: errorText(error) },
+          'network reachability alert was not delivered; it will be retried on the next check',
+        )
+      }
+    }
+    return 'completed'
   } catch (error) {
-    const message = errorText(error)
+    const safeMessage = error instanceof SafeRunFailure ? error.message : '检查执行异常'
     log.warn(
-      { event: 'ops.reachability_check_failed', check_id: id, err: message },
+      { event: 'ops.reachability_check_failed', check_id: id, err: errorText(error) },
       'network reachability check failed',
     )
     await db
@@ -321,7 +319,7 @@ export async function runReachabilityCheck(
       .set({
         status: 'failed',
         finished_at: now(),
-        error: message,
+        error: safeMessage,
         // 进程停机导致的中断释放当天的定时槽位，重启后的 worker 会补跑这一次。
         ...(signal?.aborted ? { schedule_slot: null } : {}),
       })

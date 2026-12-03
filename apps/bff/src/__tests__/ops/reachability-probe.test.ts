@@ -106,21 +106,36 @@ describe('createGlobalpingProber', () => {
     const results = await prober.probe([SITE_A, SITE_B, IPV6_A, IPV6_B])
 
     expect(results).toHaveLength(4)
+    // SITE_A & IPV6_A initial location filters must include country: 'CN'
+    const siteAPosts = posts.filter((post) => post.target === SITE_A.host)
+    expect(
+      siteAPosts.every(
+        (post) =>
+          Array.isArray(post.locations) &&
+          (post.locations as Array<{ country?: string }>).every((loc) => loc.country === 'CN'),
+      ),
+    ).toBe(true)
     // SITE_B reused SITE_A's measurement id per carrier
     const siteBPosts = posts.filter((post) => post.target === SITE_B.host)
     expect(siteBPosts.every((post) => typeof post.locations === 'string')).toBe(true)
-    // IPV6_A did NOT reuse SITE_A's IPv4 probes — it passed fresh location filters and host header
+    // IPV6_A did NOT reuse SITE_A's IPv4 probes — it passed fresh CN location filters and host header
     const ipv6APosts = posts.filter((post) => post.target === IPV6_A.id)
-    expect(ipv6APosts.every((post) => Array.isArray(post.locations))).toBe(true)
+    expect(
+      ipv6APosts.every(
+        (post) =>
+          Array.isArray(post.locations) &&
+          (post.locations as Array<{ country?: string }>).every((loc) => loc.country === 'CN'),
+      ),
+    ).toBe(true)
     expect(ipv6APosts.every((post) => post.host === IPV6_A.host)).toBe(true)
     // IPV6_B reused IPV6_A's measurement id
     const ipv6BPosts = posts.filter((post) => post.target === IPV6_B.id)
     expect(ipv6BPosts.every((post) => typeof post.locations === 'string')).toBe(true)
 
-    // Unicom error on SITE_B is isolated to that single cell
+    // Unicom error on SITE_B is isolated and mapped to a safe standardized label
     const siteBUnicom = results[1]!.carriers.find((c) => c.carrier === 'unicom')!
     expect(siteBUnicom.verdict).toBe('unknown')
-    expect(siteBUnicom.error).toContain('429')
+    expect(siteBUnicom.error).toBe('探测服务限流 (HTTP 429)')
     expect(results[1]!.carriers.find((c) => c.carrier === 'telecom')?.verdict).toBe('ok')
   })
 
@@ -135,11 +150,11 @@ describe('createGlobalpingProber', () => {
     })
     const results = await prober.probe([SITE_A], controller.signal)
     expect(
-      results[0]!.carriers.every((c) => c.verdict === 'unknown' && c.error === 'aborted'),
+      results[0]!.carriers.every((c) => c.verdict === 'unknown' && c.error === '检查已中止'),
     ).toBe(true)
   })
 
-  it('excludes offline probes and reports unreadable measurement bodies as errors', async () => {
+  it('excludes offline probes, sanitizes raw probe errors, and reports unreadable measurement bodies safely', async () => {
     const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as { locations: Array<{ asn: number }> }
@@ -167,12 +182,11 @@ describe('createGlobalpingProber', () => {
             },
           },
           {
-            probe: { city: 'Good2', asn: 4134, network: 'CT' },
+            probe: { city: 'Reset1', asn: 4134, network: 'CT' },
             result: {
-              status: 'finished',
-              statusCode: 200,
-              resolvedAddress: '104.21.16.1',
-              timings: { total: 120 },
+              status: 'failed',
+              statusCode: null,
+              rawOutput: 'read ECONNRESET 10.0.0.5:443 internal-detail',
             },
           },
         ],
@@ -183,10 +197,61 @@ describe('createGlobalpingProber', () => {
     const [result] = await prober.probe([SITE_A])
     const telecom = result!.carriers.find((c) => c.carrier === 'telecom')!
     expect(telecom.total).toBe(2)
-    expect(telecom.reachable).toBe(2)
-    expect(telecom.verdict).toBe('ok')
+    expect(telecom.reachable).toBe(1)
+    expect(telecom.probes[1]?.error).toBe('连接被重置 (ECONNRESET)')
+    expect(telecom.probes[1]?.error).not.toContain('10.0.0.5')
     const unicom = result!.carriers.find((c) => c.carrier === 'unicom')!
     expect(unicom.verdict).toBe('unknown')
-    expect(unicom.error).toContain('unreadable')
+    expect(unicom.error).toBe('探测服务返回格式异常')
+  })
+
+  it('probes multiple targets per carrier concurrently after probe reuse is established', async () => {
+    let activePosts = 0
+    let maxConcurrent = 0
+    let nextId = 1
+    const ipv6Targets: ReachabilityTarget[] = Array.from({ length: 6 }, (_, i) => ({
+      kind: 'ipv6',
+      id: `2606:4700:3030::6815:${1000 + i}`,
+      host: 'api.muvloom.online',
+      path: '/health',
+    }))
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        activePosts += 1
+        maxConcurrent = Math.max(maxConcurrent, activePosts)
+        await Bun.sleep(10)
+        activePosts -= 1
+        return Response.json({ id: `m_${nextId++}` })
+      }
+      return Response.json({
+        id: 'm',
+        status: 'finished',
+        results: [
+          {
+            probe: { city: 'A', asn: 4134, network: 'CT' },
+            result: {
+              status: 'finished',
+              statusCode: 200,
+              resolvedAddress: '2606:4700::1',
+              timings: { total: 50 },
+            },
+          },
+          {
+            probe: { city: 'B', asn: 4134, network: 'CT' },
+            result: {
+              status: 'finished',
+              statusCode: 200,
+              resolvedAddress: '2606:4700::1',
+              timings: { total: 60 },
+            },
+          },
+        ],
+      })
+    }) as typeof fetch
+
+    const prober = createGlobalpingProber({ fetchImpl, sleep: async () => {} })
+    const results = await prober.probe(ipv6Targets)
+    expect(results).toHaveLength(6)
+    expect(maxConcurrent).toBeGreaterThan(3)
   })
 })

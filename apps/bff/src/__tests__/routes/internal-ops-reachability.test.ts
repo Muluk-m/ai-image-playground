@@ -25,8 +25,12 @@ process.env.INTERNAL_API_TOKEN = 'fixture-service-credential-alpha'
 const reader = createDb(databaseUrl)
 const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
-const { reachabilitySiteTargets, runScheduledReachabilityCheck, updateReachabilitySettings } =
-  await import('../../lib/network-reachability')
+const {
+  reachabilitySiteTargets,
+  runReachabilityCheck,
+  runScheduledReachabilityCheck,
+  updateReachabilitySettings,
+} = await import('../../lib/network-reachability')
 const { setManualReachabilityDepsForTesting } = await import('../../routes/internal-ops')
 
 afterAll(async () => {
@@ -269,5 +273,41 @@ describe('internal network reachability routes & scheduler', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]?.[0]?.text).toContain('每日网络可达性检查没有完成')
     expect(sent[0]?.[0]?.text).toContain('globalping answered 503')
+  })
+
+  it('does not send alerts or overwrite row if a running check was already reaped as failed', async () => {
+    const now = Date.parse('2026-12-07T02:10:00Z')
+    await db.insert(schema.network_reachability_checks).values({
+      id: 'reaped-run',
+      trigger: 'manual',
+      status: 'running',
+      started_at: now - 60_000,
+      operator_id: 'nain',
+    })
+    const sent: AlertMessage[][] = []
+    const outcome = await runReachabilityCheck('reaped-run', {
+      now: () => now,
+      prober: {
+        async probe(targets) {
+          // Simulate another process reaping this run as stale while probing was in flight.
+          await db
+            .update(schema.network_reachability_checks)
+            .set({ status: 'failed', finished_at: now, error: '检查中途中断（进程重启或发布）' })
+            .where(eq(schema.network_reachability_checks.id, 'reaped-run'))
+          return buildResults(targets, () => 0)
+        },
+      },
+      send: async (messages) => {
+        sent.push(messages)
+      },
+    })
+    expect(outcome).toBe('failed')
+    expect(sent).toHaveLength(0)
+    const [row] = await reader.db
+      .select()
+      .from(reader.schema.network_reachability_checks)
+      .where(eq(reader.schema.network_reachability_checks.id, 'reaped-run'))
+    expect(row?.status).toBe('failed')
+    expect(row?.error).toBe('检查中途中断（进程重启或发布）')
   })
 })

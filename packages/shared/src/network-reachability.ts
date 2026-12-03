@@ -18,30 +18,30 @@ export const REACHABILITY_CARRIER_LABEL: Record<ReachabilityCarrier, string> = {
 }
 
 /**
- * 每家运营商的选点：骨干网加几个省网 ASN。某个 ASN 此刻没有空闲探针时由其余的补，
- * Globalping 只在一个都选不到时才报错。
+ * 每家运营商的选点：骨干网加几个省网 ASN，且限定在中国大陆（country: 'CN'），避免选到运营商境外节点。
+ * 某个 ASN 此刻没有空闲探针时由其余的补，Globalping 只在一个都选不到时才报错。
  */
 export const REACHABILITY_CARRIER_LOCATIONS: Record<
   ReachabilityCarrier,
-  ReadonlyArray<{ asn: number; limit: number }>
+  ReadonlyArray<{ country: 'CN'; asn: number; limit: number }>
 > = {
   telecom: [
-    { asn: 4134, limit: 3 },
-    { asn: 4812, limit: 1 },
-    { asn: 4809, limit: 1 },
+    { country: 'CN', asn: 4134, limit: 3 },
+    { country: 'CN', asn: 4812, limit: 1 },
+    { country: 'CN', asn: 4809, limit: 1 },
   ],
   unicom: [
-    { asn: 4837, limit: 3 },
-    { asn: 4808, limit: 1 },
-    { asn: 17621, limit: 1 },
+    { country: 'CN', asn: 4837, limit: 3 },
+    { country: 'CN', asn: 4808, limit: 1 },
+    { country: 'CN', asn: 17621, limit: 1 },
   ],
   mobile: [
-    { asn: 9808, limit: 2 },
-    { asn: 56040, limit: 1 },
-    { asn: 56041, limit: 1 },
-    { asn: 56045, limit: 1 },
-    { asn: 56046, limit: 1 },
-    { asn: 24445, limit: 1 },
+    { country: 'CN', asn: 9808, limit: 2 },
+    { country: 'CN', asn: 56040, limit: 1 },
+    { country: 'CN', asn: 56041, limit: 1 },
+    { country: 'CN', asn: 56045, limit: 1 },
+    { country: 'CN', asn: 56046, limit: 1 },
+    { country: 'CN', asn: 24445, limit: 1 },
   ],
 }
 
@@ -300,15 +300,13 @@ export function stepReachabilityAlerts(
   }
   if (ipv6Opened.length > 0) {
     const ipv6Results = results.filter((entry) => entry.target.kind === 'ipv6')
-    // 只有每个观察中的 IPv6 地址在三家运营商都有确切记录、全部为 reachable，且本轮未退化到 partial，才提示可重开 IPv6。
+    // 只有每个观察中的 IPv6 地址在本轮对三家运营商全部实测为 ok，才提示可重开 IPv6（不沿用历史状态证明当前三网全通）。
     const allOpen =
       ipv6Results.length > 0 &&
       ipv6Results.every((entry) =>
         REACHABILITY_CARRIERS.every((carrier) => {
           const current = entry.carriers.find((item) => item.carrier === carrier)
-          return (
-            ipv6[`${entry.target.id}|${carrier}`] === 'reachable' && current?.verdict !== 'partial'
-          )
+          return current?.verdict === 'ok'
         }),
       )
     messages.push({

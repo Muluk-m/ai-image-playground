@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test'
 import {
   EMPTY_REACHABILITY_ALERT_STATE,
   nextReachabilitySchedule,
+  REACHABILITY_CARRIER_LOCATIONS,
+  REACHABILITY_CARRIERS,
   REACHABILITY_THRESHOLDS,
   type ReachabilityCarrierResult,
   type ReachabilityTarget,
@@ -213,5 +215,34 @@ describe('stepReachabilityAlerts', () => {
     expect(step2.messages).toHaveLength(1)
     expect(step2.messages[0]?.detail?.all_reachable).toBe(false)
     expect(step2.messages[0]?.text).not.toContain('三家运营商全部可达')
+
+    // Regression: prior telecom=reachable, current telecom=unknown + mobile recovers -> must NOT claim all_reachable.
+    const priorReached = {
+      sites: {},
+      ipv6: {
+        [`${IPV6.id}|telecom`]: 'reachable' as const,
+        [`${IPV6.id}|unicom`]: 'reachable' as const,
+        [`${IPV6.id}|mobile`]: 'blocked' as const,
+      },
+    }
+    const telecomUnknownMobileOk: ReachabilityTargetResult[] = [
+      {
+        target: IPV6,
+        carriers: [carrier('telecom', 0, 0), carrier('unicom', 4, 4), carrier('mobile', 4, 4)],
+      },
+    ]
+    const step3 = stepReachabilityAlerts(telecomUnknownMobileOk, priorReached, T0 + 86_400_000)
+    expect(step3.messages).toHaveLength(1)
+    expect(step3.messages[0]?.detail?.all_reachable).toBe(false)
+    expect(step3.messages[0]?.text).not.toContain('三家运营商全部可达')
+  })
+
+  it('constrains every carrier location entry to mainland China (country: CN)', () => {
+    for (const carrierName of REACHABILITY_CARRIERS) {
+      expect(REACHABILITY_CARRIER_LOCATIONS[carrierName].length).toBeGreaterThan(0)
+      for (const loc of REACHABILITY_CARRIER_LOCATIONS[carrierName]) {
+        expect(loc.country).toBe('CN')
+      }
+    }
   })
 })

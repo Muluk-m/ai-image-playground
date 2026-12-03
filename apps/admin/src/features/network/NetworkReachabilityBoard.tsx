@@ -165,6 +165,7 @@ function checkStatus(check: ReachabilityCheck): { label: string; tone: string } 
   if (check.status === 'running') return { label: '进行中', tone: 'text-info' }
   if (check.status === 'failed') return { label: '失败', tone: 'text-danger' }
   const cells = (check.results ?? []).flatMap((result) => result.carriers)
+  if (cells.length === 0) return { label: '未测到', tone: 'text-muted-foreground' }
   if (cells.some((cell) => cell.verdict === 'down' || cell.verdict === 'partial'))
     return { label: '有异常', tone: 'text-warning' }
   if (cells.some((cell) => cell.verdict === 'unknown'))
