@@ -40,6 +40,21 @@ function MembershipFact({ data, plans }: { data: AccountSnapshot; plans: readonl
 
 function AccountFacts({ data, plans }: { data: AccountSnapshot; plans: readonly Plan[] }) {
   if (!data.account) {
+    if (data.unmetered?.enabled) {
+      return (
+        <div>
+          <Fact label="计费方式" value="免计费" />
+          <Fact label="保证并发" value={String(data.unmetered.guaranteed_concurrency)} />
+        </div>
+      )
+    }
+    if (data.access_state === 'access_denied') {
+      return (
+        <div className="text-warning">
+          <Fact label="计费方式" value="免计费已停用" />
+        </div>
+      )
+    }
     return (
       <div>
         <Fact label="账务账户" value="未开通（未计费）" />

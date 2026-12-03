@@ -212,6 +212,10 @@ export interface UserSummaryResponse {
       ends_at: number
       status: SubscriptionStatus
     } | null
+    /** 已启用免计费授权的企业账号（如飞书内部号），不建积分账户。 */
+    unmetered?: boolean
+    /** 存在企业账号事实但未启用免计费授权且无积分账户时的拒单状态。 */
+    access_state?: 'access_denied' | null
     registration_source: 'invited' | 'direct_or_unknown'
     inviter: {
       user_id: string

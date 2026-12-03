@@ -371,11 +371,15 @@ describe('Admin registration provenance', () => {
       expect.arrayContaining([
         expect.objectContaining({
           user_id: inviter.id,
+          unmetered: false,
+          access_state: null,
           registration_source: 'direct_or_unknown',
           inviter: null,
         }),
         expect.objectContaining({
           user_id: invitee.id,
+          unmetered: false,
+          access_state: null,
           registration_source: 'invited',
           inviter: { user_id: inviter.id, username: inviter.username },
         }),
@@ -383,32 +387,55 @@ describe('Admin registration provenance', () => {
     )
   })
 
-  it('returns a zeroed no-wallet summary for an enterprise identity', async () => {
-    const { id } = await createOperatorUser()
-    await db.delete(creditAccounts).where(eq(creditAccounts.user_id, id))
+  it('distinguishes enabled unmetered and denied enterprise identities without creating wallets', async () => {
+    const enabledUser = await createOperatorUser()
+    const deniedUser = await createOperatorUser()
+    const now = Date.now()
+    for (const userId of [enabledUser.id, deniedUser.id]) {
+      await db.delete(creditAccounts).where(eq(creditAccounts.user_id, userId))
+      await db
+        .insert(accountFacts)
+        .values({ user_id: userId, category: 'feishu_unmetered', created_at: now })
+    }
     await db
-      .insert(accountFacts)
-      .values({ user_id: id, category: 'feishu_unmetered', created_at: Date.now() })
+      .insert(unmeteredEntitlements)
+      .values({ user_id: enabledUser.id, enabled: true, updated_at: now })
 
     const result = await request(
       'GET',
-      `/internal/admin/private/billing/users?ids=${id}`,
+      `/internal/admin/private/billing/users?ids=${enabledUser.id},${deniedUser.id}`,
       undefined,
       operatorHeaders,
     )
 
     expect(result.status).toBe(200)
-    expect(result.json.summaries).toEqual([
-      expect.objectContaining({
-        user_id: id,
-        subscription_balance: 0,
-        recharge_balance: 0,
-        subscription_expires_at: null,
-        subscription: null,
-      }),
-    ])
+    expect(result.json.summaries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user_id: enabledUser.id,
+          subscription_balance: 0,
+          recharge_balance: 0,
+          subscription_expires_at: null,
+          subscription: null,
+          unmetered: true,
+          access_state: null,
+        }),
+        expect.objectContaining({
+          user_id: deniedUser.id,
+          subscription_balance: 0,
+          recharge_balance: 0,
+          subscription_expires_at: null,
+          subscription: null,
+          unmetered: false,
+          access_state: 'access_denied',
+        }),
+      ]),
+    )
     expect(
-      await db.select().from(creditAccounts).where(eq(creditAccounts.user_id, id)),
+      await db.select().from(creditAccounts).where(eq(creditAccounts.user_id, enabledUser.id)),
+    ).toHaveLength(0)
+    expect(
+      await db.select().from(creditAccounts).where(eq(creditAccounts.user_id, deniedUser.id)),
     ).toHaveLength(0)
   })
 })
