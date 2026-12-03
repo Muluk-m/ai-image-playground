@@ -167,29 +167,32 @@ export async function getUserSummaries(userIds: string[]) {
 
   const summaries = await Promise.all(
     uniqueIds.map(async (userId) => {
-      const state = await db.transaction(async (tx) => {
+      const resolved = await db.transaction(async (tx) => {
         // Enterprise identities intentionally have no credit account. Reuse the
         // same durable-fact checks as the account snapshot so an admin listing
         // cannot create financial state (or fail in ensureAccount).
         const entitlement = await unmeteredEntitlement(tx, userId)
-        const noCreditAccount = await feishuWithoutCreditAccount(tx, userId)
-        return entitlement || noCreditAccount ? null : reconcileAccount(tx, userId)
+        const denied = !entitlement && (await feishuWithoutCreditAccount(tx, userId))
+        const state = entitlement || denied ? null : await reconcileAccount(tx, userId)
+        return { entitlement, denied, state }
       })
       const relationship = relationshipByUser.get(userId)
       const inviter = relationship ? inviterById.get(relationship.inviter_user_id) : undefined
       return {
         user_id: userId,
-        subscription_balance: state?.account?.subscription_balance ?? 0,
-        recharge_balance: state?.account?.recharge_balance ?? 0,
-        subscription_expires_at: state?.account?.subscription_expires_at ?? null,
-        subscription: state?.subscription
+        subscription_balance: resolved.state?.account?.subscription_balance ?? 0,
+        recharge_balance: resolved.state?.account?.recharge_balance ?? 0,
+        subscription_expires_at: resolved.state?.account?.subscription_expires_at ?? null,
+        subscription: resolved.state?.subscription
           ? {
-              plan_id: state.subscription.plan.id,
-              plan_name: state.subscription.plan.name,
-              ends_at: state.subscription.ends_at,
-              status: state.subscription.status,
+              plan_id: resolved.state.subscription.plan.id,
+              plan_name: resolved.state.subscription.plan.name,
+              ends_at: resolved.state.subscription.ends_at,
+              status: resolved.state.subscription.status,
             }
           : null,
+        unmetered: Boolean(resolved.entitlement),
+        access_state: resolved.denied ? ('access_denied' as const) : null,
         registration_source: relationship ? ('invited' as const) : ('direct_or_unknown' as const),
         inviter:
           relationship && inviter

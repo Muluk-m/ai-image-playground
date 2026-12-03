@@ -1,7 +1,9 @@
-import { Elysia } from 'elysia'
+import { Elysia, t } from 'elysia'
 import { parseHealthIncludePolicy, parseHealthRange, parseOpsRange } from '../../contracts'
 import { readHealthMonitor } from '../lib/health'
+import { forwardInternalBff } from '../lib/internal-bff'
 import { requireAuth } from '../lib/middleware'
+import { readReachabilityOverview } from '../lib/network-reachability'
 import { buildOpsSnapshot } from '../lib/ops'
 import {
   LogQueryError,
@@ -20,6 +22,35 @@ export const opsRoutes = new Elysia()
   .use(requireAuth)
   .get('/api/ops', ({ query }) =>
     buildOpsSnapshot(undefined, undefined, parseOpsRange(query.range)),
+  )
+
+  .get('/api/ops/reachability', () => readReachabilityOverview())
+
+  // 设置与手动触发都由后端写入：Admin 只有只读库权限。
+  .put(
+    '/api/ops/reachability/settings',
+    ({ admin, body }) =>
+      forwardInternalBff({
+        method: 'PUT',
+        path: '/internal/admin/ops/reachability/settings',
+        body,
+        operator: admin.operatorId,
+      }),
+    {
+      body: t.Object({
+        enabled: t.Boolean(),
+        ipv6_addresses: t.Array(t.String({ maxLength: 64 }), { maxItems: 32 }),
+        ipv6_host: t.Nullable(t.String({ maxLength: 253 })),
+      }),
+    },
+  )
+
+  .post('/api/ops/reachability/run', ({ admin }) =>
+    forwardInternalBff({
+      method: 'POST',
+      path: '/internal/admin/ops/reachability/run',
+      operator: admin.operatorId,
+    }),
   )
 
   .get('/api/ops/health', ({ query }) =>

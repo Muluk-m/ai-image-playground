@@ -1,7 +1,16 @@
-import type { ClientErrorKind } from '@image-playground/shared'
+import type {
+  AlertMessage,
+  ClientErrorKind,
+  ReachabilityAlertDelivery,
+  ReachabilityAlertState,
+  ReachabilityCheckStatus,
+  ReachabilityTargetResult,
+  ReachabilityTrigger,
+} from '@image-playground/shared'
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  boolean,
   check,
   doublePrecision,
   index,
@@ -9,6 +18,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import { bunJsonb, epochMs, operatorOverrideJsonb } from './common'
 
@@ -180,3 +190,64 @@ export const client_error_recoveries = pgTable(
     index('idx_client_error_recoveries_received').on(t.received_at),
   ],
 )
+
+/**
+ * 每日网络可达性检查的一次运行：从国内三家运营商的探针访问站点与观察中的 IPv6 地址。
+ * 由后端写入（worker 定时、或运营者在后台手动触发），后台只读。
+ * 同一时刻最多一条在跑；定时检查按北京时间日期去重，一天一条。
+ */
+export const network_reachability_checks = pgTable(
+  'network_reachability_checks',
+  {
+    id: text('id').primaryKey(),
+    trigger: text('trigger').$type<ReachabilityTrigger>().notNull(),
+    /** 定时检查的北京时间日期 `YYYY-MM-DD`；手动检查为空。 */
+    schedule_slot: text('schedule_slot'),
+    status: text('status').$type<ReachabilityCheckStatus>().notNull(),
+    started_at: epochMs('started_at').notNull(),
+    finished_at: epochMs('finished_at'),
+    operator_id: text('operator_id'),
+    error: text('error'),
+    results: bunJsonb('results').$type<ReachabilityTargetResult[]>(),
+    /** 这次发出的告警消息。 */
+    alerts: bunJsonb('alerts').$type<AlertMessage[]>(),
+    alert_delivery: text('alert_delivery').$type<ReachabilityAlertDelivery>(),
+    /** 下一次检查据此去重与判断恢复；告警没送到时保留上一次的状态，下一次重发。 */
+    alert_state: bunJsonb('alert_state').$type<ReachabilityAlertState>(),
+  },
+  (t) => [
+    index('idx_network_reachability_checks_started').on(t.started_at.desc()),
+    uniqueIndex('uq_network_reachability_checks_running')
+      .on(t.status)
+      .where(sql`${t.status} = 'running'`),
+    uniqueIndex('uq_network_reachability_checks_slot')
+      .on(t.schedule_slot)
+      .where(sql`${t.schedule_slot} IS NOT NULL`),
+    check('network_reachability_checks_trigger_check', sql`${t.trigger} IN ('schedule', 'manual')`),
+    check(
+      'network_reachability_checks_status_check',
+      sql`${t.status} IN ('running', 'completed', 'failed')`,
+    ),
+    check(
+      'network_reachability_checks_delivery_check',
+      sql`${t.alert_delivery} IS NULL OR ${t.alert_delivery} IN ('sent', 'failed', 'none')`,
+    ),
+  ],
+)
+
+/** 每日网络可达性检查的设置，只有一行（id = 1）。由后端写入，后台只读。 */
+export const network_reachability_settings = pgTable(
+  'network_reachability_settings',
+  {
+    id: integer('id').primaryKey(),
+    enabled: boolean('enabled').notNull().default(false),
+    ipv6_addresses: bunJsonb('ipv6_addresses').$type<string[]>().notNull(),
+    ipv6_host: text('ipv6_host'),
+    operator_id: text('operator_id').notNull(),
+    updated_at: epochMs('updated_at').notNull(),
+  },
+  (t) => [check('network_reachability_settings_singleton', sql`${t.id} = 1`)],
+)
+
+export type NetworkReachabilityCheckRow = typeof network_reachability_checks.$inferSelect
+export type NetworkReachabilitySettingsRow = typeof network_reachability_settings.$inferSelect

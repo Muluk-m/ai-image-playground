@@ -13,6 +13,7 @@ import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { startHttpServer } from './lib/httpServer'
 import { log } from './lib/logger'
 import { purgeOldTasks, purgeOrphanedAssetObjects } from './lib/maintenance'
+import { stopManualReachabilityChecks } from './lib/network-reachability'
 import {
   refreshOperatorConfig,
   refreshOperatorConfigIfChanged,
@@ -333,7 +334,10 @@ async function gracefulShutdown(signal: string): Promise<void> {
   // 开机或定时清理还在跑时先中止它：清理在批次与逐条删对象之间看停机信号收手，等它退出再关库。
   // 单次对象存储调用挂住时不无限等，上限远小于容器 75 秒的停机宽限；
   // 清理本就按崩溃安全写（先删对象再删行，或行删后对象交给桶生命周期），被截断不丢数据。
-  await Promise.race([stopMaintenance(), Bun.sleep(30_000)])
+  await Promise.race([
+    Promise.all([stopMaintenance(), stopManualReachabilityChecks()]),
+    Bun.sleep(30_000),
+  ])
 
   try {
     // Close idle canvas sockets after task drain so HTTP shutdown can finish.

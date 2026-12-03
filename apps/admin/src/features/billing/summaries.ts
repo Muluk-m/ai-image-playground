@@ -23,6 +23,56 @@ async function fetchUserSummaries(userIds: readonly string[]): Promise<UserSumma
   return { summaries: responses.flatMap((response) => response.summaries) }
 }
 
+type UserSummaryRow = UserSummaryResponse['summaries'][number]
+
+function buildUserSummary(
+  row: UserSummaryRow,
+  ranked: readonly string[],
+  now: number,
+): PrivateAdminUserSummary {
+  const provenance = {
+    registrationSource: row.registration_source,
+    inviter: row.inviter ? { userId: row.inviter.user_id, username: row.inviter.username } : null,
+  }
+  if (row.unmetered) {
+    return {
+      primary: '免计费',
+      secondary: '',
+      tone: 'default',
+      ...provenance,
+    }
+  }
+  if (row.access_state === 'access_denied') {
+    return {
+      primary: '免计费已停用',
+      secondary: '',
+      tone: 'warning',
+      ...provenance,
+    }
+  }
+  const total = row.subscription_balance + row.recharge_balance
+  const expiring =
+    row.subscription &&
+    row.subscription.ends_at > now &&
+    row.subscription.ends_at <= now + 7 * 86_400_000
+  const tier = tierOf(row.subscription?.plan_id ?? null, ranked)
+  return {
+    primary: `${credits(total)} 积分`,
+    secondary: row.subscription
+      ? `${row.subscription.plan_name} · 至 ${new Date(row.subscription.ends_at).toLocaleDateString()}`
+      : '无生效套餐',
+    tone: expiring || total === 0 ? 'warning' : 'default',
+    accent: TIER_COLORS[tier],
+    badge: createElement(TierBadge, {
+      tier,
+      size: 16,
+      'aria-hidden': true,
+      focusable: false,
+    }),
+    ...provenance,
+  }
+}
+
 function useUserSummaries(
   userIds: readonly string[],
   enabled: boolean,
@@ -43,35 +93,12 @@ function useUserSummaries(
   return useMemo(() => {
     const summaries: Record<string, PrivateAdminUserSummary> = {}
     const ranked = rankedPlanIds((catalog.data?.plans ?? []).filter((plan) => plan.active))
+    const now = Date.now()
     for (const row of query.data?.summaries ?? []) {
-      const total = row.subscription_balance + row.recharge_balance
-      const now = Date.now()
-      const expiring =
-        row.subscription &&
-        row.subscription.ends_at > now &&
-        row.subscription.ends_at <= now + 7 * 86_400_000
-      const tier = tierOf(row.subscription?.plan_id ?? null, ranked)
-      summaries[row.user_id] = {
-        primary: `${credits(total)} 积分`,
-        secondary: row.subscription
-          ? `${row.subscription.plan_name} · 至 ${new Date(row.subscription.ends_at).toLocaleDateString()}`
-          : '无生效套餐',
-        tone: expiring || total === 0 ? 'warning' : 'default',
-        accent: TIER_COLORS[tier],
-        badge: createElement(TierBadge, {
-          tier,
-          size: 16,
-          'aria-hidden': true,
-          focusable: false,
-        }),
-        registrationSource: row.registration_source,
-        inviter: row.inviter
-          ? { userId: row.inviter.user_id, username: row.inviter.username }
-          : null,
-      }
+      summaries[row.user_id] = buildUserSummary(row, ranked, now)
     }
     return summaries
   }, [catalog.data, query.data])
 }
 
-export { useUserSummaries }
+export { buildUserSummary, useUserSummaries }
