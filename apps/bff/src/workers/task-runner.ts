@@ -3,7 +3,7 @@ import {
   imageRateMultiplier,
   isContentPolicyEmptyResult,
   isContentPolicyRejection,
-  isGptSub2apiDeliverable,
+  isGptCeilingEntry,
   isModelUnavailableRejection,
   QUEUE_TIMEOUTS,
   type TaskErrorType,
@@ -253,14 +253,18 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     fallbackModel =
       task.provider === 'gemini' ? await rateLimitFallbackModel(task.model) : undefined
     await execution.recordGptKey(null)
+    const gptMember = gptDirectConfigured(task.model)
+      ? await isActiveMember(task.user_id)
+      : undefined
     const upstreamCall: UpstreamCallParams = {
       reconciliationRequired: task.reconciliation_required,
       taskId: id,
       strictImageRequest: request.strict_image_request,
       model: task.model,
-      ...(gptDirectConfigured(task.model)
+      ...(gptMember !== undefined
         ? {
-            gptMember: !isGptSub2apiDeliverable(request) || (await isActiveMember(task.user_id)),
+            gptMember,
+            gptDefaultHighQuality: gptMember && !isGptCeilingEntry(task.metering?.tier?.entry),
           }
         : {}),
       persistedGptRoute: task.gpt_route,

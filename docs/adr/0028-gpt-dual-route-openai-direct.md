@@ -14,7 +14,7 @@ BFF 拆成多个单图任务。OpenAI 组织是 Tier 1（每模型 20 张/分钟
   `adaptGptRequest`）：
   - sub2api：把构图句写进提示词（`buildAspectInstruction`，已有就不重复）；n 照旧 fan-out。
   - 直连：发原生 size / quality / n；提交时钉上的防改写前缀与构图句用 `unshapeQueuePrompt` 剥掉；
-    `auto` 画质改发 `medium`（auto 可能出高画质，成本没有上限）。
+    2.5 的 `auto`/未指定画质：2026-12-03 起会员创作页直出（`web-direct`）与 CLI（`cli-strict`）改发 `high`（高画质在 2026-11-12 `#1836` 起已是会员同价权益，实测 `medium` 在复杂多图海报上会出现乱码与细节退化，导致会员从 sub2api 切直连后画质反降）；非会员及 `agent` / `stage` / `batch` / `look` ceiling 入口仍改发 `medium`（不越过会员门与 ceiling 收口）；显式选了 `low` / `medium` / `high` 原样透传。直连预算预占与兜底估算同步按解析后的画质计算。
   - 防改写前缀仍由创作页开关与智能体在提交时加；构图句在直连开着时由服务端在 sub2api 这一侧补
     （前端看到 `size` 能力后不再写）。
 - **直连只上 flare 与 sunburst**（`packages/shared/src/gpt-direct.ts` `GPT_DIRECT_MODELS`）。

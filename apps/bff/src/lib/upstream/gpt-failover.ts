@@ -6,6 +6,7 @@ import {
 } from '@image-playground/shared'
 import { config } from '../../config'
 import { log } from '../logger'
+import { allowsGptDefaultHighQuality } from './adapters/gpt-request'
 import {
   GptImage26RouteUnavailableError,
   ImagePlanRequiredError,
@@ -156,9 +157,16 @@ export async function callGptDualRoute(
 ): Promise<UpstreamCallResult> {
   const { model, request } = params
   const member = params.gptMember === true
+  const defaultHighQuality = allowsGptDefaultHighQuality(params)
   const deadlineAt = Date.now() + QUEUE_TIMEOUTS.UPSTREAM_HARD_TIMEOUT_MS
   const strict = requiresGptDirect(params)
-  const first = await firstGptRoute({ model, member, request, strictImageRequest: strict })
+  const first = await firstGptRoute({
+    model,
+    member,
+    defaultHighQuality,
+    request,
+    strictImageRequest: strict,
+  })
   const other: GptRoute = first === 'direct' ? 'sub2api' : 'direct'
 
   /** 换到 other 这条路此刻是否可行：时间够、对方没熔断、直连有额度与预算。 */
@@ -167,7 +175,7 @@ export async function callGptDualRoute(
     if (params.signal?.aborted) return false
     if (deadlineAt - Date.now() < GPT_FAILOVER_MIN_REMAINING_MS) return false
     if (other === 'sub2api') return !sub2apiBreakerOpen()
-    return directAvailableNow(model, request)
+    return directAvailableNow(model, request, defaultHighQuality)
   }
 
   const run = async (kind: GptRoute, timeoutMs?: number) => {

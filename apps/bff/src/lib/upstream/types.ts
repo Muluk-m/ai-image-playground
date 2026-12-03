@@ -28,6 +28,11 @@ export interface UpstreamCallParams {
   persistedGptRoute?: 'direct' | 'sub2api' | null
   /** 账号是会员：GPT Image 默认走 OpenAI 直连（见 upstream/gpt-routing.ts）。 */
   gptMember?: boolean
+  /**
+   * 2.5 直连未指定或 auto 画质时是否默认发 high。
+   * 缺省跟随 gptMember；智能体/批量/阶段授权/灵感套用等 ceiling 入口显式关掉，避免与提交阶段收口倒挂。
+   */
+  gptDefaultHighQuality?: boolean
   /** Server-persisted CLI contract; premium GPT requests may only execute on direct. */
   strictImageRequest?: boolean
   /** 直连请求派发时记录安全指纹；与响应一起等待落库，不推迟传输启动。 */

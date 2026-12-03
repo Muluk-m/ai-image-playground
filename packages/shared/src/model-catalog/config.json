@@ -147,7 +147,7 @@
         "quality": {
           "source": "probe",
           "at": "2026-10-31",
-          "note": "直连如实兑现 low/medium/high（输出 token 1K 196/439/1756），auto 由 BFF 改发 medium"
+          "note": "直连如实兑现 low/medium/high（输出 token 1K 196/439/1756），auto 由 BFF 对会员改发 high、非会员改发 medium"
         },
         "etaSeconds": {
           "source": "probe",
@@ -304,7 +304,7 @@
         "quality": {
           "source": "probe",
           "at": "2026-10-31",
-          "note": "直连如实兑现 low/medium/high（输出 token 1K 196/439/1756），auto 由 BFF 改发 medium"
+          "note": "直连如实兑现 low/medium/high（输出 token 1K 196/439/1756），auto 由 BFF 对会员改发 high、非会员改发 medium"
         },
         "etaSeconds": {
           "source": "probe",

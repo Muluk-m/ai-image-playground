@@ -45,6 +45,24 @@ describe('image adapters plan platform requests into upstream calls', () => {
     expect(plan.applied).toMatchObject({ size: '1024x1024', quality: 'medium', n: 4 })
   })
 
+  it('direct defaults omitted quality to high for members and medium for non-members', () => {
+    const memberPlan = openaiImagesDirect.plan(
+      { prompt: 'a cat', resolution: '2K', ratio: '1:1', count: 1 },
+      'gpt-image-2.5-flare',
+      { ...member, supportsNativeN: true, gptRoute: 'direct' },
+    )
+    expect(memberPlan.calls[0]!.body).toMatchObject({ size: '2048x2048', quality: 'high' })
+    expect(memberPlan.applied).toMatchObject({ size: '2048x2048', quality: 'high' })
+
+    const nonMemberPlan = openaiImagesDirect.plan(
+      { prompt: 'a cat', resolution: '2K', ratio: '1:1', count: 1 },
+      'gpt-image-2.5-flare',
+      { member: false, directOn: true, supportsNativeN: true, gptRoute: 'direct' },
+    )
+    expect(nonMemberPlan.calls[0]!.body).toMatchObject({ size: '2048x2048', quality: 'medium' })
+    expect(nonMemberPlan.applied).toMatchObject({ size: '2048x2048', quality: 'medium' })
+  })
+
   it('does not strip a guard that the caller already left on the queue request', () => {
     const prompt = `${PROMPT_REWRITE_GUARD_PREFIX}\na cat`
     const plan = openaiImagesDirect.plan({ prompt: 'unused', count: 1 }, 'gpt-image-2.5-flare', {
