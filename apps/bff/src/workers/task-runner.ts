@@ -3,7 +3,6 @@ import {
   imageRateMultiplier,
   isContentPolicyEmptyResult,
   isContentPolicyRejection,
-  isGptSub2apiDeliverable,
   isModelUnavailableRejection,
   QUEUE_TIMEOUTS,
   type TaskErrorType,
@@ -260,7 +259,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       model: task.model,
       ...(gptDirectConfigured(task.model)
         ? {
-            gptMember: !isGptSub2apiDeliverable(request) || (await isActiveMember(task.user_id)),
+            gptMember: await isActiveMember(task.user_id),
           }
         : {}),
       persistedGptRoute: task.gpt_route,

@@ -18,7 +18,7 @@ import type {
 export { agnesAdapter } from './agnes'
 export { isResolutionTier } from './catalog'
 export { geminiAdapter } from './gemini'
-export { adaptGptRequest } from './gpt-request'
+export { adaptGptRequest, resolvedGptDirectQuality } from './gpt-request'
 export { grokAdapter } from './grok'
 export { openaiImagesDirect, openaiImagesSub2api } from './openai-images'
 export { openaiResponsesAdapter } from './openai-responses'

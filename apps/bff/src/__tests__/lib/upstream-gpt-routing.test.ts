@@ -162,12 +162,12 @@ describe('route choice', () => {
     await call({ prompt: guarded, size: '2560x1440', quality: 'auto' }, true)
 
     expect(sent.map((one) => one.route)).toEqual(['direct'])
-    // 直连认原生参数：剥掉提交时钉上的机器指令，auto 改发 medium。
+    // 直连认原生参数：剥掉提交时钉上的机器指令，会员 auto 改发 high。
     expect(sent[0]!.body).toMatchObject({
       model: MODEL,
       prompt: 'a cat',
       size: '2560x1440',
-      quality: 'medium',
+      quality: 'high',
     })
     expect(sent[0]!.headers).toMatchObject({
       authorization: 'Bearer direct-key',
@@ -180,6 +180,7 @@ describe('route choice', () => {
     expect(usage).toMatchObject({
       task_id: 'task-1',
       model: MODEL,
+      quality: 'high',
       images: 1,
       output_tokens: 439,
       cost_micro_usd: 13_255,
@@ -187,6 +188,17 @@ describe('route choice', () => {
       key_fingerprint: fingerprintOf('direct-key').fingerprint,
     })
     expect(JSON.stringify(usage)).not.toContain('direct-key')
+  })
+
+  it('keeps explicit medium/low quality for members and defaults non-member 2K auto to medium', async () => {
+    await call({ size: '2048x2048', quality: 'medium' }, true)
+    expect(sent[0]!.route).toBe('direct')
+    expect(sent[0]!.body).toMatchObject({ size: '2048x2048', quality: 'medium' })
+
+    sent = []
+    await call({ size: '2048x2048', quality: 'auto' }, false)
+    expect(sent[0]!.route).toBe('direct')
+    expect(sent[0]!.body).toMatchObject({ size: '2048x2048', quality: 'medium' })
   })
 
   it.each([
@@ -269,11 +281,13 @@ describe('route choice', () => {
   })
 
   it('moves a member to sub2api when this month would go over the direct budget', async () => {
+    // 1K high 预估 1756 × $30/M = 52,680 微美元（medium 仅 13,170 微美元）；
+    // 剩 30,000 微美元装得下 medium、装不下 high，确认按高画质预估拦住，不超月预算。
     await db.insert(schema.gpt_direct_usage).values({
       id: 'spent',
       model: MODEL,
       images: 1,
-      cost_micro_usd: 999_000,
+      cost_micro_usd: 970_000,
       estimated: false,
       created_at: Date.now(),
     })

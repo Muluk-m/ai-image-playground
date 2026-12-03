@@ -167,7 +167,7 @@ export async function callGptDualRoute(
     if (params.signal?.aborted) return false
     if (deadlineAt - Date.now() < GPT_FAILOVER_MIN_REMAINING_MS) return false
     if (other === 'sub2api') return !sub2apiBreakerOpen()
-    return directAvailableNow(model, request)
+    return directAvailableNow(model, request, member)
   }
 
   const run = async (kind: GptRoute, timeoutMs?: number) => {

@@ -51,7 +51,9 @@ export async function executeViaRoute(
 ): Promise<UpstreamCallResult> {
   const { provider, model } = params
   const { style, forceB64Json, supportsModeration, supportsNativeN, gptRoute } = route
-  let request = gptRoute ? adaptGptRequest(gptRoute, model, params.request) : params.request
+  let request = gptRoute
+    ? adaptGptRequest(gptRoute, model, params.request, { member: params.gptMember === true })
+    : params.request
   // 原生 n 只适用于无参考图的 Images generations；Responses 图片工具不接受 tools[].n。
   const requestedImageCount = Math.max(1, request.n ?? 1)
   const useNativeN =
