@@ -111,11 +111,11 @@ export function recordSub2apiOutcome(ok: boolean): void {
 export async function directAvailableNow(
   model: string,
   request: { size?: string; quality?: string; n?: number },
-  member = false,
+  defaultHighQuality = false,
 ): Promise<boolean> {
   if (!gptDirectConfigured(model)) return false
   const images = Math.max(1, request.n ?? 1)
-  const quality = resolvedGptDirectQuality(model, request.quality, member)
+  const quality = resolvedGptDirectQuality(model, request.quality, defaultHighQuality)
   const key = await selectDirectKey({
     estimateMicroUsd: estimateDirectCostMicroUsd(request.size, quality, images),
   })
@@ -133,15 +133,17 @@ export async function directAvailableNow(
 export async function firstGptRoute(input: {
   model: string
   member: boolean
+  defaultHighQuality?: boolean
   request: { size?: string; quality?: string; n?: number }
   strictImageRequest?: boolean
 }): Promise<GptRoute> {
+  const highDefault = input.defaultHighQuality ?? input.member
   if (input.strictImageRequest && !isGptSub2apiDeliverable(input.request)) {
-    if (!(await directAvailableNow(input.model, input.request, input.member)))
+    if (!(await directAvailableNow(input.model, input.request, highDefault)))
       throw new ImagePlanRequiredError()
     return 'direct'
   }
   const member = input.member || !isGptSub2apiDeliverable(input.request)
   if (!member && !sub2apiBreakerOpen()) return 'sub2api'
-  return (await directAvailableNow(input.model, input.request, input.member)) ? 'direct' : 'sub2api'
+  return (await directAvailableNow(input.model, input.request, highDefault)) ? 'direct' : 'sub2api'
 }

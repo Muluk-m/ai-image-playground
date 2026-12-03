@@ -1,4 +1,4 @@
-import { adaptGptRequest } from '../adapters'
+import { adaptGptRequest, allowsGptDefaultHighQuality } from '../adapters'
 import { type ConcurrencyGate, getConcurrencyGate } from '../concurrency'
 import { withoutModeration } from '../openai'
 import type { UpstreamRoute } from '../routes'
@@ -52,7 +52,9 @@ export async function executeViaRoute(
   const { provider, model } = params
   const { style, forceB64Json, supportsModeration, supportsNativeN, gptRoute } = route
   let request = gptRoute
-    ? adaptGptRequest(gptRoute, model, params.request, { member: params.gptMember === true })
+    ? adaptGptRequest(gptRoute, model, params.request, {
+        member: allowsGptDefaultHighQuality(params),
+      })
     : params.request
   // 原生 n 只适用于无参考图的 Images generations；Responses 图片工具不接受 tools[].n。
   const requestedImageCount = Math.max(1, request.n ?? 1)

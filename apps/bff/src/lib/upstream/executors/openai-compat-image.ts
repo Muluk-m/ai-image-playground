@@ -1,6 +1,6 @@
 import { FormData } from 'undici'
 import { config } from '../../../config'
-import { planDispatchedImage, stampReceipt } from '../adapters'
+import { allowsGptDefaultHighQuality, planDispatchedImage, stampReceipt } from '../adapters'
 import { createAsyncTaskRunner, fanOutRequests } from '../fanout'
 import { gptDirectConfigured } from '../gpt-routing'
 import { isGrokImagine2, normalizeGrokEditInputs, normalizeGrokImagine2EditInputs } from '../grok'
@@ -71,7 +71,7 @@ export const openaiCompatImageExecutor: UpstreamExecutor = {
         ? { imageResponsesModel: config.upstream.imageResponsesModel }
         : {}),
       useImageResponses,
-      member: params.gptMember === true,
+      member: allowsGptDefaultHighQuality(params),
       directOn: gptDirectConfigured(model),
     })
     if (!dispatched || dispatched.plan.calls.length === 0) {

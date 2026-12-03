@@ -1,5 +1,5 @@
 import { log } from '../logger'
-import { resolvedGptDirectQuality } from './adapters/gpt-request'
+import { allowsGptDefaultHighQuality, resolvedGptDirectQuality } from './adapters/gpt-request'
 import {
   UpstreamPartialResultError,
   UpstreamQueueTimeoutError,
@@ -88,7 +88,7 @@ export async function settleDirectAttempt(input: {
   const quality = resolvedGptDirectQuality(
     input.params.model,
     request.quality,
-    input.params.gptMember === true,
+    allowsGptDefaultHighQuality(input.params),
   )
   await recordDirectUsage({
     ...(input.params.taskId ? { taskId: input.params.taskId } : {}),
@@ -113,7 +113,11 @@ export async function callDirectTryingKeys(
   onAttempt: (fingerprint: string) => void | Promise<void>,
 ): Promise<{ result: UpstreamCallResult; fingerprint: string; reservationId?: string }> {
   const images = Math.max(1, params.request.n ?? 1)
-  const quality = resolvedGptDirectQuality(model, params.request.quality, params.gptMember === true)
+  const quality = resolvedGptDirectQuality(
+    model,
+    params.request.quality,
+    allowsGptDefaultHighQuality(params),
+  )
   const estimate = estimateDirectCostMicroUsd(params.request.size, quality, images)
   const exclude = new Set<string>()
   let lastError: unknown

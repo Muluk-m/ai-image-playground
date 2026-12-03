@@ -201,6 +201,29 @@ describe('route choice', () => {
     expect(sent[0]!.body).toMatchObject({ size: '2048x2048', quality: 'medium' })
   })
 
+  it('keeps member ceiling-entry auto requests on direct with medium quality and medium budget estimate', async () => {
+    // 剩 30,000 微美元装得下 1K medium (13,170)、装不下 1K high (52,680)：
+    // ceiling 入口（agent/batch/stage/look）仍走直连但按 medium 预估并发送 medium。
+    await db.insert(schema.gpt_direct_usage).values({
+      id: 'spent-ceiling',
+      model: MODEL,
+      images: 1,
+      cost_micro_usd: 970_000,
+      estimated: false,
+      created_at: Date.now(),
+    })
+    await callUpstream({
+      provider: 'openai-compat',
+      model: MODEL,
+      taskId: 'task-ceiling',
+      gptMember: true,
+      gptDefaultHighQuality: false,
+      request: { prompt: 'a cat', quality: 'auto' },
+    })
+    expect(sent.map((one) => one.route)).toEqual(['direct'])
+    expect(sent[0]!.body).toMatchObject({ model: MODEL, quality: 'medium' })
+  })
+
   it.each([
     'gpt-image-2.6-flare',
     'gpt-image-2.6-sunburst',
@@ -422,7 +445,12 @@ describe('failover', () => {
     expect(sent.map((one) => one.route)).toEqual(['direct', 'sub2api'])
     expect(routes.at(-1)).toBe('sub2api')
     const [usage] = await db.select().from(schema.gpt_direct_usage)
-    expect(usage).toMatchObject({ estimated: true, output_tokens: null })
+    expect(usage).toMatchObject({
+      estimated: true,
+      output_tokens: null,
+      quality: 'high',
+      cost_micro_usd: 52_680,
+    })
   })
 
   it('lets a non-member borrow direct when sub2api runs past the attempt timeout', async () => {

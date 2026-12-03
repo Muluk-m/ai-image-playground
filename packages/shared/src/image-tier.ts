@@ -31,6 +31,11 @@ const ENTRY_POLICY: Record<ImageTierEntry, { gpt: GptPolicy; gemini: GeminiPolic
   look: { gpt: 'ceiling', gemini: 'by-member' },
 }
 
+/** 该入口的 GPT 请求统一收到非会员上限（会员与非会员同口径，不自动升为高画质）。 */
+export function isGptCeilingEntry(entry: ImageTierEntry | undefined): boolean {
+  return entry !== undefined && ENTRY_POLICY[entry].gpt === 'ceiling'
+}
+
 export interface ImageTierInput<T extends ImageRateRequest> {
   readonly model: string
   /** `gemini` 走 Gemini 的会员收口；`openai-compat` 的 4K 按 `size` 的像素折算。 */
