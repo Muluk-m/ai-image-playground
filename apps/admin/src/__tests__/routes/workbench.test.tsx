@@ -86,7 +86,24 @@ vi.mock('../../lib/api-client', () => {
             last_submitted_at: window.from,
           },
         ],
-        models: [],
+        models: [
+          {
+            model: 'gpt-image-2',
+            tasks: 3,
+            completed: 1,
+            failed: 1,
+            upstream_invocations: 4,
+            failures: [{ error_type: 'upstream_timeout', count: 1 }],
+          },
+          {
+            model: 'gemini-3-pro-image-preview',
+            tasks: 1,
+            completed: 0,
+            failed: 0,
+            upstream_invocations: 1,
+            failures: [],
+          },
+        ],
         truncated: false,
         activity: {
           window: selectedWindow,
@@ -472,6 +489,20 @@ describe('概览', () => {
         (url) => url.startsWith('/api/overview?') || url.startsWith('/api/client-errors'),
       ),
     ).toBe(false)
+    const modelTable = screen.getByRole('table', { name: '各模型生成任务' })
+    expect(within(modelTable).getByRole('link', { name: 'gpt-image-2' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('model=gpt-image-2'),
+    )
+    expect(within(modelTable).getByText('75%')).toBeInTheDocument()
+    expect(within(modelTable).getByRole('link', { name: 'gpt-image-2的失败任务' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('status=failed'),
+    )
+    expect(
+      within(modelTable).getByRole('link', { name: 'gemini-3-pro-image-preview' }),
+    ).toBeInTheDocument()
+    expect(within(modelTable).getByText('25%')).toBeInTheDocument()
   })
 
   it('shows a load failure instead of inventing generation records', async () => {

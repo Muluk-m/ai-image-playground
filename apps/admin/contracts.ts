@@ -689,7 +689,7 @@ export function parseGenerationTaskFilters(input: Record<string, unknown>): Gene
   return out
 }
 
-export interface GenerationOverviewResult extends GenerationUsersOverview {
+export interface GenerationOverviewResult extends TodayOverviewResult {
   activity: OverviewActivityResult
 }
 

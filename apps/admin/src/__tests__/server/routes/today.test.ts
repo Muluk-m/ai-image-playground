@@ -217,6 +217,9 @@ describe('today generation overview', () => {
     expect(data.actors).toEqual([
       expect.objectContaining({ id: 'today-user', username: 'alice', tasks: 2, failed: 2 }),
     ])
+    expect(data.models).toEqual([
+      expect.objectContaining({ model: 'gpt-image-2', tasks: 2, completed: 0, failed: 2 }),
+    ])
     const tasks = await request(
       `/api/tasks?from=${from + 1500}&to=${to}&userId=today-user&status=failed`,
     )
