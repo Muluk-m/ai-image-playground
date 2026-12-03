@@ -6,6 +6,7 @@ import {
   Bug,
   ClipboardList,
   Cpu,
+  Globe,
   HeartPulse,
   Inbox,
   LogOut,
@@ -52,6 +53,7 @@ export type NavTo =
   | '/announcements'
   | '/ops'
   | '/status'
+  | '/network'
   | '/errors'
   | '/logs'
   | '/audit'
@@ -109,6 +111,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { to: '/logs', icon: ScrollText, label: '服务端日志' },
       { to: '/ops', icon: HeartPulse, label: '运维看板' },
       { to: '/status', icon: Radar, label: '健康监测' },
+      { to: '/network', icon: Globe, label: '网络可达性' },
       { to: '/errors', icon: Bug, label: '前端错误' },
     ],
   },

@@ -13,10 +13,12 @@ import { initChannels, refreshChannelsIfChanged } from './lib/channels'
 import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { log } from './lib/logger'
 import { purgeOldHostSamples, recoverAbandonedTasks, recoverTasksByIds } from './lib/maintenance'
+import { runScheduledReachabilityCheck } from './lib/network-reachability'
 import {
   refreshOperatorConfig,
   refreshOperatorConfigIfChanged,
 } from './lib/operator-config-overrides'
+import { startPeriodicSteps } from './lib/periodic'
 import { assertPrivateBffOverlayPresent, loadPrivateBffOverlay } from './lib/private-overlay'
 import { startSharedMaintenance } from './lib/shared-maintenance'
 import { initTelemetry, shutdownTelemetry } from './lib/telemetry'
@@ -26,6 +28,7 @@ import { UPSTREAM_SECRET_REFRESH_MS } from './lib/upstream-secrets'
 import { registerAppAlertScan } from './ops/alert-kick'
 import { alertTargetsConfigured, createAlertSenderFromEnv } from './ops/alert-sender'
 import { createAppAlerting } from './ops/app-alerts'
+import { createGlobalpingProber } from './ops/reachability-probe'
 import { AgentBatchLoop } from './workers/agent-batch-loop'
 import { abortAllRunningAnalysisTasks, runningAnalysisTaskIds } from './workers/analysis-runner'
 import { abortAllRunningTasks, runningTaskIds } from './workers/task-execution'
@@ -91,14 +94,23 @@ const stopHeartbeat = startHeartbeat({
   }),
 })
 // 队列积压、备份断了、后端心跳断了：每次维护循环看一眼，该发就发。没配地址就安静跳过。
-const checkAppAlerts = createAppAlerting({
-  send: createAlertSenderFromEnv({
-    deployment: process.env.OPS_DEPLOYMENT_NAME?.trim() || 'deployment',
-    onPartialFailure: (error) =>
-      log.warn({ event: 'ops.alert_target_failed', err: error.message }, 'an alert target failed'),
-  }),
+const sendOpsAlerts = createAlertSenderFromEnv({
+  deployment: process.env.OPS_DEPLOYMENT_NAME?.trim() || 'deployment',
+  onPartialFailure: (error) =>
+    log.warn({ event: 'ops.alert_target_failed', err: error.message }, 'an alert target failed'),
 })
+const checkAppAlerts = createAppAlerting({ send: sendOpsAlerts })
 registerAppAlertScan(checkAppAlerts)
+// 每日网络可达性检查：每 10 分钟看一眼是否到点（北京时间 10 点后、今天还没跑过、后台已开启）。
+const reachabilityDeps = { prober: createGlobalpingProber(), send: sendOpsAlerts }
+const stopReachabilitySchedule = startPeriodicSteps(10 * 60_000, [
+  {
+    event: 'ops.reachability_schedule_failed',
+    run: async (signal) => {
+      await runScheduledReachabilityCheck(reachabilityDeps, signal)
+    },
+  },
+])
 let privateMaintenance: Promise<void> | undefined
 let operatorConfigRefresh: Promise<unknown> | undefined
 const stopOpsMaintenance = startSharedMaintenance({
@@ -237,6 +249,7 @@ async function gracefulShutdown(signal: string): Promise<void> {
   clearInterval(staleScanTimer)
   clearInterval(upstreamSecretTimer)
   const opsMaintenanceStopped = stopOpsMaintenance()
+  const reachabilityStopped = stopReachabilitySchedule()
   await workerHealthServer.stop()
   const drainTimeoutMs = config.worker.drainTimeoutMs
   log.info(
@@ -255,6 +268,7 @@ async function gracefulShutdown(signal: string): Promise<void> {
       }),
     ]).finally(() => clearTimeout(maintenanceTimeout)),
     opsMaintenanceStopped,
+    reachabilityStopped,
   ])
   let batchSettled = batchIdle
   if (!schedulerIdle || !batchIdle) {

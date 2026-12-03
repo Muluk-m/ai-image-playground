@@ -130,5 +130,8 @@ describe('prompt & feedback navigation', () => {
     )
     const opsEntries = NAV_GROUPS.find((group) => group.label === '运维')?.entries
     expect(opsEntries).toContainEqual(expect.objectContaining({ to: '/status', label: '健康监测' }))
+    expect(opsEntries).toContainEqual(
+      expect.objectContaining({ to: '/network', label: '网络可达性' }),
+    )
   })
 })

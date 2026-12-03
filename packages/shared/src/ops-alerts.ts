@@ -27,6 +27,10 @@ export type AlertRule =
   | 'gpt-budget'
   | 'gpt-key'
   | 'operator-config'
+  /** 每日网络可达性检查：站点在某家运营商不可达（见 network-reachability.ts，不经 evaluateAlerts）。 */
+  | 'reachability'
+  /** 每日网络可达性检查：观察中的 IPv6 地址在可达与被封之间切换。 */
+  | 'reachability-ipv6'
 
 /**
  * 这一轮看到的现状。某一块没取到就别给它：缺失既不触发，也不会被当成已恢复。
