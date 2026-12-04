@@ -355,6 +355,175 @@ describe('队列轮询与取图的超时、兜底', () => {
     await done
   })
 
+  describe('状态轮询的网络层失败不判任务失败', () => {
+    const blocked = () => {
+      // DevTools 拦截请求：fetch 立刻以 TypeError（ERR_BLOCKED_BY_CLIENT）失败，不是挂住。
+      throw new TypeError('Failed to fetch')
+    }
+
+    it('状态请求立刻失败很多次：卡片不失败，提示重连，第 3 次失败起就去取 /result 并完成', async () => {
+      const { callQueueChannelApi } = await load()
+      const phases: string[] = []
+      const startedAt = Date.now()
+      const { counts, times } = routeFetch({
+        status: blocked,
+        result: () => json(resultCompleted),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(
+        opts({ onQueueStatus: (phase: string) => phases.push(phase) }),
+        profile,
+        channel,
+      )
+      await vi.runAllTimersAsync()
+      const result = await done
+
+      expect(result.images).toHaveLength(1)
+      expect(counts.result).toBe(1)
+      // 不是等 30 s / 3 min 的时间阈值：状态请求接连失败 3 次（0.5 + 1 + 2 s 退避）就探测。
+      expect(times.result[0]! - startedAt).toBeLessThan(10_000)
+      expect(counts.status).toBeGreaterThanOrEqual(3)
+      expect(phases).toEqual(['reconnecting'])
+      expect(stages()).toContain('poll-failing')
+    })
+
+    it('状态请求持续失败超过原先的 5 次上限：不判失败，/result 没好（425）就继续退避重试直到好', async () => {
+      const { callQueueChannelApi } = await load()
+      const { counts } = routeFetch({
+        status: blocked,
+        result: (n) => (n < 4 ? json({ error: 'task_not_ready' }, 425) : json(resultCompleted)),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(opts(), profile, channel)
+      await vi.runAllTimersAsync()
+
+      await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+      // 原先第 5 次失败就抛「连不上生成服务」；现在远不止 5 次。
+      expect(counts.status).toBeGreaterThan(5)
+      expect(counts.result).toBe(4)
+    })
+
+    it('5xx / 502 / 503 / 504 / 425 / 429 的状态响应都是短暂错误，恢复后照常完成', async () => {
+      const { callQueueChannelApi } = await load()
+      const codes = [500, 502, 503, 504, 425, 429, 408, 503]
+      const { counts } = routeFetch({
+        status: (n) =>
+          n <= codes.length ? json({ error: 'boom' }, codes[n - 1]) : json(completed),
+        result: () => json({ error: 'task_not_ready' }, 425),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(opts(), profile, channel)
+      await vi.runAllTimersAsync()
+
+      await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+      expect(counts.status).toBe(codes.length + 1)
+    })
+
+    it('回到「有进展」后重置：之后再失败从头计数，提示可再次出现', async () => {
+      const { callQueueChannelApi } = await load()
+      const phases: string[] = []
+      const script = ['fail', 'fail', 'fail', 'pending', 'fail', 'fail', 'fail', 'done']
+      routeFetch({
+        status: (n) => {
+          const step = script[n - 1]
+          if (step === 'fail') return blocked()
+          return json(step === 'pending' ? pending('generating') : completed)
+        },
+        result: () => json({ error: 'task_not_ready' }, 425),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(
+        opts({ onQueueStatus: (phase: string) => phases.push(phase) }),
+        profile,
+        channel,
+      )
+      await vi.runAllTimersAsync()
+      await done
+      expect(phases).toEqual(['reconnecting', 'generating', 'reconnecting'])
+    })
+
+    it('服务端明确给了失败终态仍然失败：来自 /status', async () => {
+      const { callQueueChannelApi } = await load()
+      routeFetch({
+        status: (n) =>
+          n < 3
+            ? blocked()
+            : json({
+                request_id: 'rid-1',
+                status: 'failed',
+                error: { message: 'upstream-broke', type: 'unknown' },
+              }),
+      })
+      const done = expect(callQueueChannelApi(opts(), profile, channel)).rejects.toThrow(
+        'upstream-broke',
+      )
+      await vi.runAllTimersAsync()
+      await done
+    })
+
+    it('服务端明确给了失败终态仍然失败：状态一直连不上、终态来自兜底的 /result', async () => {
+      const { callQueueChannelApi } = await load()
+      routeFetch({
+        status: blocked,
+        result: () =>
+          json({
+            request_id: 'rid-1',
+            status: 'failed',
+            error: { message: 'upstream-broke', type: 'unknown' },
+          }),
+      })
+      const done = expect(callQueueChannelApi(opts(), profile, channel)).rejects.toThrow(
+        'upstream-broke',
+      )
+      await vi.runAllTimersAsync()
+      await done
+    })
+
+    it('取消终态同样生效', async () => {
+      const { callQueueChannelApi } = await load()
+      const { isTaskCancelled } = await import('../../../lib/taskError')
+      routeFetch({
+        status: blocked,
+        result: () => json({ request_id: 'rid-1', status: 'cancelled' }),
+      })
+      const done = callQueueChannelApi(opts(), profile, channel).then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      await vi.runAllTimersAsync()
+      expect(isTaskCancelled(await done)).toBe(true)
+    })
+
+    it('明确的 404 / 403（任务不存在、无权限）立即失败，不重试', async () => {
+      const { callQueueChannelApi } = await load()
+      for (const code of [404, 403]) {
+        vi.restoreAllMocks()
+        const { counts } = routeFetch({ status: () => json({ error: 'nope' }, code) })
+        const done = expect(callQueueChannelApi(opts(), profile, channel)).rejects.toThrow()
+        await vi.runAllTimersAsync()
+        await done
+        expect(counts.status).toBe(1)
+      }
+    })
+
+    it('一直连不上直到整体上限才放弃：不会提前失败，/result 探测间隔不低于 30 s', async () => {
+      const { callQueueChannelApi } = await load()
+      const { counts, times } = routeFetch({
+        status: blocked,
+        result: () => json({ error: 'task_not_ready' }, 425),
+      })
+      const startedAt = Date.now()
+      const done = expect(callQueueChannelApi(opts(), profile, channel)).rejects.toThrow()
+      await vi.runAllTimersAsync()
+      await done
+
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(30 * 60 * 1000)
+      const gaps = times.result.slice(1).map((at, index) => at - times.result[index]!)
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(30_000)
+      expect(counts.result).toBeLessThanOrEqual(62)
+    })
+  })
+
   describe('页面回到前台 / 恢复联网', () => {
     let doc: EventTarget & { visibilityState: string }
     let win: EventTarget
