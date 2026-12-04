@@ -84,6 +84,8 @@ const POLL_REQUEST_TIMEOUT_MS = 10_000
 /** 取图的「停滞」超时：响应头和每一块数据都算进展，连续这么久没有进展才放弃本次请求并重试。 */
 const IMAGE_FETCH_STALL_TIMEOUT_MS = 60_000
 const IMAGE_FETCH_ATTEMPTS = 3
+/** 取图时最多按声明的 content-length 预分配这么多；更大的声明不信，按实际读到的增长。 */
+const IMAGE_PREALLOCATE_MAX_BYTES = 64 * 1024 * 1024
 /** 「结果确认中」超过这么久、或整体耗时超过 WATCHDOG_ELAPSED_MS，直接问一次 GET /result 兜底。 */
 const WATCHDOG_CONFIRMING_MS = 30_000
 const WATCHDOG_ELAPSED_MS = 3 * 60_000
@@ -891,8 +893,13 @@ async function readBodyWithProgress(res: Response, touch: () => void): Promise<A
   // 一块可增长的缓冲，避免「先攒所有分片、再整份复制」造成峰值 2 倍内存。有明确长度且未压缩时
   // 一次分配到位，读完不再复制。
   const declared = Number(res.headers.get('content-length'))
+  // 声明长度只在合理范围内才用来预分配：异常大的值不能在读正文前就触发巨额分配，
+  // 超出时退回从小缓冲按实际读到的数据增长。
   const sized =
-    !res.headers.get('content-encoding') && Number.isSafeInteger(declared) && declared > 0
+    !res.headers.get('content-encoding') &&
+    Number.isSafeInteger(declared) &&
+    declared > 0 &&
+    declared <= IMAGE_PREALLOCATE_MAX_BYTES
   let bytes = new Uint8Array(sized ? declared : 1024 * 1024)
   let length = 0
   for (;;) {

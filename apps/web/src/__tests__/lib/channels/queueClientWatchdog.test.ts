@@ -245,6 +245,8 @@ describe('队列轮询与取图的超时、兜底', () => {
       { 'content-type': 'image/png', 'content-length': String(total) },
       // 声明的长度小于实际（例如压缩前后不一致）也不能截断。
       { 'content-type': 'image/png', 'content-length': '10' },
+      // 异常大的声明长度不能触发巨额预分配（会 RangeError），按实际读到的增长。
+      { 'content-type': 'image/png', 'content-length': String(2 ** 40) },
     ]
     for (const headers of variants) {
       vi.restoreAllMocks()
