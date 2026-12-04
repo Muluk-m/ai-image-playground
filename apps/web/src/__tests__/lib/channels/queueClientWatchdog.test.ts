@@ -163,6 +163,36 @@ describe('队列轮询与取图的超时、兜底', () => {
     expect(counts.status).toBe(2)
   })
 
+  it('响应头与响应体各有一个超时窗口：头慢、体也慢但各自不超 10 s，不会被误判挂住', async () => {
+    const { callQueueChannelApi } = await load()
+    const slow = () =>
+      new Promise<Response>((resolve) =>
+        setTimeout(
+          () =>
+            resolve(
+              new Response(
+                new ReadableStream({
+                  start(controller) {
+                    setTimeout(() => {
+                      controller.enqueue(new TextEncoder().encode(JSON.stringify(completed)))
+                      controller.close()
+                    }, 8000)
+                  },
+                }),
+                { status: 200 },
+              ),
+            ),
+          6000,
+        ),
+      )
+    const { counts } = routeFetch({ status: slow, image: imageResponse })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+    expect(counts.status).toBe(1)
+    expect(reportClientError).not.toHaveBeenCalled()
+  })
+
   it('取图挂住：60 s 无进展后重试并拿到图', async () => {
     const { fetchImageDataUrl } = await load()
     const { counts, times } = routeFetch({ image: (n) => (n === 1 ? hang() : imageResponse()) })
@@ -195,6 +225,54 @@ describe('队列轮询与取图的超时、兜底', () => {
     await vi.runAllTimersAsync()
 
     await expect(done).resolves.toMatch(/^data:image\/png;base64,/)
+    expect(counts.image).toBe(1)
+  })
+
+  it('取图分片拼接：有无 content-length、超过初始缓冲，字节都完整', async () => {
+    const { fetchImageDataUrl } = await load()
+    const chunk = (fill: number) => new Uint8Array(600 * 1024).fill(fill)
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const fill of [1, 2, 3]) controller.enqueue(chunk(fill))
+          controller.close()
+        },
+      })
+    const total = 3 * 600 * 1024
+    const decode = (url: string) => Buffer.from(url.split(',')[1]!, 'base64')
+    const variants: Record<string, string>[] = [
+      { 'content-type': 'image/png' },
+      { 'content-type': 'image/png', 'content-length': String(total) },
+      // 声明的长度小于实际（例如压缩前后不一致）也不能截断。
+      { 'content-type': 'image/png', 'content-length': '10' },
+    ]
+    for (const headers of variants) {
+      vi.restoreAllMocks()
+      routeFetch({ image: () => new Response(body(), { status: 200, headers }) })
+      const bytes = decode(
+        await fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
+      )
+      expect(bytes.byteLength).toBe(total)
+      expect([bytes[0], bytes[600 * 1024], bytes[total - 1]]).toEqual([1, 2, 3])
+    }
+  })
+
+  it('取图重试退避期间调用方取消：立即停止，不再多发一轮请求', async () => {
+    const { fetchImageDataUrl } = await load()
+    const { counts } = routeFetch({
+      image: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    const controller = new AbortController()
+    const done = expect(
+      fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png', controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(100) // 已进入 500 ms 退避
+    expect(counts.image).toBe(1)
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(0)
+    await done
     expect(counts.image).toBe(1)
   })
 

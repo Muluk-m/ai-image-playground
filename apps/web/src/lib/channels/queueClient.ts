@@ -703,31 +703,37 @@ type PollWake = ReturnType<typeof createPollWake>
 async function classifyPollResponse(url: string, wake?: PollWake): Promise<PollOutcome> {
   const controller = wake?.beginRequest()
   try {
-    return await withStallTimeout(POLL_REQUEST_TIMEOUT_MS, controller?.signal, async (signal) => {
-      let res: Response
-      try {
-        res = await authenticatedBffFetch(url, { signal })
-      } catch (err) {
-        if (signal.aborted) throw err
-        return { kind: 'transient', error: err } satisfies PollOutcome
-      }
-      if (!res.ok) {
-        if (res.status >= 500)
-          return { kind: 'transient', error: new Error(`BFF status ${res.status}`) } as const
-        return { kind: 'fatal', message: await getApiErrorMessage(res) } as const
-      }
-      const json = (await res.json()) as StatusResponse
-      if (json.status === 'completed') return { kind: 'done', result: json.result } as const
-      if (json.status === 'failed')
-        return {
-          kind: 'failed',
-          message: json.error?.message ?? i18next.t('queue.taskFailed', { ns: 'lib' }),
-          // 分类跟着失败一起带走：界面按它出文案，服务端那句英文只留给「复制完整错误」。
-          ...(json.error?.type ? { errorType: json.error.type } : {}),
-        } as const
-      if (json.status === 'cancelled') return { kind: 'cancelled' } as const
-      return { kind: 'pending', phase: json.phase } as const
-    })
+    return await withStallTimeout(
+      POLL_REQUEST_TIMEOUT_MS,
+      controller?.signal,
+      async (signal, touch) => {
+        let res: Response
+        try {
+          res = await authenticatedBffFetch(url, { signal })
+        } catch (err) {
+          if (signal.aborted) throw err
+          return { kind: 'transient', error: err } satisfies PollOutcome
+        }
+        // 响应头到了就重新计时：header 与 body 各给一个完整的超时窗口，body 慢一点不会被当成挂住。
+        touch()
+        if (!res.ok) {
+          if (res.status >= 500)
+            return { kind: 'transient', error: new Error(`BFF status ${res.status}`) } as const
+          return { kind: 'fatal', message: await getApiErrorMessage(res) } as const
+        }
+        const json = (await res.json()) as StatusResponse
+        if (json.status === 'completed') return { kind: 'done', result: json.result } as const
+        if (json.status === 'failed')
+          return {
+            kind: 'failed',
+            message: json.error?.message ?? i18next.t('queue.taskFailed', { ns: 'lib' }),
+            // 分类跟着失败一起带走：界面按它出文案，服务端那句英文只留给「复制完整错误」。
+            ...(json.error?.type ? { errorType: json.error.type } : {}),
+          } as const
+        if (json.status === 'cancelled') return { kind: 'cancelled' } as const
+        return { kind: 'pending', phase: json.phase } as const
+      },
+    )
   } catch (err) {
     if (err instanceof RequestTimeoutError) return { kind: 'timeout', woken: false }
     if (isAbortError(err)) return { kind: 'timeout', woken: true }
@@ -747,8 +753,9 @@ async function probeResultMeta(
 ): Promise<ResultResponse | undefined> {
   let json: ResultResponse
   try {
-    json = await withStallTimeout(POLL_REQUEST_TIMEOUT_MS, undefined, async (signal) => {
+    json = await withStallTimeout(POLL_REQUEST_TIMEOUT_MS, undefined, async (signal, touch) => {
       const res = await authenticatedBffFetch(`${base}/v1/queue/requests/${requestId}`, { signal })
+      touch()
       if (!res.ok) throw new Error(`BFF result ${res.status}`)
       return (await res.json()) as ResultResponse
     })
@@ -881,22 +888,26 @@ async function fetchResultMeta(base: string, requestId: string): Promise<ResultR
 async function readBodyWithProgress(res: Response, touch: () => void): Promise<ArrayBuffer> {
   if (!res.body) return await res.arrayBuffer()
   const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
+  // 一块可增长的缓冲，避免「先攒所有分片、再整份复制」造成峰值 2 倍内存。有明确长度且未压缩时
+  // 一次分配到位，读完不再复制。
+  const declared = Number(res.headers.get('content-length'))
+  const sized =
+    !res.headers.get('content-encoding') && Number.isSafeInteger(declared) && declared > 0
+  let bytes = new Uint8Array(sized ? declared : 1024 * 1024)
+  let length = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
     touch()
-    chunks.push(value)
-    total += value.byteLength
+    if (length + value.byteLength > bytes.byteLength) {
+      const grown = new Uint8Array(Math.max(bytes.byteLength * 2, length + value.byteLength))
+      grown.set(bytes.subarray(0, length))
+      bytes = grown
+    }
+    bytes.set(value, length)
+    length += value.byteLength
   }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes.buffer
+  return length === bytes.byteLength ? bytes.buffer : bytes.buffer.slice(0, length)
 }
 
 /**
@@ -932,7 +943,7 @@ export async function fetchImageDataUrl(
       if (error instanceof UserFacingError || signal?.aborted || attempt >= attempts) throw error
       if (error instanceof RequestTimeoutError)
         reportQueueStall('image-timeout', requestId, { attempt, index })
-      await sleep(500 * attempt)
+      await sleepUnlessAborted(500 * attempt, signal)
     }
   }
 }
@@ -972,6 +983,21 @@ function narrowActualParams(
   const outputFormat = pickLiteral(p.output_format, OUTPUT_FORMAT_LITERALS)
   if (outputFormat) out.output_format = outputFormat
   return Object.keys(out).length ? out : undefined
+}
+
+/** 退避等待可被调用方的 signal 立即打断，取消/超时后不再多等、也不再多发一轮请求。 */
+function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return sleep(ms)
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    if (signal.aborted) done()
+    else signal.addEventListener('abort', done, { once: true })
+  })
 }
 
 function sleep(ms: number): Promise<void> {
