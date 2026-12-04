@@ -74,7 +74,7 @@ export function submitErrorCodeOf(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
-const { POLL_BACKOFF_MS, POLL_MAX_MS, POLL_MAX_CONSECUTIVE_FAILURES } = QUEUE_TIMEOUTS
+const { POLL_BACKOFF_MS, POLL_MAX_MS } = QUEUE_TIMEOUTS
 const CONFIRMING_POLL_MS = 1000
 /**
  * 单次状态轮询的超时。部分运营商会把到 Cloudflare 的连接 TLS 重置或半死不活，请求既不报错也不返回，
@@ -86,11 +86,17 @@ const IMAGE_FETCH_STALL_TIMEOUT_MS = 60_000
 const IMAGE_FETCH_ATTEMPTS = 3
 /** 取图时最多按声明的 content-length 预分配这么多；更大的声明不信，按实际读到的增长。 */
 const IMAGE_PREALLOCATE_MAX_BYTES = 64 * 1024 * 1024
+/** 单张输出图的字节上限：超过按取图失败处理，防止异常响应（含声明偏小的 content-length）把内存撑爆。 */
+const IMAGE_MAX_BYTES = 256 * 1024 * 1024
 /** 「结果确认中」超过这么久、或整体耗时超过 WATCHDOG_ELAPSED_MS，直接问一次 GET /result 兜底。 */
 const WATCHDOG_CONFIRMING_MS = 30_000
 const WATCHDOG_ELAPSED_MS = 3 * 60_000
 /** 兜底探测的最小间隔：每次只是一个轻量 GET，任务没好时服务端回 425。 */
 const WATCHDOG_REPEAT_MS = 30_000
+/** 状态轮询连续失败（网络层错误、超时、5xx 等）达到这么多次，就不等时间阈值，立刻启动 /result 兜底并提示重连。 */
+const WATCHDOG_FAILING_STREAK = 3
+/** 这些 4xx 明确表示任务不存在、没有权限或请求本身有误，重试没有意义；其余状态码（含 408/425/429/5xx）都当短暂错误。 */
+const POLL_FATAL_STATUSES = new Set([400, 401, 403, 404, 410])
 /** 超过该编码体积的本地 data URL 走预签名直传（转成 `aip-media:<id>`），小图直接内联省一次 RTT。 */
 export const DIRECT_SUBMIT_UPLOAD_MIN_BYTES = 64 * 1024
 const DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS = 30_000
@@ -573,15 +579,20 @@ type PollOutcome =
   | { kind: 'failed'; message: string; errorType?: TaskErrorType }
   | { kind: 'cancelled' }
   | { kind: 'pending'; phase?: StatusResponse['phase'] }
-  /** 请求超时，或页面回到前台/恢复联网时被主动中止：照常立即重试，不计入连续失败。 */
+  /** 请求超时，或页面回到前台/恢复联网时被主动中止：照常立即重试。 */
   | { kind: 'timeout'; woken: boolean }
-  /** 短暂错误（5xx / 网络抖动），按 consecutiveFailures 计数 */
+  /** 短暂错误（网络层失败、被拦截、离线、5xx、425 等）：只退避重试，不让卡片失败 */
   | { kind: 'transient'; error: unknown }
-  /** 确定性错误（4xx），立即放弃 */
+  /** 确定性错误（400/401/403/404/410），立即放弃 */
   | { kind: 'fatal'; message: string }
 
 class RequestTimeoutError extends Error {
   override name = 'TimeoutError'
+}
+
+function errorNameOf(error: unknown): string | undefined {
+  const name = error !== null && typeof error === 'object' ? Reflect.get(error, 'name') : undefined
+  return typeof name === 'string' ? name : undefined
 }
 
 function isAbortError(error: unknown): boolean {
@@ -719,7 +730,7 @@ async function classifyPollResponse(url: string, wake?: PollWake): Promise<PollO
         // 响应头到了就重新计时：header 与 body 各给一个完整的超时窗口，body 慢一点不会被当成挂住。
         touch()
         if (!res.ok) {
-          if (res.status >= 500)
+          if (!POLL_FATAL_STATUSES.has(res.status))
             return { kind: 'transient', error: new Error(`BFF status ${res.status}`) } as const
           return { kind: 'fatal', message: await getApiErrorMessage(res) } as const
         }
@@ -787,12 +798,13 @@ async function poll(
   const url = `${base}/v1/queue/requests/${requestId}/status`
   const startedAt = Date.now()
   const deadline = startedAt + POLL_MAX_MS
-  let consecutiveFailures = 0
+  let failingStreak = 0
   let lastTransientError: unknown = null
 
   let phase: StatusResponse['phase'] | undefined
   let confirmingSince: number | undefined
   let lastProbeAt = 0
+  let reconnectingShown = false
   const wake = createPollWake()
   try {
     for (let attempt = 0; Date.now() < deadline; attempt++) {
@@ -813,41 +825,50 @@ async function poll(
             cause: outcome.message,
           })
         case 'timeout':
-          // 超时算短暂错误，但不计入连续失败：一直连不上时轮询不放弃，直到 POLL_MAX_MS。
-          if (!outcome.woken)
+          // 超时算短暂错误：一直连不上时轮询不放弃，直到 POLL_MAX_MS。主动叫醒中止的不算失败。
+          if (!outcome.woken) {
+            failingStreak++
             reportQueueStall('poll-timeout', requestId, {
               phase,
               elapsedMs: Date.now() - startedAt,
             })
-          break
-        case 'transient': {
-          // 1 s 只给拿到「确认中」之后的那一下；连不上时照常退避，别把重启/断网的容忍时长压没了。
-          phase = undefined
-          consecutiveFailures++
-          lastTransientError = outcome.error
-          if (consecutiveFailures >= POLL_MAX_CONSECUTIVE_FAILURES) {
-            throw Object.assign(
-              new UserFacingError(i18next.t('queue.consecutiveFailures', { ns: 'lib' })),
-              {
-                cause: outcome.error,
-              },
-            )
           }
           break
-        }
+        case 'transient':
+          // 网络层失败（被拦截、断网、5xx、425）：只退避重试，绝不因此判任务失败——任务在服务端
+          // 可能早就完成了。真正的终态只认服务端明确给的 failed/cancelled 或确定性 4xx。
+          // 1 s 只给拿到「确认中」之后的那一下；连不上时照常退避，别把重启/断网的容忍时长压没了。
+          phase = undefined
+          failingStreak++
+          lastTransientError = outcome.error
+          break
         case 'pending':
           if (outcome.phase === 'confirming') confirmingSince ??= Date.now()
           else confirmingSince = undefined
           phase = outcome.phase
           if (outcome.phase) onStatus?.(outcome.phase)
-          consecutiveFailures = 0
+          failingStreak = 0
+          reconnectingShown = false
           lastTransientError = null
           break
       }
 
-      // 兜底：确认中卡太久、或整体远超正常耗时，别只等 /status，直接问一次 /result。
+      // 状态轮询接连失败：卡片给个非终态的「重新连接中」，并记一条上报；同一段连续失败只提示一次。
+      if (failingStreak >= WATCHDOG_FAILING_STREAK && !reconnectingShown) {
+        reconnectingShown = true
+        onStatus?.('reconnecting')
+        reportQueueStall('poll-failing', requestId, {
+          phase,
+          elapsedMs: Date.now() - startedAt,
+          streak: failingStreak,
+          errorName: errorNameOf(lastTransientError),
+        })
+      }
+
+      // 兜底：状态轮询接连失败、确认中卡太久、或整体远超正常耗时，别只等 /status，直接问 /result。
       const now = Date.now()
       const stalled =
+        failingStreak >= WATCHDOG_FAILING_STREAK ||
         (confirmingSince !== undefined && now - confirmingSince >= WATCHDOG_CONFIRMING_MS) ||
         now - startedAt >= WATCHDOG_ELAPSED_MS
       if (stalled && now - lastProbeAt >= WATCHDOG_REPEAT_MS) {
@@ -887,12 +908,25 @@ async function fetchResultMeta(base: string, requestId: string): Promise<ResultR
   return json
 }
 
-async function readBodyWithProgress(res: Response, touch: () => void): Promise<ArrayBuffer> {
-  if (!res.body) return await res.arrayBuffer()
+async function readBodyWithProgress(
+  res: Response,
+  touch: () => void,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  const tooLarge = () => new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
+  if (!res.body) {
+    const whole = await res.arrayBuffer()
+    if (whole.byteLength > maxBytes) throw tooLarge()
+    return whole
+  }
   const reader = res.body.getReader()
   // 一块可增长的缓冲，避免「先攒所有分片、再整份复制」造成峰值 2 倍内存。有明确长度且未压缩时
   // 一次分配到位，读完不再复制。
   const declared = Number(res.headers.get('content-length'))
+  if (declared > maxBytes) {
+    await reader.cancel().catch(() => undefined)
+    throw tooLarge()
+  }
   // 声明长度只在合理范围内才用来预分配：异常大的值不能在读正文前就触发巨额分配，
   // 超出时退回从小缓冲按实际读到的数据增长。
   const sized =
@@ -906,6 +940,10 @@ async function readBodyWithProgress(res: Response, touch: () => void): Promise<A
     const { done, value } = await reader.read()
     if (done) break
     touch()
+    if (length + value.byteLength > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw tooLarge()
+    }
     if (length + value.byteLength > bytes.byteLength) {
       const grown = new Uint8Array(Math.max(bytes.byteLength * 2, length + value.byteLength))
       grown.set(bytes.subarray(0, length))
@@ -928,11 +966,16 @@ export async function fetchImageDataUrl(
   index: number,
   fallbackMime: string,
   signal?: AbortSignal,
-  options?: { readonly stallTimeoutMs?: number; readonly attempts?: number },
+  options?: {
+    readonly stallTimeoutMs?: number
+    readonly attempts?: number
+    readonly maxBytes?: number
+  },
 ): Promise<string> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
   const stallTimeoutMs = options?.stallTimeoutMs ?? IMAGE_FETCH_STALL_TIMEOUT_MS
   const attempts = options?.attempts ?? IMAGE_FETCH_ATTEMPTS
+  const maxBytes = options?.maxBytes ?? IMAGE_MAX_BYTES
   for (let attempt = 1; ; attempt++) {
     try {
       const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
@@ -940,7 +983,7 @@ export async function fetchImageDataUrl(
         touch()
         if (!res.ok) return { ok: false } as const
         const mime = res.headers.get('content-type') ?? fallbackMime
-        return { ok: true, mime, bytes: await readBodyWithProgress(res, touch) } as const
+        return { ok: true, mime, bytes: await readBodyWithProgress(res, touch, maxBytes) } as const
       })
       if (!fetched.ok) {
         throw new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
