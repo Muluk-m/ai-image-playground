@@ -71,7 +71,7 @@ export function workingRequest(
 ): HydratedSubmitRequest {
   if (ctx.request) return ctx.request
   let request = fromPlatform(req)
-  if (ctx.gptRoute) request = adaptGptRequest(ctx.gptRoute, model, request)
+  if (ctx.gptRoute) request = adaptGptRequest(ctx.gptRoute, model, request, { member: ctx.member })
   if (ctx.forceB64Json) {
     request = { ...request, extra: { ...request.extra, response_format: 'b64_json' } }
   }

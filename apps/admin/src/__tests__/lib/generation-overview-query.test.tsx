@@ -17,6 +17,7 @@ vi.mock('../../lib/api-client', () => ({ apiClient: { get } }))
 const overview: GenerationOverviewResult = {
   window: { from: 0, to: 1 },
   actors: [],
+  models: [],
   truncated: false,
   summary: {
     users: 0,

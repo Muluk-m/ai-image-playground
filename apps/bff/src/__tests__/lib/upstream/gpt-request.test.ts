@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { PROMPT_REWRITE_GUARD_PREFIX } from '@image-playground/shared'
-import { adaptGptRequest } from '../../../lib/upstream/adapters/gpt-request'
+import {
+  adaptGptRequest,
+  resolvedGptDirectQuality,
+} from '../../../lib/upstream/adapters/gpt-request'
 import { buildOpenAIBody, buildOpenAIEditFormData } from '../../../lib/upstream/openai'
 
 const guard = `${PROMPT_REWRITE_GUARD_PREFIX}\n`
@@ -71,5 +74,74 @@ describe('route-specific prompt rewrite guard', () => {
     })
     expect(buildOpenAIBody(model, request)).toMatchObject({ prompt: original, quality: 'auto' })
     expect(buildOpenAIEditFormData(model, request).get('prompt')).toBe(original)
+  })
+})
+
+describe('gpt direct default quality resolution', () => {
+  it.each([
+    'gpt-image-2.5-flare',
+    'gpt-image-2.5-sunburst',
+  ])('defaults %s auto/omitted quality to high for members and medium for non-members', (model) => {
+    for (const quality of [undefined, 'auto'] as const) {
+      expect(resolvedGptDirectQuality(model, quality, true)).toBe('high')
+      expect(resolvedGptDirectQuality(model, quality, false)).toBe('medium')
+      expect(
+        adaptGptRequest(
+          'direct',
+          model,
+          { prompt: original, ...(quality ? { quality } : {}) },
+          { member: true },
+        ).quality,
+      ).toBe('high')
+      expect(
+        adaptGptRequest(
+          'direct',
+          model,
+          { prompt: original, ...(quality ? { quality } : {}) },
+          { member: false },
+        ).quality,
+      ).toBe('medium')
+      expect(
+        adaptGptRequest('direct', model, { prompt: original, ...(quality ? { quality } : {}) })
+          .quality,
+      ).toBe('medium')
+    }
+  })
+
+  it('preserves explicit low/medium/high quality for members and non-members', () => {
+    for (const quality of ['low', 'medium', 'high'] as const) {
+      expect(
+        adaptGptRequest(
+          'direct',
+          'gpt-image-2.5-flare',
+          { prompt: original, quality },
+          { member: true },
+        ).quality,
+      ).toBe(quality)
+      expect(
+        adaptGptRequest(
+          'direct',
+          'gpt-image-2.5-flare',
+          { prompt: original, quality },
+          { member: false },
+        ).quality,
+      ).toBe(quality)
+    }
+  })
+
+  it('does not override quality on sub2api or Image 2.6 direct', () => {
+    expect(
+      adaptGptRequest('sub2api', 'gpt-image-2.5-flare', { prompt: original }, { member: true })
+        .quality,
+    ).toBeUndefined()
+    expect(
+      adaptGptRequest(
+        'direct',
+        'gpt-image-2.6-flare',
+        { prompt: original, quality: 'auto' },
+        { member: true },
+      ).quality,
+    ).toBe('auto')
+    expect(resolvedGptDirectQuality('gpt-image-2.6-flare', undefined, true)).toBeUndefined()
   })
 })
