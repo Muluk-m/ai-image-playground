@@ -149,7 +149,7 @@ function main() {
   if (problems.length) {
     console.error(`check-migrations: ${problems.length} problem(s) against ${baseRef}:`)
     for (const p of problems) console.error(`  - ${p}`)
-    console.error('See AGENTS.md「改迁移编号前先查两个库已经跑过哪些迁移」.')
+    console.error('See AGENTS.md「数据库迁移」.')
     process.exit(1)
   }
   console.log(`check-migrations: ${head.length} migrations ok${base ? ` (append-only against ${baseRef.slice(0, 12)})` : ''}`)

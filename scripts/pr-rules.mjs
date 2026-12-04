@@ -1,11 +1,11 @@
 // PR 描述与改动范围的机器检查，由 dangerfile.js 在每个 PR 上调用（.github/workflows/danger.yml）。
-// 规则来源：AGENTS.md「合并门槛」「关键流程证据」「成本与影响说明」与 PR 模板。
+// 规则来源：AGENTS.md「合并与发布」「计费、支付与密钥」「提交、验证与评审」与 PR 模板。
 // 纯函数，输入改动文件与 PR 描述，输出 fails / warns / 标签，单测在 scripts/__tests__/pr-rules.test.mjs。
 import { costFiles } from './cost-impact.mjs'
 
 /**
  * 注册登录、支付计费、生成提交的入口：改到这些路径必须附测试环境走通的证据。测试目录不算。
- * 只覆盖入口，不是完整定义：清单外的流程改动同样要附（AGENTS.md「关键流程证据」）。
+ * 只覆盖入口，不是完整定义：清单外的流程改动同样要附（AGENTS.md「计费、支付与密钥」）。
  * Admin 鉴权不在内：测试环境没有 Admin 站点，走不了测试账号流程。
  */
 export const CRITICAL_FLOWS = {
@@ -674,7 +674,7 @@ export function evaluatePr({ files, body }) {
   }
   if (ui.length) {
     const what = `改了界面（${ui.length} 个文件，如 \`${ui[0]}\`）`
-    const rule = '（AGENTS.md「先验证再开 PR」第 2 条，只有本地截图不算）'
+    const rule = '（AGENTS.md「提交、验证与评审」开 PR 前，只有本地截图不算）'
     if (!hasMedia(clean)) fails.push(`${what}，描述里需要附测试环境 test.muvloom.online 的截图${rule}。`)
     // 模板的复选框文字里也有 test.muvloom.online，不算作者写明的环境。
     else if (!withoutCheckboxes(clean).includes('test.muvloom.online'))
@@ -718,7 +718,7 @@ export function evaluatePr({ files, body }) {
       warns.push(`改到关键流程：${list.join('、')}，作者声明不涉及流程行为：「${reason.slice(0, 120)}」。请评审确认。`)
     } else {
       fails.push(
-        `改到关键流程：${list.join('、')}。在「关键流程证据」这一节里勾选「已附测试账号…」并贴截图或录屏，写明账号类型、环境和提交（AGENTS.md「关键流程证据」）；确实不改流程行为的，勾「不涉及」并写明理由（至少 ${MIN_REASON} 个字，不能只写「不涉及」）。`,
+        `改到关键流程：${list.join('、')}。在「关键流程证据」这一节里勾选「已附测试账号…」并贴截图或录屏，写明账号类型、环境和提交（AGENTS.md「计费、支付与密钥」）；确实不改流程行为的，勾「不涉及」并写明理由（至少 ${MIN_REASON} 个字，不能只写「不涉及」）。`,
       )
     }
   }
@@ -763,11 +763,11 @@ export function evaluatePr({ files, body }) {
     const opList = ops.join(' / ')
     if (retention.status === 'blocked') {
       fails.push(
-        `迁移 \`${anyM[1]}\` 包含不可逆删除（${opList}），且「怎么回滚」显示留存期/最早可发布时间尚未到期或核验未完成；未到日期且完成核验前不得合并或发布（AGENTS.md「部署与灾备」）。`,
+        `迁移 \`${anyM[1]}\` 包含不可逆删除（${opList}），且「怎么回滚」显示留存期/最早可发布时间尚未到期或核验未完成；未到日期且完成核验前不得合并或发布（AGENTS.md「数据库迁移」）。`,
       )
     } else if (retention.status === 'missing') {
       fails.push(
-        `迁移 \`${anyM[1]}\` 包含不可逆删除（${opList}）：回滚 SQL 只能重建空结构，无法恢复原数据。请在「怎么回滚」补齐：${retention.missing.join('、')}（AGENTS.md「部署与灾备」）。`,
+        `迁移 \`${anyM[1]}\` 包含不可逆删除（${opList}）：回滚 SQL 只能重建空结构，无法恢复原数据。请在「怎么回滚」补齐：${retention.missing.join('、')}（AGENTS.md「数据库迁移」）。`,
       )
     } else {
       warns.push(
