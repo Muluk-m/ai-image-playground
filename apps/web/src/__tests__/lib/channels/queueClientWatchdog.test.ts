@@ -1,0 +1,339 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BuiltinEdgeProfile, PublicChannel } from '../../../lib/channels/types'
+
+/**
+ * 轮询与取图的超时、兜底：半死连接上的请求既不报错也不返回，不能让卡片一直转。
+ * 全部用假定时器；挂住的请求用「永不 resolve、也不理会 signal」的 Promise 模拟最坏情况。
+ */
+const reportClientError = vi.fn()
+
+const channel = {
+  id: 'test-openai-queue',
+  kind: 'openai-queue',
+  label: 'test',
+  bffBaseUrl: 'https://bff.example.com',
+  provider: 'openai-compat',
+  models: [{ id: 'gpt-image-1', label: 'gpt-image-1' }],
+  defaultModel: 'gpt-image-1',
+  defaults: {},
+} as unknown as PublicChannel
+const profile = { selectedModelId: 'gpt-image-1' } as unknown as BuiltinEdgeProfile
+
+function storageShim(): Storage {
+  const store = new Map<string, string>()
+  return {
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => void store.delete(key),
+    setItem: (key: string, value: string) => void store.set(key, value),
+  }
+}
+
+const opts = (extra: Record<string, unknown> = {}) =>
+  ({
+    prompt: 'a cat',
+    params: {
+      size: 'auto',
+      quality: 'auto',
+      output_format: 'png',
+      output_compression: null,
+      moderation: 'auto',
+      n: 1,
+    },
+    inputImageDataUrls: [],
+    maskDataUrl: undefined,
+    clientRequestId: 'req-aaaa-bbbb-cccc',
+    ...extra,
+  }) as never
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const hang = () => new Promise<Response>(() => {})
+const completed = {
+  request_id: 'rid-1',
+  status: 'completed',
+  result: { images: [{ index: 0, mime: 'image/png', size_bytes: 3 }] },
+}
+/** GET /result 的形状：images 在顶层（/status 的内联在 result 里）。 */
+const resultCompleted = {
+  request_id: 'rid-1',
+  status: 'completed',
+  images: [{ index: 0, mime: 'image/png', size_bytes: 3 }],
+}
+const pending = (phase: string) => ({ request_id: 'rid-1', status: 'in_progress', phase })
+const imageResponse = () =>
+  new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/png' } })
+
+type Handler = (n: number) => Promise<Response> | Response
+
+/** 按 URL 路由 fetch，并记录每个端点被调了几次。 */
+function routeFetch(routes: { status?: Handler; result?: Handler; image?: Handler }) {
+  const counts = { status: 0, result: 0, image: 0 }
+  const times: Record<'status' | 'result' | 'image', number[]> = {
+    status: [],
+    result: [],
+    image: [],
+  }
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input)
+    if (url.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
+    const key = url.endsWith('/status') ? 'status' : url.includes('/image/') ? 'image' : 'result'
+    counts[key] += 1
+    times[key].push(Date.now())
+    const handler = routes[key]
+    if (!handler) throw new Error(`unexpected ${key} request`)
+    return await handler(counts[key])
+  })
+  return { counts, times }
+}
+
+async function load() {
+  vi.doMock('../../../lib/errorReporting', () => ({ reportClientError }))
+  return await import('../../../lib/channels/queueClient')
+}
+
+const stages = () => reportClientError.mock.calls.map((call) => call[2]?.stage)
+
+describe('队列轮询与取图的超时、兜底', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', storageShim())
+    localStorage.setItem('image-playground.device_id', 'dev-aaaa-bbbb-cccc')
+    vi.resetModules()
+    reportClientError.mockReset()
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    vi.doUnmock('../../../lib/errorReporting')
+  })
+
+  it('状态请求挂住：10 s 超时后重试并完成，超时只上报一次', async () => {
+    const { callQueueChannelApi } = await load()
+    const { counts, times } = routeFetch({
+      status: (n) => (n === 1 ? hang() : json(completed)),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    const result = await done
+
+    expect(result.images).toHaveLength(1)
+    expect(counts.status).toBe(2)
+    // 第二次请求发生在第一次超时（10 s）并退避之后，而不是永远等下去。
+    expect(times.status[1]! - times.status[0]!).toBeGreaterThanOrEqual(10_000)
+    expect(stages()).toEqual(['poll-timeout'])
+  })
+
+  it('连续超时不计入连续失败，不会因为超时放弃轮询', async () => {
+    const { callQueueChannelApi } = await load()
+    // 比 POLL_MAX_CONSECUTIVE_FAILURES（5）多：若超时被当成普通失败，这里会抛「连续失败」。
+    const { counts } = routeFetch({
+      status: (n) => (n <= 7 ? hang() : json(completed)),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+    expect(counts.status).toBe(8)
+  })
+
+  it('读响应体时挂住也会超时：头已到、JSON 迟迟不来', async () => {
+    const { callQueueChannelApi } = await load()
+    const stuckBody = () =>
+      new Response(
+        new ReadableStream({
+          start() {
+            // 不 enqueue 也不 close：body 永远读不完。
+          },
+        }),
+        { status: 200 },
+      )
+    const { counts } = routeFetch({
+      status: (n) => (n === 1 ? stuckBody() : json(completed)),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+    expect(counts.status).toBe(2)
+  })
+
+  it('取图挂住：60 s 无进展后重试并拿到图', async () => {
+    const { fetchImageDataUrl } = await load()
+    const { counts, times } = routeFetch({ image: (n) => (n === 1 ? hang() : imageResponse()) })
+    const done = fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png')
+    await vi.runAllTimersAsync()
+
+    await expect(done).resolves.toMatch(/^data:image\/png;base64,/)
+    expect(counts.image).toBe(2)
+    expect(times.image[1]! - times.image[0]!).toBeGreaterThanOrEqual(60_000)
+    expect(stages()).toEqual(['image-timeout'])
+  })
+
+  it('取图一直有数据进来就不算停滞：慢但持续的下载不会被超时打断', async () => {
+    const { fetchImageDataUrl } = await load()
+    const slowBody = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            for (let i = 0; i < 4; i += 1) {
+              await new Promise((resolve) => setTimeout(resolve, 40_000))
+              controller.enqueue(new Uint8Array([i]))
+            }
+            controller.close()
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'image/png' } },
+      )
+    const { counts } = routeFetch({ image: slowBody })
+    const done = fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png')
+    await vi.runAllTimersAsync()
+
+    await expect(done).resolves.toMatch(/^data:image\/png;base64,/)
+    expect(counts.image).toBe(1)
+  })
+
+  it('取图服务端明确回错不重试；重试次数用尽后抛出', async () => {
+    const { fetchImageDataUrl } = await load()
+    const notFound = routeFetch({ image: () => json({ error: 'not_ready' }, 404) })
+    await expect(
+      fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
+    ).rejects.toThrow()
+    expect(notFound.counts.image).toBe(1)
+
+    vi.restoreAllMocks()
+    const hung = routeFetch({ image: hang })
+    const done = expect(
+      fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png', undefined, {
+        attempts: 2,
+      }),
+    ).rejects.toThrow()
+    await vi.runAllTimersAsync()
+    await done
+    expect(hung.counts.image).toBe(2)
+  })
+
+  it('确认中停滞超过 30 s：兜底直接取 /result 并渲染完成', async () => {
+    const { callQueueChannelApi } = await load()
+    const phases: string[] = []
+    const { counts, times } = routeFetch({
+      // /status 一直回「确认中」，永远不给 completed。
+      status: () => json(pending('confirming')),
+      result: () => json(resultCompleted),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(
+      opts({ onQueueStatus: (phase: string) => phases.push(phase) }),
+      profile,
+      channel,
+    )
+    await vi.runAllTimersAsync()
+    const result = await done
+
+    expect(result.images).toHaveLength(1)
+    expect(counts.result).toBe(1)
+    expect(phases[phases.length - 1]).toBe('confirming')
+    // 第一次回「确认中」之后至少过了 30 s 才探测 /result。
+    expect(times.result[0]! - times.status[0]!).toBeGreaterThanOrEqual(30_000)
+    expect(stages()).toEqual(['watchdog-result'])
+  })
+
+  it('/status 一直挂住、生成中远超正常耗时：兜底 /result 仍能完成；没好（425）时继续轮询', async () => {
+    const { callQueueChannelApi } = await load()
+    const { counts } = routeFetch({
+      status: hang,
+      result: (n) => (n < 3 ? json({ error: 'task_not_ready' }, 425) : json(resultCompleted)),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+
+    await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+    expect(counts.result).toBe(3)
+  })
+
+  it('兜底拿到失败终态时按失败抛出，不当成还在生成', async () => {
+    const { callQueueChannelApi } = await load()
+    routeFetch({
+      status: () => json(pending('confirming')),
+      result: () =>
+        json({
+          request_id: 'rid-1',
+          status: 'failed',
+          error: { message: 'upstream-broke', type: 'unknown' },
+        }),
+    })
+    const done = expect(callQueueChannelApi(opts(), profile, channel)).rejects.toThrow(
+      'upstream-broke',
+    )
+    await vi.runAllTimersAsync()
+    await done
+  })
+
+  describe('页面回到前台 / 恢复联网', () => {
+    let doc: EventTarget & { visibilityState: string }
+    let win: EventTarget
+    beforeEach(() => {
+      doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+      win = new EventTarget()
+      vi.stubGlobal('document', doc)
+      vi.stubGlobal('window', win)
+    })
+
+    it('回到前台立刻中止挂住的请求并重新查询，不必等 10 s 超时，也不当成超时上报', async () => {
+      const { callQueueChannelApi } = await load()
+      const { counts, times } = routeFetch({
+        status: (n) => (n === 1 ? hang() : json(completed)),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(opts(), profile, channel)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(counts.status).toBe(1)
+
+      doc.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.runAllTimersAsync()
+      await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+
+      expect(counts.status).toBe(2)
+      expect(times.status[1]! - times.status[0]!).toBeLessThan(10_000)
+      expect(reportClientError).not.toHaveBeenCalled()
+    })
+
+    it('恢复联网同样立刻重新查询，打断退避等待', async () => {
+      const { callQueueChannelApi } = await load()
+      const { counts, times } = routeFetch({
+        status: (n) => (n <= 5 ? json(pending('generating')) : json(completed)),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(opts(), profile, channel)
+      // 前 5 轮后退避已涨到 5 s；在等待中途联网恢复。
+      await vi.advanceTimersByTimeAsync(500 + 1000 + 2000 + 3000)
+      expect(counts.status).toBe(4)
+      await vi.advanceTimersByTimeAsync(1000)
+      win.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(counts.status).toBe(5)
+      await vi.runAllTimersAsync()
+      await done
+      expect(times.status[4]! - times.status[3]!).toBeLessThan(5000)
+    })
+
+    it('轮询结束后移除监听，不残留', async () => {
+      const { callQueueChannelApi } = await load()
+      routeFetch({ status: () => json(completed), image: imageResponse })
+      const add = vi.spyOn(doc, 'addEventListener')
+      const remove = vi.spyOn(doc, 'removeEventListener')
+      const done = callQueueChannelApi(opts(), profile, channel)
+      await vi.runAllTimersAsync()
+      await done
+      expect(add).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+      expect(remove).toHaveBeenCalledWith('visibilitychange', add.mock.calls[0]![1])
+    })
+  })
+})
