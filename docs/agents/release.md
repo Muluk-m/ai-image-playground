@@ -10,7 +10,7 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 
 ## 谁拍板
 
-**合并须 Nain 同意**（2026-12-05 Nain 决定，取代 2026-11-24「检查齐了直接合并」的做法）：检查齐了只代表可以请 Nain 合并。合并不等于上线：生产发布按需手动，Nain 说发布后由 Agent 触发并跟进（回滚除外，见下表），**上线后必须冒烟**（见「四、上线核对」）；冒烟不过就修复或按「五、回滚」直接处理，并在汇报里说明。只有绕过流水线、直接动生产服务器或生产数据的手工操作仍要 Nain 批准，因为它们没有检查、也没有自动回滚。
+**合并须 Nain 同意**（2026-12-05 Nain 决定，取代 2026-11-24「检查齐了直接合并」的做法）：检查齐了只代表可以请 Nain 合并。合并不等于上线：生产发布按需手动，Nain 说发布后由 Agent 触发并跟进，**回滚也要 Nain 同意**（事故时是否例外待 Nain 决定），**上线后必须冒烟**（见「四、上线核对」）；冒烟不过就修复或按「五、回滚」开 revert PR 并立即通知 Nain，在汇报里说明。绕过流水线、直接动生产服务器或生产数据的手工操作同样要 Nain 批准，因为它们没有检查、也没有自动回滚。
 
 | 步骤 | 谁拍板 | 说明 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 | 带数据库迁移的 PR 合并 main | **需 Nain 同意** | 迁移必须兼容新旧两代后端并带回滚 SQL；改编号前按 AGENTS.md 先查两个库已跑过的迁移；**带 `DROP` 或删数据的迁移须在 PR 描述里写明「最早可发布时间」** |
 | 发布 CLI（打 `cli-vX.Y.Z` 标签） | **需 Nain 同意** | 见 [CLI 发布](cli-release.md)；发布后先用官方安装脚本试装，确认安装与版本正常 |
 | 生产常规回滚（revert PR） | Agent 开 PR，**合并需 Nain 同意** | 冒烟不过或出事故时立即开 revert PR 并通知 Nain，经同意后合并并触发 Deploy production 发出；事后在汇报里写清现象、影响和回滚目标 |
-| 触发 Deploy production（发布当前 main） | **需 Nain 说发布**（回滚除外） | 一律走幂等入口 `scripts/release.sh [--include <sha>]`，禁止裸跑 `gh workflow run deploy.yml`。默认 `mode=incremental`；`full` 全部重发。发布前先跑 `scripts/release-status.sh` 核对待发提交中是否含带 `DROP`/删数据迁移的 PR——`--pin-sha` 只锁死触发时刻的 `main` HEAD、不能跳过已合入 `main` 的迁移；未到其标注的「最早可发布时间」不得触发，须等到期或交 Nain 评估是否先回退该 PR。Nain 说了发布且核对无阻断，Agent 直接执行并跟进，不再另行确认 |
+| 触发 Deploy production（发布当前 main） | **需 Nain 说发布**（回滚同样需 Nain 同意） | 一律走幂等入口 `scripts/release.sh [--include <sha>]`，禁止裸跑 `gh workflow run deploy.yml`。默认 `mode=incremental`；`full` 全部重发。发布前先跑 `scripts/release-status.sh` 核对待发提交中是否含带 `DROP`/删数据迁移的 PR——`--pin-sha` 只锁死触发时刻的 `main` HEAD、不能跳过已合入 `main` 的迁移；未到其标注的「最早可发布时间」不得触发，须等到期或交 Nain 评估是否先回退该 PR。Nain 说了发布且核对无阻断，Agent 直接执行并跟进，不再另行确认 |
 | 重跑失败的 Deploy production job | Agent | 只按失败 job 重跑，不重跑整单 |
 | 绕过流水线手动发布 / 手工前端回滚（`scripts/pages-release.sh`） | **需 Nain 批准** | 正常路径是 Deploy production workflow；绕过它（macmini2 构建、手工上传）没有检查和自动回滚 |
 | 改生产配置与密钥（`prod.json` / Secrets Store / `legacy` 下的 `app.env`） | **需 Nain 批准** | `rendered` 下非密钥配置与能力开关改 `deploy/deployments/prod.json` 走 PR 发布，密钥经 `provision.ts secrets push` 写 Secrets Store；`legacy` 下手工改 `app.env` / `operator-config.json` 须先备份 |
@@ -115,7 +115,7 @@ curl -fsS https://test.muvloom.online/version.json
 
 ## 五、回滚
 
-冒烟不过或出事故时由 Agent 直接开 revert PR 回滚（合并后触发 Deploy production 发出），事后在汇报里写清现象、影响范围和回滚到的提交或镜像。绕过流水线或需要在服务器上手工操作的（改 `operator-config.json`、`app-compose.sh up`、VPS 上的镜像回滚、手工重跑 `scripts/pages-release.sh` 做前端回滚）仍要 Nain 批准。
+冒烟不过或出事故时由 Agent 立即开 revert PR 并通知 Nain，**经 Nain 同意后**合并并触发 Deploy production 发出（事故时是否例外待 Nain 决定），事后在汇报里写清现象、影响范围和回滚到的提交或镜像。绕过流水线或需要在服务器上手工操作的（改 `operator-config.json`、`app-compose.sh up`、VPS 上的镜像回滚、手工重跑 `scripts/pages-release.sh` 做前端回滚）同样要 Nain 批准。
 
 **先止血，再回滚。** 出问题的是单个功能或单个模型时，先关掉它，往往比回滚整个版本更快、波及更小：
 
