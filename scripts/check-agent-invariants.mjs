@@ -31,10 +31,17 @@ export const ALLOWED_CALL_IMAGE_API_IMPORTERS = new Set([
   'apps/web/src/lib/generationJob.ts',
 ])
 
-const TEST_FILE_RE = /\.test\.tsx?$/
+const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
+const RUNNER_FILE_RE = /\.(?:test|spec)\.tsx?$/
 const BUN_TEST_IMPORT_RE = /\bfrom\s+['"]bun:test['"]/
 const VITEST_IMPORT_RE = /\bfrom\s+['"]vitest['"]/
-const IMPORT_CALL_IMAGE_API_RE = /\bimport\b[^;]*\bcallImageApi\b[^;]*\bfrom\s+['"][^'"]+['"]/s
+const IMPORT_CALL_IMAGE_API_RE = /\b(?:import|export)\b[^;]*\bcallImageApi\b[^;]*\bfrom\s+['"][^'"]+['"]/s
+// 动态 import()：`(await import('./api')).callImageApi`、`const { callImageApi } = await import(...)`。
+const DYNAMIC_CALL_IMAGE_API_RE = /\bimport\s*\([^)]*\)[\s\S]{0,200}?\bcallImageApi\b|\bcallImageApi\b[^;]{0,200}?=\s*(?:await\s+)?import\s*\(/
+
+function stripJsComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+}
 const MD_LINK_RE = /(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
 
 export function checkTestLocations(files) {
@@ -43,7 +50,7 @@ export function checkTestLocations(files) {
     if (!TEST_FILE_RE.test(file)) continue
     if (!file.startsWith('apps/') && !file.startsWith('packages/')) continue
     if (!file.includes('/src/__tests__/')) {
-      problems.push(`[test-location] ${file}: 测试文件必须放在 <app|pkg>/src/__tests__/ 下`)
+      problems.push(`[test-location] ${file}: 测试文件（*.test.* / *.spec.*）必须放在 <app|pkg>/src/__tests__/ 下`)
     }
   }
   return problems
@@ -52,7 +59,7 @@ export function checkTestLocations(files) {
 export function checkTestRunners(files, readFile) {
   const problems = []
   for (const file of files) {
-    if (!TEST_FILE_RE.test(file)) continue
+    if (!RUNNER_FILE_RE.test(file)) continue
     const text = readFile(file)
     const hasBun = BUN_TEST_IMPORT_RE.test(text)
     const hasVitest = VITEST_IMPORT_RE.test(text)
@@ -100,8 +107,8 @@ export function checkWebGenerationSingleEntry(files, readFile) {
     if (!file.startsWith('apps/web/src/')) continue
     if (!/\.tsx?$/.test(file) || file.includes('/__tests__/')) continue
     if (ALLOWED_CALL_IMAGE_API_IMPORTERS.has(file)) continue
-    const text = readFile(file)
-    if (IMPORT_CALL_IMAGE_API_RE.test(text)) {
+    const text = stripJsComments(readFile(file))
+    if (IMPORT_CALL_IMAGE_API_RE.test(text) || DYNAMIC_CALL_IMAGE_API_RE.test(text)) {
       problems.push(
         `[generation-entry] ${file}: 禁止绕过 apps/web/src/lib/generationJob.ts 直接导入 callImageApi`,
       )
@@ -178,6 +185,8 @@ export function checkAgentDocLinks(docFiles, readFile, exists) {
 
 const USES_RE = /^\s*(?:-\s*)?uses:\s*['"]?([^'"\s#]+)/
 const PINNED_USES_RE = /^[\w.-]+\/[\w.-]+(?:\/[\w./-]+)?@[0-9a-f]{40}$/
+// docker:// 镜像按内容摘要固定（@sha256:<64 位>）即视为已固定。
+const PINNED_DOCKER_RE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/
 
 export function checkActionPinning(files, readFile) {
   const problems = []
@@ -191,8 +200,9 @@ export function checkActionPinning(files, readFile) {
         const m = USES_RE.exec(line)
         if (!m) return
         const ref = m[1]
-        if (ref.startsWith('./') || PINNED_USES_RE.test(ref)) return
-        problems.push(`[action-pin] ${file}:${i + 1}: "${ref}" 必须按 40 位 commit SHA 固定（或用 ./ 本地 action）`)
+        if (ref.startsWith('./') || PINNED_USES_RE.test(ref) || PINNED_DOCKER_RE.test(ref)) return
+        const hint = ref.startsWith('docker://') ? '必须按 @sha256 摘要固定' : '必须按 40 位 commit SHA 固定（或用 ./ 本地 action）'
+        problems.push(`[action-pin] ${file}:${i + 1}: "${ref}" ${hint}`)
       })
   }
   return problems

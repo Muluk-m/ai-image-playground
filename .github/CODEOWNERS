@@ -2,6 +2,14 @@
 # 改清单后运行 `node scripts/codeowners.mjs --write`，`pnpm lint` 会校验两者一致。
 # 计费、支付、登录与生成路径的改动须 Nain 审批（见 AGENTS.md「计费、支付与密钥」）。
 
+# 守护文件（固定写入）
+/.github/CODEOWNERS @Muluk-m
+/scripts/cost-impact.mjs @Muluk-m
+/scripts/pr-rules.mjs @Muluk-m
+/scripts/codeowners.mjs @Muluk-m
+/scripts/check-agent-invariants.mjs @Muluk-m
+/AGENTS.md @Muluk-m
+
 # 成本影响（scripts/cost-impact.mjs COST_PATHS）
 /apps/bff/channels.json @Muluk-m
 /apps/bff/operator-config.example.json @Muluk-m

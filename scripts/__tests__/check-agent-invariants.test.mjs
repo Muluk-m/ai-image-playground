@@ -141,3 +141,36 @@ test('checkGuardrailDocs keeps guardrail docs and the exact 代码库归你 sect
   const noConsent = good.replace('合并前须 Nain 同意', '直接合并')
   assert.match(checkGuardrailDocs((f) => all.has(f), () => noConsent).join(), /合并前须 Nain 同意/)
 })
+
+test('callImageApi entry check covers export-from and dynamic import()', async () => {
+  const { checkWebGenerationSingleEntry } = await import('../check-agent-invariants.mjs')
+  const files = {
+    'apps/web/src/a.ts': "export { callImageApi } from './lib/api'\n",
+    'apps/web/src/b.ts': "const { callImageApi } = await import('./lib/api')\n",
+    'apps/web/src/c.ts': "const api = await import('./lib/api')\napi.callImageApi(x)\n",
+    'apps/web/src/d.ts': '// callImageApi is only called from generationJob\nimport { x } from "./y"\n',
+    'apps/web/src/lib/generationJob.ts': "import { callImageApi } from './api'\n",
+  }
+  const errs = checkWebGenerationSingleEntry(Object.keys(files), (f) => files[f])
+  assert.deepEqual(errs.map((e) => e.split(':')[0].replace('[generation-entry] ', '')), [
+    'apps/web/src/a.ts',
+    'apps/web/src/b.ts',
+    'apps/web/src/c.ts',
+  ])
+})
+
+test('test location check also covers *.spec.* files', async () => {
+  const { checkTestLocations } = await import('../check-agent-invariants.mjs')
+  assert.equal(checkTestLocations(['apps/web/src/lib/a.spec.ts', 'packages/x/src/__tests__/b.spec.tsx']).length, 1)
+})
+
+test('docker:// actions pinned by sha256 digest are accepted', async () => {
+  const { checkActionPinning } = await import('../check-agent-invariants.mjs')
+  const digest = 'b'.repeat(64)
+  const files = {
+    '.github/workflows/d.yml': `steps:\n  - uses: docker://alpine@sha256:${digest}\n  - uses: docker://alpine:3.20\n`,
+  }
+  const errs = checkActionPinning(Object.keys(files), (f) => files[f])
+  assert.equal(errs.length, 1)
+  assert.match(errs[0], /d\.yml:3.*sha256/)
+})

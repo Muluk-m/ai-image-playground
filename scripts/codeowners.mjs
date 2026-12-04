@@ -18,6 +18,16 @@ import { CRITICAL_FLOWS } from './pr-rules.mjs'
 export const OWNER = '@Muluk-m'
 export const CODEOWNERS_PATH = '.github/CODEOWNERS'
 
+/** 守护文件本身：固定写入，不从清单生成，避免改清单或改脚本绕过审批。 */
+export const GUARD_FILES = [
+  '/.github/CODEOWNERS',
+  '/scripts/cost-impact.mjs',
+  '/scripts/pr-rules.mjs',
+  '/scripts/codeowners.mjs',
+  '/scripts/check-agent-invariants.mjs',
+  '/AGENTS.md',
+]
+
 /** 把正则源码展开成 glob 列表。返回的每项以 `/` 开头（仓库根锚定）。 */
 export function regexToGlobs(re) {
   const src = re.source
@@ -88,7 +98,7 @@ export function generateCodeowners() {
   const groups = new Map()
   for (const [group, re] of sourcePatterns()) {
     for (const glob of regexToGlobs(re)) {
-      if (seen.has(glob)) continue
+      if (seen.has(glob) || GUARD_FILES.includes(glob)) continue
       seen.add(glob)
       if (!groups.has(group)) groups.set(group, [])
       groups.get(group).push(glob)
@@ -99,6 +109,11 @@ export function generateCodeowners() {
     '# 改清单后运行 `node scripts/codeowners.mjs --write`，`pnpm lint` 会校验两者一致。',
     '# 计费、支付、登录与生成路径的改动须 Nain 审批（见 AGENTS.md「计费、支付与密钥」）。',
   ]
+  lines.push('', '# 守护文件（固定写入）')
+  for (const glob of GUARD_FILES) {
+    seen.add(glob)
+    lines.push(`${glob} ${OWNER}`)
+  }
   for (const [group, globs] of groups) {
     lines.push('', `# ${group}`)
     for (const glob of globs) lines.push(`${glob} ${OWNER}`)

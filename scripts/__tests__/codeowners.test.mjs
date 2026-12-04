@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { generateCodeowners, globMatches, regexToGlobs, uncoveredFiles } from '../codeowners.mjs'
+import { GUARD_FILES, generateCodeowners, globMatches, regexToGlobs, uncoveredFiles } from '../codeowners.mjs'
 
 test('regexToGlobs expands alternations, prefixes and [^/]*', () => {
   assert.deepEqual(regexToGlobs(/^apps\/bff\/src\/lib\/(a|b-c)\.ts$/), [
@@ -44,4 +44,19 @@ test('generated CODEOWNERS covers billing, payment, login and generation paths',
   assert.deepEqual(uncoveredFiles(['apps/bff/src/modules/billing/payments.ts'], '# empty\n'), [
     'apps/bff/src/modules/billing/payments.ts',
   ])
+})
+
+test('guard files are always owned, independent of the generated lists', () => {
+  const lines = generateCodeowners().split('\n')
+  for (const file of [
+    '/.github/CODEOWNERS',
+    '/scripts/cost-impact.mjs',
+    '/scripts/pr-rules.mjs',
+    '/scripts/codeowners.mjs',
+    '/scripts/check-agent-invariants.mjs',
+    '/AGENTS.md',
+  ]) {
+    assert.ok(GUARD_FILES.includes(file), file)
+    assert.equal(lines.filter((l) => l === `${file} @Muluk-m`).length, 1, file)
+  }
 })
