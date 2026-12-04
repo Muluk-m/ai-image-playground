@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件只保留自动检查（`pnpm lint`、`pnpm typecheck`、测试、`PR rules`）管不到的护栏和判断。各 app 的约定在 `apps/*/AGENTS.md`，根目录与各 app 的 `CLAUDE.md` 只是 `@AGENTS.md` 指针。
+本文件只保留自动检查（`pnpm lint`、`pnpm typecheck`、测试、`PR rules`）管不到的护栏和判断。各 app 的约定在 `apps/*/AGENTS.md`。
 
 ## 代码库归你
 
@@ -28,12 +28,12 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 ## 计费、支付与密钥
 
-- **改到计费、支付、结算路径（清单见 `scripts/cost-impact.mjs` 的 `COST_PATHS` 与 `scripts/pr-rules.mjs` 的 `CRITICAL_FLOWS`「支付计费」）的 PR，须 Nain 审批后才能合并**，并在标题或正文标明「涉及结算」、在汇报里重点提示。清单外的成本改动同样要写、同样要标出来。
+- **改到计费、支付、结算路径（清单见 `scripts/cost-impact.mjs` 的 `COST_PATHS` 与 `scripts/pr-rules.mjs` 的 `CRITICAL_FLOWS`「支付计费」）的 PR，须 Nain 审批后才能合并**（`.github/CODEOWNERS` 由 `scripts/codeowners.mjs` 从这两份清单生成，`pnpm lint` 校验一致），并在标题或正文标明「涉及结算」、在汇报里重点提示。清单外的成本改动同样要写、同样要标出来。
 - **成本与影响**：改到模型调用、供应商切换、定价、额度、计费，或任何会改变推理成本的改动，PR「成本与影响」写清改了什么、对成本的影响，不能只写「不涉及」「无」。
 - **关键流程证据**：改到注册/登录、支付/计费、生成流程的 PR，附测试账号在 https://test.muvloom.online 走通的截图或录屏（写明账号类型、环境、提交 SHA）；只改类型或重构的勾「不涉及」并写清理由。冒烟脚本和云端测试不走真实登录、付款或生成，不能代替证据。
 - `packages/db/src/schemas/billing.ts`、`packages/db/drizzle-billing/` 是计费表结构与迁移；`apps/bff/src/modules/execution/task-transitions.ts` 里和积分结算写在一起的边不要顺便改。商业能力由运行时 `operator-config` 控制（`billing:credits` 默认关闭），见 [ADR 0034](docs/adr/0034-modular-monolith-and-single-repo.md) 与[私有 overlay（已退役）](docs/agents/private-overlay.md)。
 - **密钥不进仓库、不进日志、不进证据。** 上游 key 只在 BFF 进程 env 里，前端不构造服务商鉴权 header；运营收款码与客服二维码留在私有对象存储；PR 证据、截图、汇报里不能出现密码、验证码、token、Cookie 或真实用户数据。
-- 安全扫描（已定）：CodeQL 只报告不拦合并，落在本 PR 改动上的高危告警按严重处理；不用 Dependabot；第三方 action 按 commit SHA 固定。
+- 安全扫描（已定）：CodeQL 只报告不拦合并，落在本 PR 改动上的高危告警按严重处理；不用 Dependabot；第三方 action 按 commit SHA 固定（`pnpm lint` 检查）。
 
 ## 提交、验证与评审
 
@@ -51,7 +51,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 ## 测试约定
 
-- BFF / Admin 后端测试用 `bun:test`（数据库与对象存储客户端依赖 Bun runtime），前端用 Vitest；同一文件不混用。测试放 `<app>/src/__tests__/`，镜像源码目录。
+- 测试位置与框架（后端 `bun:test`、前端 Vitest、放 `src/__tests__/`）由 `scripts/check-agent-invariants.mjs` 检查；后端用 Bun 是因为数据库与对象存储客户端依赖 Bun runtime。
 - 外部网络与上游 API 必须 mock；PostgreSQL 集成测试需要 `TEST_DATABASE_URL`，未设置会直接失败。
 
 ## 界面文案与层级

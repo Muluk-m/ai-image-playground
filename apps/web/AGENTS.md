@@ -17,7 +17,6 @@
 
 ## 认证、渠道与指南边界
 
-- **生成提交一律经 `src/lib/generationJob.ts`**，不要在调用方自己拼 `callImageApi`。
 
 - **被动请求禁止调用 `requireAccount()`**（启动拉取、轮询、云端历史不能自己弹登录框）；仅用户显式触发需要账号的操作走 `loginPrompt.ts`。
 - `authenticatedBffFetch` 的 401 仅在 `isSignedIn()` 为真时触发 `SessionExpiredCard`；匿名访客的 401 是正常权限边界。
