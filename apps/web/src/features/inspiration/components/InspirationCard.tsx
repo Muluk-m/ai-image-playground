@@ -16,6 +16,7 @@ import { useStore } from '../../../store'
 import { applyInspiration } from '../lib/applyInspiration'
 import { groupOf } from '../lib/groups'
 import {
+  inspirationCoverOriginalUrl,
   inspirationCoverReportSrc,
   inspirationImageUrl,
   ratioForItem,
@@ -53,6 +54,7 @@ export default function InspirationCard({
   const { t } = useTranslation('inspiration')
   const [copied, setCopied] = useState(false)
   const [pinPopSeq, setPinPopSeq] = useState(0)
+  const openCardRef = useRef<HTMLButtonElement>(null)
   const copyTimerRef = useRef<number | null>(null)
   useEffect(
     () => () => {
@@ -66,6 +68,8 @@ export default function InspirationCard({
     item.recommendedModel,
     modelLabel(item.recommendedModel, item.recommendedProvider),
   )
+  const thumbnailSrc = inspirationImageUrl(item.thumbnailUrl, 480)
+  const originalSrc = inspirationCoverOriginalUrl(item.imageUrl ?? item.thumbnailUrl)
   const ratio = ratioForItem(item)
   const imageStyle = aspect
     ? { aspectRatio: aspect }
@@ -105,6 +109,7 @@ export default function InspirationCard({
     <article className="group relative" data-testid="inspiration-card">
       <Button
         type="button"
+        ref={openCardRef}
         variant="ghost"
         onClick={onClick}
         autoTooltip={false}
@@ -113,26 +118,13 @@ export default function InspirationCard({
       />
       <div className="pointer-events-none relative z-[1]">
         <div className="relative overflow-hidden rounded-2xl bg-muted" style={imageStyle}>
-          <img
-            src={inspirationImageUrl(item.thumbnailUrl, 480)}
-            alt=""
-            loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-slow ease-motion-out group-hover:scale-[1.03] group-focus-within:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
-            onLoad={(event) => {
-              const image = event.currentTarget
-              if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return
-              rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
-              onMeasured?.(image.naturalWidth, image.naturalHeight)
-            }}
-            onError={(event) => {
-              reportClientError('error', new Error('inspiration_cover_failed'), {
-                operation: 'inspiration.cover',
-                itemId: item.id,
-                src: inspirationCoverReportSrc(
-                  event.currentTarget.currentSrc || event.currentTarget.src,
-                ),
-              })
-            }}
+          <InspirationCardCover
+            key={JSON.stringify([item.id, thumbnailSrc, originalSrc])}
+            item={item}
+            thumbnailSrc={thumbnailSrc}
+            originalSrc={originalSrc === thumbnailSrc ? undefined : originalSrc}
+            onMeasured={onMeasured}
+            onRetry={() => openCardRef.current?.focus()}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 opacity-0 transition-opacity duration-fast ease-motion-out group-hover:opacity-100 group-focus-within:opacity-100 max-md:hidden" />
           {hasReference ? (
@@ -196,5 +188,75 @@ export default function InspirationCard({
         </div>
       </div>
     </article>
+  )
+}
+
+interface CoverProps {
+  item: InspirationItem
+  thumbnailSrc: string
+  originalSrc?: string
+  onMeasured?: Props['onMeasured']
+  onRetry: () => void
+}
+
+function InspirationCardCover({
+  item,
+  thumbnailSrc,
+  originalSrc,
+  onMeasured,
+  onRetry,
+}: CoverProps) {
+  const { t } = useTranslation(['inspiration', 'common'])
+  const [source, setSource] = useState<'thumbnail' | 'original' | 'failed'>('thumbnail')
+  if (source === 'failed') {
+    return (
+      <div className="absolute inset-0 z-[1] flex flex-col items-center justify-center gap-2 px-2 text-center">
+        <span className="text-label-sm text-muted-foreground">{t('card.coverFailed')}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="pointer-events-auto"
+          onClick={() => {
+            onRetry()
+            setSource('thumbnail')
+          }}
+        >
+          {t('common:action.retry')}
+        </Button>
+      </div>
+    )
+  }
+
+  const src = source === 'original' ? (originalSrc ?? thumbnailSrc) : thumbnailSrc
+  return (
+    <img
+      key={source}
+      src={src}
+      alt=""
+      loading="lazy"
+      className="h-full w-full object-cover transition-transform duration-slow ease-motion-out group-hover:scale-[1.03] group-focus-within:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+      onLoad={(event) => {
+        const image = event.currentTarget
+        if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return
+        rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
+        onMeasured?.(image.naturalWidth, image.naturalHeight)
+      }}
+      onError={(event) => {
+        if (source === 'thumbnail' && originalSrc) {
+          setSource('original')
+          return
+        }
+        const image = event.currentTarget
+        setSource('failed')
+        reportClientError('error', new Error('inspiration_cover_failed'), {
+          operation: 'inspiration.cover',
+          itemId: item.id,
+          src: inspirationCoverReportSrc(image.currentSrc || image.src),
+          thumbnailSrc: inspirationCoverReportSrc(thumbnailSrc),
+          fallbackAttempted: source === 'original',
+        })
+      }}
+    />
   )
 }

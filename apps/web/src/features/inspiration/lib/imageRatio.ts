@@ -153,6 +153,20 @@ export function inspirationImageUrl(url: string, width: number): string {
   }
 }
 
+/** 封面失败时直接访问素材地址，不再走 CMS 缩略图变换。 */
+export function inspirationCoverOriginalUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    const path =
+      parsed.hostname === CMS_R2_HOST ? CMS_R2_TRANSFORM.exec(parsed.pathname)?.[1] : undefined
+    if (path) parsed.pathname = `/${path}`
+    return parsed.href
+  } catch {
+    return undefined
+  }
+}
+
 /** 裂图上报只用 origin+path，去掉 query/hash，避免把签名参数送进错误收集。 */
 export function inspirationCoverReportSrc(src: string): string {
   try {
