@@ -43,7 +43,6 @@
     "taskFailed": "生成失败，请重试",
     "cancelled": "任务已取消",
     "statusFailed": "查询生成进度失败，请刷新后重试",
-    "consecutiveFailures": "连不上生成服务，请检查网络后重试",
     "pollTimeout": "生成时间过长，请稍后在历史记录中查看结果",
     "resultMetaFailed": "读取生成结果失败，请重试",
     "notCompleted": "生成还没有完成，请稍后查看",

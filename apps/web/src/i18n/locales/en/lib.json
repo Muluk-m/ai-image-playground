@@ -46,7 +46,6 @@
     "taskFailed": "Generation failed. Try again",
     "cancelled": "Task canceled",
     "statusFailed": "Couldn't check progress. Refresh and try again",
-    "consecutiveFailures": "Can't reach the generation service. Check your network and try again",
     "pollTimeout": "This is taking too long. Check your history for the result later",
     "resultMetaFailed": "Couldn't load the result. Try again",
     "notCompleted": "Generation hasn't finished yet. Check back later",
