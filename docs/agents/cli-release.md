@@ -21,7 +21,7 @@ python install/test-install.py --dist dist --version 0.2.11
 
 `MUVLOOM_DISTRIBUTION_URL` is a CI-only fixture seam: only `http://127.0.0.1:PORT/PATH` is accepted, and redirects are forbidden. Leave it unset for official GitHub downloads. The smoke suite sets `MUVLOOM_NO_MODIFY_PATH=1` on Windows so it never changes the runner's persistent user PATH. Neither installer sends CLI credentials; the CLI's authenticated HTTP requests retain their no-redirect policy.
 
-Passing PR checks produces Actions artifacts only. Once checks and reviews are green, an agent may create the `cli-vX.Y.Z` release tag directly (see `docs/agents/release.md`). After the release workflow finishes, verify the published release by installing it into a temporary directory with the official installer and checking `muvloom version`. The website `/connect` page and setup guides always install the latest stable GitHub release without pinning a version; no separate website version bump is needed on routine CLI releases unless `install.sh` / `install.ps1` themselves change. CI smoke does not prove a public release exists or exercise authenticated production APIs. If no published release exists, the public installer must fail rather than use an unverified substitute.
+Passing PR checks produces Actions artifacts only. Once checks and reviews are green and Nain has approved the merge, create the `cli-vX.Y.Z` release tag on the merged commit (see `docs/agents/release.md`). After the release workflow finishes, verify the published release by installing it into a temporary directory with the official installer and checking `muvloom version`. The website `/connect` page and setup guides always install the latest stable GitHub release without pinning a version; no separate website version bump is needed on routine CLI releases unless `install.sh` / `install.ps1` themselves change. CI smoke does not prove a public release exists or exercise authenticated production APIs. If no published release exists, the public installer must fail rather than use an unverified substitute.
 
 ## 版本号与发版清单
 
@@ -34,7 +34,7 @@ CLI 版本只有一个来源：`cli-go/internal/skill/install.go` 的 `BundleVer
    - `SkillVersion` 改成 `X.Y.Z`，之后只改 Skill 内容、不发 CLI 时再升成 `X.Y.Z.N`；
    - `.github/workflows/cli-checks.yml` 的 `release-tag` 默认值改成 `cli-vX.Y.Z`；
    - 本文示例命令里的 `--version`。
-2. PR 检查和评审齐了就合并，在合并提交上打 `cli-vX.Y.Z` 标签。Release workflow 构建并发布到 GitHub。
+2. PR 检查和评审齐了、经 Nain 同意合并后，在合并提交上打 `cli-vX.Y.Z` 标签。Release workflow 构建并发布到 GitHub。
 3. 发一次生产前端（Deploy production，按 [发布手册](release.md) 审批表，需 Nain 说发布）：网站同源 CDN 上的二进制和 `/cli/skill-manifest.json` 由前端构建按 `BundleVersion` 生成，已安装的 CLI 要等这次发布后才会静默自升级。
 4. 用官方安装脚本装到临时目录，确认 `muvloom version` 是 `X.Y.Z`。
 

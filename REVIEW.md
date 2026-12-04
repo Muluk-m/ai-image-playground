@@ -1,6 +1,6 @@
 # Code review 约定
 
-给评审 PR 的人和 Agent（`/review`、`@codex review`、子 Agent 复查）看。目标是找出会出事的问题，不是把代码改成自己喜欢的样子。合并门槛见 [AGENTS.md「合并门槛」](AGENTS.md#合并门槛)。
+给评审 PR 的人和 Agent（`/review`、`@codex review`、子 Agent 复查）看。目标是找出会出事的问题，不是把代码改成自己喜欢的样子。合并门槛见 [AGENTS.md「合并与发布」](AGENTS.md#合并与发布需-nain-同意)。
 
 ## 输出格式
 
