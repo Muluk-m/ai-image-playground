@@ -86,6 +86,8 @@ const IMAGE_FETCH_STALL_TIMEOUT_MS = 60_000
 const IMAGE_FETCH_ATTEMPTS = 3
 /** 取图时最多按声明的 content-length 预分配这么多；更大的声明不信，按实际读到的增长。 */
 const IMAGE_PREALLOCATE_MAX_BYTES = 64 * 1024 * 1024
+/** 单张输出图的字节上限：超过按取图失败处理，防止异常响应（含声明偏小的 content-length）把内存撑爆。 */
+const IMAGE_MAX_BYTES = 256 * 1024 * 1024
 /** 「结果确认中」超过这么久、或整体耗时超过 WATCHDOG_ELAPSED_MS，直接问一次 GET /result 兜底。 */
 const WATCHDOG_CONFIRMING_MS = 30_000
 const WATCHDOG_ELAPSED_MS = 3 * 60_000
@@ -906,12 +908,25 @@ async function fetchResultMeta(base: string, requestId: string): Promise<ResultR
   return json
 }
 
-async function readBodyWithProgress(res: Response, touch: () => void): Promise<ArrayBuffer> {
-  if (!res.body) return await res.arrayBuffer()
+async function readBodyWithProgress(
+  res: Response,
+  touch: () => void,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  const tooLarge = () => new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
+  if (!res.body) {
+    const whole = await res.arrayBuffer()
+    if (whole.byteLength > maxBytes) throw tooLarge()
+    return whole
+  }
   const reader = res.body.getReader()
   // 一块可增长的缓冲，避免「先攒所有分片、再整份复制」造成峰值 2 倍内存。有明确长度且未压缩时
   // 一次分配到位，读完不再复制。
   const declared = Number(res.headers.get('content-length'))
+  if (declared > maxBytes) {
+    await reader.cancel().catch(() => undefined)
+    throw tooLarge()
+  }
   // 声明长度只在合理范围内才用来预分配：异常大的值不能在读正文前就触发巨额分配，
   // 超出时退回从小缓冲按实际读到的数据增长。
   const sized =
@@ -925,6 +940,10 @@ async function readBodyWithProgress(res: Response, touch: () => void): Promise<A
     const { done, value } = await reader.read()
     if (done) break
     touch()
+    if (length + value.byteLength > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw tooLarge()
+    }
     if (length + value.byteLength > bytes.byteLength) {
       const grown = new Uint8Array(Math.max(bytes.byteLength * 2, length + value.byteLength))
       grown.set(bytes.subarray(0, length))
@@ -947,11 +966,16 @@ export async function fetchImageDataUrl(
   index: number,
   fallbackMime: string,
   signal?: AbortSignal,
-  options?: { readonly stallTimeoutMs?: number; readonly attempts?: number },
+  options?: {
+    readonly stallTimeoutMs?: number
+    readonly attempts?: number
+    readonly maxBytes?: number
+  },
 ): Promise<string> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
   const stallTimeoutMs = options?.stallTimeoutMs ?? IMAGE_FETCH_STALL_TIMEOUT_MS
   const attempts = options?.attempts ?? IMAGE_FETCH_ATTEMPTS
+  const maxBytes = options?.maxBytes ?? IMAGE_MAX_BYTES
   for (let attempt = 1; ; attempt++) {
     try {
       const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
@@ -959,7 +983,7 @@ export async function fetchImageDataUrl(
         touch()
         if (!res.ok) return { ok: false } as const
         const mime = res.headers.get('content-type') ?? fallbackMime
-        return { ok: true, mime, bytes: await readBodyWithProgress(res, touch) } as const
+        return { ok: true, mime, bytes: await readBodyWithProgress(res, touch, maxBytes) } as const
       })
       if (!fetched.ok) {
         throw new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))

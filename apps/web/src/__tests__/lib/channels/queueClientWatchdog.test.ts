@@ -245,8 +245,8 @@ describe('队列轮询与取图的超时、兜底', () => {
       { 'content-type': 'image/png', 'content-length': String(total) },
       // 声明的长度小于实际（例如压缩前后不一致）也不能截断。
       { 'content-type': 'image/png', 'content-length': '10' },
-      // 异常大的声明长度不能触发巨额预分配（会 RangeError），按实际读到的增长。
-      { 'content-type': 'image/png', 'content-length': String(2 ** 40) },
+      // 超过预分配上限（64 MiB）但仍在字节上限内的声明：不预分配，按实际读到的增长。
+      { 'content-type': 'image/png', 'content-length': String(200 * 1024 * 1024) },
     ]
     for (const headers of variants) {
       vi.restoreAllMocks()
@@ -256,6 +256,34 @@ describe('队列轮询与取图的超时、兜底', () => {
       )
       expect(bytes.byteLength).toBe(total)
       expect([bytes[0], bytes[600 * 1024], bytes[total - 1]]).toEqual([1, 2, 3])
+    }
+  })
+
+  it('取图超过字节上限（含声明偏小的 content-length）：中止读取并报错，不重试', async () => {
+    const { fetchImageDataUrl } = await load()
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 3; i += 1) controller.enqueue(new Uint8Array(600))
+          controller.close()
+        },
+      })
+    const variants: Record<string, string>[] = [
+      { 'content-type': 'image/png' },
+      { 'content-type': 'image/png', 'content-length': '10' },
+      { 'content-type': 'image/png', 'content-length': '999999' },
+    ]
+    for (const headers of variants) {
+      vi.restoreAllMocks()
+      const { counts } = routeFetch({
+        image: () => new Response(body(), { status: 200, headers }),
+      })
+      await expect(
+        fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png', undefined, {
+          maxBytes: 1000,
+        }),
+      ).rejects.toThrow()
+      expect(counts.image).toBe(1)
     }
   })
 
