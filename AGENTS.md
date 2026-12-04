@@ -1,10 +1,10 @@
 # AGENTS.md
 
+本文件只保留自动检查（`pnpm lint`、`pnpm typecheck`、测试、`PR rules`）管不到的护栏和判断。各 app 的约定在 `apps/*/AGENTS.md`，根目录与各 app 的 `CLAUDE.md` 只是 `@AGENTS.md` 指针。
+
 ## 代码库归你
 
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
-
-本文件只保留自动检查（`pnpm lint`、`pnpm typecheck`、测试、`PR rules`）管不到的护栏和判断。各 app 的约定在 `apps/*/AGENTS.md`，根目录与各 app 的 `CLAUDE.md` 只是 `@AGENTS.md` 指针。
 
 ## Agent 模型配置
 
