@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## 代码库归你
+
+This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
+
 本文件只保留自动化检查（`pnpm lint` / `typecheck` / 测试 / `PR rules`）无法覆盖的安全闸门、发布纪律与判断性约定。
 
 ## 安全与发布闸门

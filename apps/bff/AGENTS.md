@@ -10,7 +10,7 @@ BFF 内部判断性约定（其余规则见根 [AGENTS.md](../../AGENTS.md) 与 
 ## 内置 Channel 与上游约定
 
 - **`channels.json` 数组顺序是产品契约**：`channels[0]` 是新访客默认模型，新增 channel 往后排。
-- 直连上游的独立 channel 须在 `src/lib/upstream.ts` 的 `CHANNEL_ROUTE_STYLES` 登记路由风格（`channels.json` 中 `baseUrl` 含版本段如 `.../v1`；通用网关 `UPSTREAM_BASE_URL` 不含版本段）。
+- 直连上游的独立 channel 须在 `src/lib/upstream/routes.ts` 的 `CHANNEL_ROUTE_STYLES` 登记路由风格（`channels.json` 中 `baseUrl` 含版本段如 `.../v1`；通用网关 `UPSTREAM_BASE_URL` 不含版本段）。
 - **异步开关跟着其描述的 `baseUrl` 走**：直连 channel 写在 `channels.json` 的 `defaults.asyncTasks`，通用网关用 env `UPSTREAM_ASYNC_IMAGE_TASKS`。
 - **上游无幂等键**：已落库的 `imgtask_…` 一律只轮询不重提；关上游异步前先关我方声明位（否则 404，不静默回落同步）。`UPSTREAM_IMAGE_RESPONSES_MODEL` 优先于异步开关，断流/超时按结果未知处理，不自动重提。
 - `maxConcurrency` 为进程内计数（单 worker 副本）；扩多副本前须先改为跨进程租约。
