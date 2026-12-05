@@ -70,15 +70,20 @@ export function subscribeUserEventReconnect(listener: ReconnectListener): () => 
   }
 }
 
-function openEventSource(userId: string, channel: BroadcastChannel | null): () => void {
+function openEventSource(
+  userId: string,
+  channel: BroadcastChannel | null,
+  syncOnFirstOpen = false,
+): () => void {
   const url = `${bffBaseUrl()}${USER_EVENTS_PATH}`
   const source = new EventSource(url, { withCredentials: true })
 
   let connectedBefore = false
   let hadError = false
+  let pendingInitialSync = syncOnFirstOpen
 
   source.onopen = () => {
-    if (connectedBefore || hadError) {
+    if (connectedBefore || hadError || pendingInitialSync) {
       dispatchReconnect()
       try {
         channel?.postMessage({ userId, kind: 'reconnect' } satisfies BroadcastPayload)
@@ -88,6 +93,7 @@ function openEventSource(userId: string, channel: BroadcastChannel | null): () =
     }
     connectedBefore = true
     hadError = false
+    pendingInitialSync = false
   }
 
   source.onerror = () => {
@@ -134,7 +140,12 @@ export function startUserEvents(userId: string): () => void {
     return openEventSource(userId, null)
   }
 
-  const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME)
+  let channel: BroadcastChannel
+  try {
+    channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME)
+  } catch {
+    return openEventSource(userId, null)
+  }
   channel.onmessage = (message) => {
     const payload = message.data as Partial<BroadcastPayload> | null
     if (!payload || payload.userId !== userId) return
@@ -149,9 +160,15 @@ export function startUserEvents(userId: string): () => void {
   }
 
   let stopped = false
+  let acquired = false
+  let handedOff = false
   let closeSource: (() => void) | null = null
   let releaseLock: (() => void) | null = null
   const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null
+  // 若未能立即拿到锁，说明已有其他 leader 标签页；后续接管锁时需在首次建链后补拉一次权威状态，避免交接窗口漏推。
+  const handoffTimer = setTimeout(() => {
+    if (!acquired) handedOff = true
+  }, 50)
 
   void locks
     .request(
@@ -159,12 +176,14 @@ export function startUserEvents(userId: string): () => void {
       abortController ? { signal: abortController.signal } : {},
       () =>
         new Promise<void>((resolve) => {
+          acquired = true
+          clearTimeout(handoffTimer)
           if (stopped) {
             resolve()
             return
           }
           releaseLock = resolve
-          closeSource = openEventSource(userId, channel)
+          closeSource = openEventSource(userId, channel, handedOff)
         }),
     )
     .catch(() => {
@@ -173,6 +192,7 @@ export function startUserEvents(userId: string): () => void {
 
   return () => {
     stopped = true
+    clearTimeout(handoffTimer)
     abortController?.abort()
     closeSource?.()
     closeSource = null

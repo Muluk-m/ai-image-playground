@@ -301,7 +301,7 @@ export async function confirmOrder(
   receipt: import('@image-playground/shared').OrderConfirmation,
   operatorId: string,
 ) {
-  const row = await db.transaction(async (tx) => {
+  const { row, changed } = await db.transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(purchaseOrders)
@@ -356,7 +356,7 @@ export async function confirmOrder(
         order.receipt_account !== normalized.receiving_account
       )
         throw new OrderError('receipt_conflict')
-      return order
+      return { row: order, changed: false }
     }
     if (normalized.received_at < order.created_at - 60_000)
       throw new OrderError('invalid_receipt', 400)
@@ -450,13 +450,15 @@ export async function confirmOrder(
       .where(eq(purchaseOrders.id, id))
       .returning()
     if (!completed) throw new Error('order_missing')
-    return completed
+    return { row: completed, changed: true }
   })
-  await notifyUserEvent(db, row.user_id, {
-    type: 'billing_changed',
-    reason: 'order_completed',
-    orderId: row.id,
-  })
+  if (changed) {
+    await notifyUserEvent(db, row.user_id, {
+      type: 'billing_changed',
+      reason: 'order_completed',
+      orderId: row.id,
+    })
+  }
   return presentOrder(row)
 }
 
