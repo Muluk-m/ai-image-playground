@@ -37,8 +37,14 @@ export interface ParamCapabilities {
   geminiThinkingLevels: readonly GeminiThinkingLevel[]
 }
 
-function getModelThinkingLevels(provider: string, model: string): readonly GeminiThinkingLevel[] {
-  if (provider !== 'gemini') return []
+function getModelThinkingLevels(
+  profile: ClientProfile,
+  provider: string,
+  model: string,
+): readonly GeminiThinkingLevel[] {
+  // 后端仅对 vertex-images（vertex-generate-content）线路默认补 minimal 并实测过 thinkingConfig；
+  // 通用 Gemini 网关不展示该开关，避免界面默认值与实际请求不一致。
+  if (provider !== 'gemini' || profile.channelId !== 'vertex-images') return []
   const declared = findCatalogModel(model)?.image?.thinking?.levels
   if (!declared?.length) return []
   return GEMINI_THINKING_LEVELS.filter((level) => declared.includes(level))
@@ -69,7 +75,7 @@ export function getParamCapabilities(
     compression: outputFormat === 'jpeg' || outputFormat === 'webp',
     geminiImageTuning: view.provider === 'gemini' && isGeminiSeriesModel(view.model),
     geminiImageSizes: getModelImageSizes(profile, getPublicChannels()),
-    geminiThinkingLevels: getModelThinkingLevels(view.provider, view.model),
+    geminiThinkingLevels: getModelThinkingLevels(profile, view.provider, view.model),
   }
 }
 

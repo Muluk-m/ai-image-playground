@@ -12,6 +12,7 @@ import { type ConfirmedPaymentInput, MAX_CREDIT_BALANCE } from '@image-playgroun
 import { and, eq, notInArray, sql } from 'drizzle-orm'
 import { db, schema as publicSchema } from '../../db/client'
 import type { BffTransaction } from '../../lib/billing-hooks'
+import { notifyUserEvent } from '../../lib/user-events'
 import { lockAccount } from './accounts'
 import { addCalendarMonths } from './calculations'
 import {
@@ -42,7 +43,14 @@ export interface SubscriptionGrant {
 }
 
 export async function grantSubscription(input: SubscriptionGrant) {
-  return db.transaction((tx) => grantSubscriptionInTransaction(tx, input))
+  return db.transaction(async (tx) => {
+    const result = await grantSubscriptionInTransaction(tx, input)
+    await notifyUserEvent(tx, input.userId, {
+      type: 'billing_changed',
+      reason: 'subscription_changed',
+    })
+    return result
+  })
 }
 
 export async function grantSubscriptionInTransaction(
@@ -340,6 +348,10 @@ export async function adjustSubscriptionExpiry(input: {
       },
       created_at: now,
     })
+    await notifyUserEvent(tx, subscription.user_id, {
+      type: 'billing_changed',
+      reason: 'subscription_changed',
+    })
     return { subscription_id: subscription.id, ends_at: input.endsAt }
   })
 }
@@ -408,6 +420,10 @@ export async function adjustSubscriptionCredits(input: SubscriptionCreditAdjustm
       target_id: input.userId,
       details: { amount: input.amount, reason, expires_at: expiresAt },
       created_at: now,
+    })
+    await notifyUserEvent(tx, input.userId, {
+      type: 'billing_changed',
+      reason: 'credits_changed',
     })
     return reconcileAccount(tx, input.userId, now)
   })

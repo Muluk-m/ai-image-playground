@@ -11,6 +11,7 @@ import {
 import type { BillingPeriodMonths, PurchaseOrder } from '@image-playground/shared'
 import { and, desc, eq, gt, sql } from 'drizzle-orm'
 import { db, schema as publicSchema } from '../../db/client'
+import { notifyUserEvent } from '../../lib/user-events'
 import { hasCreditAccount } from './accounts'
 import { addCalendarMonths, effectivePrice } from './calculations'
 import { grantSubscriptionInTransaction } from './commerce'
@@ -449,6 +450,11 @@ export async function confirmOrder(
       .where(eq(purchaseOrders.id, id))
       .returning()
     if (!completed) throw new Error('order_missing')
+    await notifyUserEvent(tx, completed.user_id, {
+      type: 'billing_changed',
+      reason: 'order_completed',
+      orderId: completed.id,
+    })
     return completed
   })
   return presentOrder(row)
@@ -612,6 +618,13 @@ export async function reviewOrder(
       details: { note: note.trim() },
       created_at: now,
     })
+    if (action !== 'note') {
+      await notifyUserEvent(tx, order.user_id, {
+        type: 'billing_changed',
+        reason: 'order_updated',
+        orderId: order.id,
+      })
+    }
   })
   return adminOrder(id)
 }

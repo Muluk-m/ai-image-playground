@@ -2,6 +2,7 @@ import type { PurchaseOrder } from '@image-playground/shared'
 import { useEffect, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../lib/clipboard'
 import { Button, Dialog, DialogSurface, Icon, Overlay } from '../../lib/privateHost'
+import { subscribeUserEvent } from '../../lib/userEvents'
 import { formatCredits, formatMoney, refreshBillingAfterSettlement } from './billing-store'
 import { tBilling, useTranslation } from './i18n'
 import { orderRequest } from './orders-client'
@@ -313,7 +314,7 @@ export function PaymentPanel({
   useEffect(() => {
     if (!shouldPoll) return
     let alive = true
-    const poll = setInterval(() => {
+    const fetchLatest = () => {
       const attempt = ++sequence.current
       void orderRequest<PurchaseOrder>(`/${initial.id}`)
         .then((next) => {
@@ -325,9 +326,16 @@ export function PaymentPanel({
         .catch(() => {
           if (alive) setError(true)
         })
-    }, 5000)
+    }
+    // 主路径：服务端 SSE 推送账单/订单变更时立即刷新，不必等待下一拍轮询。
+    const unsubscribe = subscribeUserEvent('billing_changed', (event) => {
+      if (!event.orderId || event.orderId === initial.id) fetchLatest()
+    })
+    // 兜底：若企业代理拦截 SSE，弹窗打开期间仍每 30 秒检查一次。
+    const poll = setInterval(fetchLatest, 30_000)
     return () => {
       alive = false
+      unsubscribe()
       clearInterval(poll)
     }
   }, [initial.id, shouldPoll])

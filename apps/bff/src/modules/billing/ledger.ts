@@ -17,6 +17,7 @@ import type {
   TaskUsage,
 } from '../../lib/billing-hooks'
 import { isCapabilityEnabled } from '../../lib/capabilities'
+import { notifyUserEvent } from '../../lib/user-events'
 import { ensureAccount, lockAccount } from './accounts'
 import { allocateCredits, creditsFor } from './calculations'
 import { feishuWithoutCreditAccount, reconcileAccount, unmeteredEntitlement } from './entitlement'
@@ -302,7 +303,14 @@ export interface RechargeAdjustment {
 }
 
 export async function adjustRechargeCredits(input: RechargeAdjustment) {
-  return db.transaction((tx) => adjustRechargeCreditsInTransaction(tx, input))
+  return db.transaction(async (tx) => {
+    const result = await adjustRechargeCreditsInTransaction(tx, input)
+    await notifyUserEvent(tx, input.userId, {
+      type: 'billing_changed',
+      reason: 'credits_changed',
+    })
+    return result
+  })
 }
 
 export async function adjustRechargeCreditsInTransaction(

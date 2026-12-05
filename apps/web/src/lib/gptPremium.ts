@@ -33,6 +33,22 @@ const LOCKED_ACCESS: GptPremiumAccess = {
 
 /** 按「BFF 地址 + 账号」缓存；查询失败不缓存，下次挂载再问。 */
 const premiumCache = new Map<string, { at: number; value: Promise<GptPremiumAccess | null> }>()
+const invalidationListeners = new Set<() => void>()
+
+/**
+ * 会员开通、续费或账单刷新后立刻清掉 5 分钟缓存，并通知所有已挂载的权限 Hook
+ * 重新向 `/api/gpt/premium` 求值，4K 与高画质不必刷新页面即可生效。
+ */
+export function invalidateGptPremiumCache(): void {
+  premiumCache.clear()
+  for (const listener of [...invalidationListeners]) {
+    try {
+      listener()
+    } catch {
+      // best effort
+    }
+  }
+}
 
 /** `/api/gpt/premium` 的响应。缺了新字段时用旧的 `premium` 推，老服务端仍能把会员放开。 */
 export function readGptPremiumBody(body: unknown): GptPremiumAccess {
@@ -103,11 +119,13 @@ export function useGptPremiumLocked(model: string, directOn: boolean): GptPremiu
     }
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', onVisible)
+    invalidationListeners.add(refresh)
     return () => {
       active = false
       clearInterval(timer)
       window.removeEventListener('focus', refresh)
       document.removeEventListener('visibilitychange', onVisible)
+      invalidationListeners.delete(refresh)
     }
   }, [gpt, directOn, image26, gemini, userId])
   if (image26 || gemini) {
