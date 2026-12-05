@@ -43,14 +43,12 @@ export interface SubscriptionGrant {
 }
 
 export async function grantSubscription(input: SubscriptionGrant) {
-  return db.transaction(async (tx) => {
-    const result = await grantSubscriptionInTransaction(tx, input)
-    await notifyUserEvent(tx, input.userId, {
-      type: 'billing_changed',
-      reason: 'subscription_changed',
-    })
-    return result
+  const result = await db.transaction((tx) => grantSubscriptionInTransaction(tx, input))
+  await notifyUserEvent(db, input.userId, {
+    type: 'billing_changed',
+    reason: 'subscription_changed',
   })
+  return result
 }
 
 export async function grantSubscriptionInTransaction(
@@ -290,7 +288,7 @@ export async function adjustSubscriptionExpiry(input: {
     throw new Error('invalid_expiry')
   }
   if (!input.reason.trim()) throw new Error('reason_required')
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [owner] = await tx
       .select({ user_id: subscriptions.user_id })
       .from(subscriptions)
@@ -348,12 +346,13 @@ export async function adjustSubscriptionExpiry(input: {
       },
       created_at: now,
     })
-    await notifyUserEvent(tx, subscription.user_id, {
-      type: 'billing_changed',
-      reason: 'subscription_changed',
-    })
-    return { subscription_id: subscription.id, ends_at: input.endsAt }
+    return { subscription_id: subscription.id, ends_at: input.endsAt, userId: subscription.user_id }
   })
+  await notifyUserEvent(db, result.userId, {
+    type: 'billing_changed',
+    reason: 'subscription_changed',
+  })
+  return { subscription_id: result.subscription_id, ends_at: result.ends_at }
 }
 
 export interface SubscriptionCreditAdjustment {
@@ -377,7 +376,7 @@ export async function adjustSubscriptionCredits(input: SubscriptionCreditAdjustm
   }
   const reason = input.reason.trim()
   if (!reason) throw new Error('reason_required')
-  return db.transaction(async (tx) => {
+  const account = await db.transaction(async (tx) => {
     if (await unmeteredEntitlement(tx, input.userId)) throw new Error('billing_account_unavailable')
     const now = Date.now()
     const { account, subscription } = await reconcileAccount(tx, input.userId, now)
@@ -421,12 +420,13 @@ export async function adjustSubscriptionCredits(input: SubscriptionCreditAdjustm
       details: { amount: input.amount, reason, expires_at: expiresAt },
       created_at: now,
     })
-    await notifyUserEvent(tx, input.userId, {
-      type: 'billing_changed',
-      reason: 'credits_changed',
-    })
     return reconcileAccount(tx, input.userId, now)
   })
+  await notifyUserEvent(db, input.userId, {
+    type: 'billing_changed',
+    reason: 'credits_changed',
+  })
+  return account
 }
 
 export async function updatePlan(input: {

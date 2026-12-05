@@ -5,6 +5,7 @@ import {
   getSubmissionGuard,
   loadBilling,
   readSpendActivity,
+  refreshBillingAfterSettlement,
 } from '../../../features/billing/billing-store'
 import { bootstrapCapabilities } from './capabilities'
 
@@ -143,5 +144,30 @@ describe('loadBilling', () => {
       getSubmissionGuard({ model: 'gpt-image-2', quantity: 1, unitMultiplier: 9.8 }),
     ).toMatchObject({ estimatedCredits: 1960 })
     restore()
+  })
+
+  it('coalesces bursts of refreshBillingAfterSettlement calls into a single account fetch', async () => {
+    let accountFetches = 0
+    const restore = stubFetch((url) => {
+      if (url === '/api/billing/account') accountFetches += 1
+      return Response.json({
+        account: {
+          subscription_balance: 2_000,
+          recharge_balance: 0,
+          subscription_expires_at: null,
+        },
+        subscription: null,
+        ledger: [],
+        model_prices: priceList(),
+        catalog: { plans: [], settings: null, model_prices: [] },
+      })
+    })
+    await Promise.all([
+      refreshBillingAfterSettlement(),
+      refreshBillingAfterSettlement(),
+      refreshBillingAfterSettlement(),
+    ])
+    restore()
+    expect(accountFetches).toBe(1)
   })
 })

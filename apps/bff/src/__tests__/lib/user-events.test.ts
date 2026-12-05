@@ -62,4 +62,20 @@ describe('UserEventsHub', () => {
     expect(closedBroken).toBe(true)
     expect(hub.subscriberCount('user-a')).toBe(1)
   })
+
+  it('evicts the oldest subscriber with evicted reason when exceeding per-user limit', async () => {
+    const hub = new UserEventsHub()
+    ;(hub as unknown as { listening: Promise<unknown> }).listening = Promise.resolve()
+    const reasons: Array<string | undefined> = []
+    for (let i = 0; i < 9; i += 1) {
+      await hub.subscribe('user-limit', {
+        send: () => undefined,
+        close: (reason) => {
+          reasons.push(reason)
+        },
+      })
+    }
+    expect(hub.subscriberCount('user-limit')).toBe(8)
+    expect(reasons).toEqual(['evicted'])
+  })
 })

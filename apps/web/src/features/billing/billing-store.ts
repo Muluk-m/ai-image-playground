@@ -259,11 +259,33 @@ export function loadBilling(): Promise<void> {
     })
   return pendingLoad
 }
-export async function refreshBillingAfterSettlement(): Promise<void> {
-  invalidateGptPremiumCache()
-  const inFlight = pendingLoad
-  if (inFlight) await inFlight
-  await loadBilling()
+let pendingSettlementRefresh: Promise<void> | null = null
+let settlementFetchStarted = false
+let settlementRefreshQueued = false
+
+export function refreshBillingAfterSettlement(): Promise<void> {
+  if (pendingSettlementRefresh) {
+    if (settlementFetchStarted) settlementRefreshQueued = true
+    return pendingSettlementRefresh
+  }
+  const run = async () => {
+    do {
+      settlementRefreshQueued = false
+      settlementFetchStarted = false
+      await Promise.resolve()
+      settlementFetchStarted = true
+      invalidateGptPremiumCache()
+      const inFlight = pendingLoad
+      if (inFlight) await inFlight
+      await loadBilling()
+    } while (settlementRefreshQueued)
+  }
+  pendingSettlementRefresh = run().finally(() => {
+    pendingSettlementRefresh = null
+    settlementFetchStarted = false
+    settlementRefreshQueued = false
+  })
+  return pendingSettlementRefresh
 }
 
 export function friendlyBillingError(error: string | null): string {

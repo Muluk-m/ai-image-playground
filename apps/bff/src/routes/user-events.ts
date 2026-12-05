@@ -33,6 +33,7 @@ export const userEventsRoutes = new Elysia()
     let unsubscribe: (() => void) | undefined
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let closed = false
+    let cleanupRef: (() => void) | undefined
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -47,7 +48,15 @@ export const userEventsRoutes = new Elysia()
           unsubscribe = undefined
           request.signal.removeEventListener('abort', onAbort)
         }
-        const safeClose = () => {
+        cleanupRef = cleanup
+        const safeClose = (reason: 'normal' | 'evicted' = 'normal') => {
+          if (!closed && reason === 'evicted') {
+            try {
+              controller.enqueue(encoder.encode('event: replaced\ndata: {}\n\n'))
+            } catch {
+              // 流已关闭时忽略
+            }
+          }
           cleanup()
           try {
             controller.close()
@@ -63,8 +72,9 @@ export const userEventsRoutes = new Elysia()
           return
         }
 
+        let subscribedUnsub: (() => void) | undefined
         try {
-          unsubscribe = await userEventsHub.subscribe(userId, {
+          subscribedUnsub = await userEventsHub.subscribe(userId, {
             send(event) {
               if (closed) return
               try {
@@ -73,8 +83,8 @@ export const userEventsRoutes = new Elysia()
                 safeClose()
               }
             },
-            close() {
-              safeClose()
+            close(reason) {
+              safeClose(reason)
             },
           })
         } catch {
@@ -83,9 +93,11 @@ export const userEventsRoutes = new Elysia()
         }
 
         if (closed || request.signal.aborted) {
+          subscribedUnsub()
           safeClose()
           return
         }
+        unsubscribe = subscribedUnsub
 
         // 立即写注释帧触发响应头刷出，避免代理缓冲。
         controller.enqueue(encoder.encode(': connected\n\n'))
@@ -100,13 +112,7 @@ export const userEventsRoutes = new Elysia()
         heartbeat.unref?.()
       },
       cancel() {
-        closed = true
-        if (heartbeat) {
-          clearInterval(heartbeat)
-          heartbeat = undefined
-        }
-        unsubscribe?.()
-        unsubscribe = undefined
+        cleanupRef?.()
       },
     })
 

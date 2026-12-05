@@ -15,6 +15,7 @@ class FakeEventSource {
   readonly url: string
   readonly init?: EventSourceInit
   onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
   closed = false
   private listeners = new Map<string, Set<(event: MessageEvent) => void>>()
 
@@ -49,7 +50,7 @@ describe('userEvents SSE client', () => {
     vi.unstubAllGlobals()
   })
 
-  it('connects with credentials, dispatches billing_changed, and notifies on reconnect', () => {
+  it('connects with credentials, dispatches billing_changed, handles replaced, and notifies on reconnect', () => {
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal('BroadcastChannel', undefined)
 
@@ -66,7 +67,7 @@ describe('userEvents SSE client', () => {
     expect(es.url).toBe('https://api.muvloom.test/api/events')
     expect(es.init).toEqual({ withCredentials: true })
 
-    // 首次连接不触发重连补拉，断线重连后才触发。
+    // 首次连接正常建立不触发重连补拉；断线重连后触发。
     es.onopen?.()
     expect(reconnects).toBe(0)
     es.onopen?.()
@@ -83,9 +84,31 @@ describe('userEvents SSE client', () => {
       { type: 'billing_changed', reason: 'order_completed', orderId: 'ord-123' },
     ])
 
-    stop()
+    // 服务端驱逐旧流时发 replaced，客户端应主动关闭连接避免死循环重连。
+    es.emit('replaced', {})
     expect(es.closed).toBe(true)
+
+    stop()
     offEvent()
+    offReconnect()
+  })
+
+  it('triggers reconnect sync when first open succeeds after an initial error', () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('BroadcastChannel', undefined)
+
+    let reconnects = 0
+    const offReconnect = subscribeUserEventReconnect(() => {
+      reconnects += 1
+    })
+
+    const stop = startUserEvents('user-2')
+    const es = FakeEventSource.instances[0]!
+    es.onerror?.()
+    es.onopen?.()
+    expect(reconnects).toBe(1)
+
+    stop()
     offReconnect()
   })
 })

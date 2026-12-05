@@ -11,6 +11,13 @@ type EventListener = (event: UserEvent) => void
 type ReconnectListener = () => void
 
 const BROADCAST_CHANNEL_NAME = 'muvloom:user-events'
+const LEADER_LOCK_PREFIX = 'muvloom:user-events:'
+
+interface BroadcastPayload {
+  readonly userId: string
+  readonly kind: 'event' | 'reconnect'
+  readonly event?: UserEvent
+}
 
 const listenersByType = new Map<UserEventType, Set<EventListener>>()
 const reconnectListeners = new Set<ReconnectListener>()
@@ -63,24 +70,34 @@ export function subscribeUserEventReconnect(listener: ReconnectListener): () => 
   }
 }
 
-/**
- * 为已登录用户建立通用 SSE 事件流，并通过 BroadcastChannel 同步到同浏览器其他标签页。
- * 返回清理函数，在登出或切换账号时断开连接。
- */
-export function startUserEvents(userId: string): () => void {
-  if (!userId || !getRuntimeConfig().bff.enabled || typeof EventSource === 'undefined') {
-    return () => undefined
-  }
+function openEventSource(userId: string, channel: BroadcastChannel | null): () => void {
   const url = `${bffBaseUrl()}${USER_EVENTS_PATH}`
   const source = new EventSource(url, { withCredentials: true })
-  const channel =
-    typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(BROADCAST_CHANNEL_NAME) : null
 
   let connectedBefore = false
+  let hadError = false
+
   source.onopen = () => {
-    if (connectedBefore) dispatchReconnect()
+    if (connectedBefore || hadError) {
+      dispatchReconnect()
+      try {
+        channel?.postMessage({ userId, kind: 'reconnect' } satisfies BroadcastPayload)
+      } catch {
+        // BroadcastChannel 在部分隐私模式可能抛错，忽略即可
+      }
+    }
     connectedBefore = true
+    hadError = false
   }
+
+  source.onerror = () => {
+    hadError = true
+  }
+
+  // 服务端超出单用户连接上限驱逐旧流时会先发 replaced，客户端主动停连避免多端互相挤掉死循环。
+  source.addEventListener('replaced', () => {
+    source.close()
+  })
 
   for (const eventType of USER_EVENT_TYPES) {
     source.addEventListener(eventType, (raw) => {
@@ -89,25 +106,79 @@ export function startUserEvents(userId: string): () => void {
       if (!event) return
       dispatchEvent(event)
       try {
-        channel?.postMessage({ userId, event })
+        channel?.postMessage({ userId, kind: 'event', event } satisfies BroadcastPayload)
       } catch {
         // BroadcastChannel 在部分隐私模式可能抛错，忽略即可
       }
     })
   }
 
-  if (channel) {
-    channel.onmessage = (message) => {
-      const payload = message.data as { userId?: unknown; event?: unknown } | null
-      if (!payload || payload.userId !== userId) return
+  return () => {
+    source.close()
+  }
+}
+
+/**
+ * 为已登录用户建立通用 SSE 事件流。
+ * 浏览器支持 Web Locks + BroadcastChannel 时，同一浏览器仅由 1 个 leader 标签页维持 SSE，
+ * 收到事件后广播给其他标签页（每个标签页仅处理一次，不重复建链）；不支持时退化为本页直连。
+ * 返回清理函数，在登出或切换账号时断开连接。
+ */
+export function startUserEvents(userId: string): () => void {
+  if (!userId || !getRuntimeConfig().bff.enabled || typeof EventSource === 'undefined') {
+    return () => undefined
+  }
+
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  if (!locks || typeof BroadcastChannel === 'undefined') {
+    return openEventSource(userId, null)
+  }
+
+  const channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME)
+  channel.onmessage = (message) => {
+    const payload = message.data as Partial<BroadcastPayload> | null
+    if (!payload || payload.userId !== userId) return
+    if (payload.kind === 'reconnect') {
+      dispatchReconnect()
+      return
+    }
+    if (payload.kind === 'event') {
       const event = parseUserEvent(payload.event)
       if (event) dispatchEvent(event)
     }
   }
 
+  let stopped = false
+  let closeSource: (() => void) | null = null
+  let releaseLock: (() => void) | null = null
+  const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null
+
+  void locks
+    .request(
+      `${LEADER_LOCK_PREFIX}${userId}`,
+      abortController ? { signal: abortController.signal } : {},
+      () =>
+        new Promise<void>((resolve) => {
+          if (stopped) {
+            resolve()
+            return
+          }
+          releaseLock = resolve
+          closeSource = openEventSource(userId, channel)
+        }),
+    )
+    .catch(() => {
+      // AbortError（从节点在拿到锁前退出）直接忽略
+    })
+
   return () => {
-    source.close()
-    channel?.close()
+    stopped = true
+    abortController?.abort()
+    closeSource?.()
+    closeSource = null
+    releaseLock?.()
+    releaseLock = null
+    channel.close()
   }
 }
 

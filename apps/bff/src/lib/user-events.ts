@@ -8,9 +8,11 @@ const PG_CHANNEL = 'user_events'
 /** 单用户同时在线的 SSE 连接上限，超出时驱逐最早一条，避免异常标签页耗尽连接。 */
 const MAX_STREAMS_PER_USER = 8
 
+export type UserEventCloseReason = 'normal' | 'evicted'
+
 export interface UserEventSubscriber {
   send(event: UserEvent): void
-  close(): void
+  close(reason?: UserEventCloseReason): void
 }
 
 interface PgNotifyEnvelope {
@@ -42,6 +44,13 @@ export class UserEventsHub {
   private listener: ReturnType<typeof postgres> | undefined
   private listening: Promise<unknown> | undefined
 
+  private closeAllSubscribers(reason: UserEventCloseReason = 'normal'): void {
+    for (const group of this.subscribers.values()) {
+      for (const subscriber of group) subscriber.close(reason)
+    }
+    this.subscribers.clear()
+  }
+
   private ensureListening(): Promise<unknown> {
     if (this.listening) return this.listening
     // LISTEN/NOTIFY 依赖长会话，必须经直连地址绕过 PgBouncer 事务连接池。
@@ -50,16 +59,32 @@ export class UserEventsHub {
       connection: { application_name: 'bff-user-events-listener' },
     })
     this.listener = listener
+    let listenCount = 0
     this.listening = listener
-      .listen(PG_CHANNEL, (payload) => {
-        const envelope = parseEnvelope(payload)
-        if (!envelope) return
-        this.deliverLocal(envelope.userId, envelope.event)
-      })
+      .listen(
+        PG_CHANNEL,
+        (payload) => {
+          const envelope = parseEnvelope(payload)
+          if (!envelope) return
+          this.deliverLocal(envelope.userId, envelope.event)
+        },
+        () => {
+          listenCount += 1
+          // 首次建链正常放行；若 PG LISTEN 断线后重连成功，关闭存量 SSE 流触发客户端重连并补拉权威状态，避免漏推。
+          if (listenCount > 1 && this.listener === listener) {
+            log.info(
+              { event: 'user_events.listen_reconnected', subscribers: this.subscriberCount() },
+              'user events PG LISTEN reconnected, cycling active SSE streams',
+            )
+            this.closeAllSubscribers('normal')
+          }
+        },
+      )
       .catch(async (error) => {
         if (this.listener === listener) {
           this.listening = undefined
           this.listener = undefined
+          this.closeAllSubscribers('normal')
         }
         log.warn({ event: 'user_events.listen_failed', error }, 'user events PG LISTEN failed')
         await listener.end({ timeout: 1 }).catch(() => undefined)
@@ -79,7 +104,7 @@ export class UserEventsHub {
       const oldest = group.values().next().value
       if (!oldest) break
       group.delete(oldest)
-      oldest.close()
+      oldest.close('evicted')
     }
     group.add(subscriber)
     return () => {
@@ -112,10 +137,7 @@ export class UserEventsHub {
   }
 
   async close(): Promise<void> {
-    for (const group of this.subscribers.values()) {
-      for (const subscriber of group) subscriber.close()
-    }
-    this.subscribers.clear()
+    this.closeAllSubscribers('normal')
     const listener = this.listener
     this.listener = undefined
     this.listening = undefined
@@ -126,8 +148,8 @@ export class UserEventsHub {
 export const userEventsHub = new UserEventsHub()
 
 /**
- * 在写事务内发出用户事件通知（事务提交后才真正投递，回滚不误发）。
- * 通知失败不阻断核心业务写库，仅记录警告。
+ * 在写事务提交后发出用户事件通知（仅在事务成功后调用，回滚不会误发）。
+ * 使用独立自动提交语句执行 pg_notify，通知失败只记录警告，不会中止或回滚业务事务。
  */
 export async function notifyUserEvent(
   executor: Pick<typeof db, 'execute'>,

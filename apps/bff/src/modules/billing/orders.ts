@@ -450,12 +450,12 @@ export async function confirmOrder(
       .where(eq(purchaseOrders.id, id))
       .returning()
     if (!completed) throw new Error('order_missing')
-    await notifyUserEvent(tx, completed.user_id, {
-      type: 'billing_changed',
-      reason: 'order_completed',
-      orderId: completed.id,
-    })
     return completed
+  })
+  await notifyUserEvent(db, row.user_id, {
+    type: 'billing_changed',
+    reason: 'order_completed',
+    orderId: row.id,
   })
   return presentOrder(row)
 }
@@ -584,7 +584,7 @@ export async function reviewOrder(
   if (action === 'reject' && !rejectionMessage.trim())
     throw new OrderError('rejection_message_required', 400)
   if (!note.trim()) throw new OrderError('reason_required', 400)
-  await db.transaction(async (tx) => {
+  const notified = await db.transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(purchaseOrders)
@@ -618,13 +618,14 @@ export async function reviewOrder(
       details: { note: note.trim() },
       created_at: now,
     })
-    if (action !== 'note') {
-      await notifyUserEvent(tx, order.user_id, {
-        type: 'billing_changed',
-        reason: 'order_updated',
-        orderId: order.id,
-      })
-    }
+    return { userId: order.user_id, orderId: order.id }
   })
+  if (action !== 'note') {
+    await notifyUserEvent(db, notified.userId, {
+      type: 'billing_changed',
+      reason: 'order_updated',
+      orderId: notified.orderId,
+    })
+  }
   return adminOrder(id)
 }

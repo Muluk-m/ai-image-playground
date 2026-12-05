@@ -303,14 +303,12 @@ export interface RechargeAdjustment {
 }
 
 export async function adjustRechargeCredits(input: RechargeAdjustment) {
-  return db.transaction(async (tx) => {
-    const result = await adjustRechargeCreditsInTransaction(tx, input)
-    await notifyUserEvent(tx, input.userId, {
-      type: 'billing_changed',
-      reason: 'credits_changed',
-    })
-    return result
+  const result = await db.transaction((tx) => adjustRechargeCreditsInTransaction(tx, input))
+  await notifyUserEvent(db, input.userId, {
+    type: 'billing_changed',
+    reason: 'credits_changed',
   })
+  return result
 }
 
 export async function adjustRechargeCreditsInTransaction(

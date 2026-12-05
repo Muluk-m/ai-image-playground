@@ -324,7 +324,7 @@ export function PaymentPanel({
           }
         })
         .catch(() => {
-          if (alive) setError(true)
+          if (alive && attempt === sequence.current) setError(true)
         })
     }
     // 主路径：服务端 SSE 推送账单/订单变更时立即刷新，不必等待下一拍轮询。
