@@ -118,7 +118,7 @@ describe('callUpstream Vertex AI direct channel', () => {
       generationConfig: {
         responseModalities: ['IMAGE'],
         imageConfig: { aspectRatio: '16:9', imageSize: '2K' },
-        thinkingConfig: { thinkingLevel: 'high' },
+        thinkingConfig: { thinkingLevel: 'minimal' },
       },
     })
   })
@@ -620,8 +620,8 @@ describe('callUpstream Vertex AI direct channel', () => {
           rateLimitFallbackModel: FALLBACK,
         })
         expect(attempts.at(-1)).toContain(`/models/${FALLBACK}:`)
-        expect(bodies[0]).toContain('"thinkingConfig":{"thinkingLevel":"high"}')
-        expect(bodies.at(-1)).toContain('"thinkingConfig":{"thinkingLevel":"high"}')
+        expect(bodies[0]).toContain('"thinkingConfig":{"thinkingLevel":"minimal"}')
+        expect(bodies.at(-1)).toContain('"thinkingConfig":{"thinkingLevel":"minimal"}')
       })
 
       it('fails without a task retry when the fallback is throttled as well', async () => {
