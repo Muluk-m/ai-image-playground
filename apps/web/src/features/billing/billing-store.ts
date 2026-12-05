@@ -7,6 +7,7 @@ import type {
   SpendActivity,
 } from '@image-playground/shared'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { invalidateGptPremiumCache } from '../../lib/gptPremium'
 import {
   authenticatedBffFetch,
   formatCount,
@@ -15,6 +16,7 @@ import {
   isClientCapabilityEnabled,
 } from '../../lib/privateHost'
 import type { PrivateSubmissionGuard, PrivateSubmissionInput } from '../../lib/privateOverlay'
+import { subscribeUserEvent, subscribeUserEventReconnect } from '../../lib/userEvents'
 import { tBilling } from './i18n'
 
 export interface BillingSnapshot {
@@ -184,9 +186,46 @@ export function availableCredits(account: AccountSnapshot | null | undefined): n
   return credits.subscription_balance + credits.recharge_balance
 }
 
+const FOREGROUND_REFRESH_MIN_MS = 30_000
+let lastLoadedAt = 0
+let realtimeWired = false
+
+function subscriptionSignature(account: AccountSnapshot | null): string {
+  const sub = account?.subscription
+  if (!sub) return ''
+  return `${sub.plan_id}:${sub.status}:${sub.ends_at}`
+}
+
+function ensureBillingRealtimeSync(): void {
+  if (realtimeWired) return
+  realtimeWired = true
+  // 服务端推送账单/会员变更或 SSE 断线重连后，立即刷新账户并失效 4K/高画质权限缓存。
+  subscribeUserEvent('billing_changed', () => {
+    void refreshBillingAfterSettlement()
+  })
+  subscribeUserEventReconnect(() => {
+    if (snapshot.status !== 'idle') void refreshBillingAfterSettlement()
+  })
+  // 电脑休眠或弱网漏推时的轻量兜底：回到前台且距上次刷新满 30s 静默重拉一次。
+  const refreshOnForeground = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (snapshot.status === 'idle') return
+    if (Date.now() - lastLoadedAt < FOREGROUND_REFRESH_MIN_MS) return
+    void loadBilling()
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', refreshOnForeground)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refreshOnForeground)
+  }
+}
+
 export function loadBilling(): Promise<void> {
   if (!isClientCapabilityEnabled('billing:credits')) return Promise.resolve()
+  ensureBillingRealtimeSync()
   if (pendingLoad) return pendingLoad
+  const previousSubSig = subscriptionSignature(snapshot.account)
   emit({ ...snapshot, status: 'loading', error: null })
   pendingLoad = readBillingJson<AccountSnapshot>('/api/billing/account')
     .then((body) => {
@@ -202,7 +241,11 @@ export function loadBilling(): Promise<void> {
         })
         return
       }
+      lastLoadedAt = Date.now()
       emit({ status: 'ready', account, catalog: account.catalog, error: null })
+      if (subscriptionSignature(account) !== previousSubSig) {
+        invalidateGptPremiumCache()
+      }
     })
     .catch((error: unknown) =>
       emit({
@@ -216,10 +259,33 @@ export function loadBilling(): Promise<void> {
     })
   return pendingLoad
 }
-export async function refreshBillingAfterSettlement(): Promise<void> {
-  const inFlight = pendingLoad
-  if (inFlight) await inFlight
-  await loadBilling()
+let pendingSettlementRefresh: Promise<void> | null = null
+let settlementFetchStarted = false
+let settlementRefreshQueued = false
+
+export function refreshBillingAfterSettlement(): Promise<void> {
+  if (pendingSettlementRefresh) {
+    if (settlementFetchStarted) settlementRefreshQueued = true
+    return pendingSettlementRefresh
+  }
+  const run = async () => {
+    do {
+      settlementRefreshQueued = false
+      settlementFetchStarted = false
+      await Promise.resolve()
+      settlementFetchStarted = true
+      invalidateGptPremiumCache()
+      const inFlight = pendingLoad
+      if (inFlight) await inFlight
+      await loadBilling()
+    } while (settlementRefreshQueued)
+  }
+  pendingSettlementRefresh = run().finally(() => {
+    pendingSettlementRefresh = null
+    settlementFetchStarted = false
+    settlementRefreshQueued = false
+  })
+  return pendingSettlementRefresh
 }
 
 export function friendlyBillingError(error: string | null): string {
