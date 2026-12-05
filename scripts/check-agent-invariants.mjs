@@ -10,6 +10,7 @@
  * 6. Web 模态浮层纪律：除白名单文件外，禁止手写 `fixed inset-0`（须经 Overlay 组件）。
  * 7. Docker 打包技能守卫：`.dockerignore` 必须保留 `!apps/bff/skills`。
  * 8. 智能体文档链接完整性：`AGENTS.md`、各 app 的 `AGENTS.md`、`REVIEW.md` 中的相对链接必须存在。
+ * 9. 根目录 `AGENTS.md` 字节上限棘轮（≤ 2048 B）：防止已被消融实验证伪的冗余文本再度回流。
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -172,6 +173,19 @@ export function checkAgentDocLinks(docFiles, readFile, exists) {
   return problems
 }
 
+export const MAX_ROOT_AGENTS_BYTES = 2048
+
+export function checkRootAgentsBudget(exists, readFile) {
+  if (!exists('AGENTS.md')) return []
+  const bytes = Buffer.byteLength(readFile('AGENTS.md'), 'utf8')
+  if (bytes > MAX_ROOT_AGENTS_BYTES) {
+    return [
+      `[doc-budget] AGENTS.md 为 ${bytes} 字节，超过上限 ${MAX_ROOT_AGENTS_BYTES} 字节；请优先将规则转化为检查/测试而非堆砌说明文字`,
+    ]
+  }
+  return []
+}
+
 export function runAllChecks({ rootDir, files, readFile, exists }) {
   const agentDocs = files.filter(
     (f) => f === 'AGENTS.md' || f === 'REVIEW.md' || /^apps\/[^/]+\/AGENTS\.md$/.test(f),
@@ -185,6 +199,7 @@ export function runAllChecks({ rootDir, files, readFile, exists }) {
     ...checkWebOverlayInvariant(files, readFile),
     ...checkDockerignoreSkills(exists('.dockerignore') ? readFile('.dockerignore') : ''),
     ...checkAgentDocLinks(agentDocs, readFile, exists),
+    ...checkRootAgentsBudget(exists, readFile),
   ]
   return { problems, agentDocs, rootDir }
 }

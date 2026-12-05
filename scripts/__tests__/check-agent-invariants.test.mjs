@@ -5,6 +5,7 @@ import {
   checkClaudePointers,
   checkDockerignoreSkills,
   checkNoRetiredDirs,
+  checkRootAgentsBudget,
   checkTestLocations,
   checkTestRunners,
   checkWebGenerationSingleEntry,
@@ -110,4 +111,20 @@ test('checkAgentDocLinks validates relative markdown links and ignores URLs and 
   )
   assert.equal(errs.length, 1)
   assert.match(errs[0], /docs\/missing\.md/)
+})
+
+test('checkRootAgentsBudget rejects bloated root AGENTS.md', () => {
+  assert.deepEqual(
+    checkRootAgentsBudget(
+      () => true,
+      () => '# AGENTS.md\nShort.\n',
+    ),
+    [],
+  )
+  const errs = checkRootAgentsBudget(
+    () => true,
+    () => 'x'.repeat(2049),
+  )
+  assert.equal(errs.length, 1)
+  assert.match(errs[0], /doc-budget/)
 })
