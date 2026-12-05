@@ -65,6 +65,11 @@
   "param": {
     "aspectRatio": "比例",
     "resolution": "分辨率",
+    "thinkingLevel": "思考深度",
+    "thinking": {
+      "minimal": "极简",
+      "high": "深度"
+    },
     "size": "尺寸",
     "quality": "质量",
     "format": "格式",

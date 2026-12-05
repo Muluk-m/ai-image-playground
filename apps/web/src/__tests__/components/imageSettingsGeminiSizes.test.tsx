@@ -109,9 +109,16 @@ it('shows a stored tier the model does not render as the nearest one it does', a
   expect(pro.selected).toEqual(['1K'])
 })
 
-it('does not offer the model thinking level, even when an old value is stored', async () => {
-  const pro = await resolutionOf('gemini-3-pro-image', { gemini_thinking_level: 'high' })
-  expect(pro.groups).toContain('分辨率')
-  expect(pro.groups).not.toContain('思考')
-  expect(pro.resettable).toBe(false)
+it('offers thinking level on models declaring it, defaults to minimal, and allows resetting high', async () => {
+  const proDefault = await resolutionOf('gemini-3-pro-image')
+  expect(proDefault.groups).toContain('分辨率')
+  expect(proDefault.groups).toContain('思考深度')
+  expect(proDefault.resettable).toBe(false)
+
+  const proHigh = await resolutionOf('gemini-3-pro-image', { gemini_thinking_level: 'high' })
+  expect(proHigh.groups).toContain('思考深度')
+  expect(proHigh.resettable).toBe(true)
+
+  const undeclared = await resolutionOf('gemini-undeclared-image')
+  expect(undeclared.groups).not.toContain('思考深度')
 })

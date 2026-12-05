@@ -96,14 +96,24 @@ describe('parameter compatibility', () => {
     expect(normalizeParamsForSettings(params, settings).transparent_output).toBe(false)
   })
 
-  it('drops a stored gemini thinking level: direct prompts leave it to the model', () => {
+  it('drops a stored gemini thinking level on models without declared thinking levels, and keeps it when supported', () => {
     const params = { ...DEFAULT_PARAMS, gemini_thinking_level: 'high' as const }
-    const settings = settingsFor(useChannel('gemini-queue', 'gemini-3.1-flash-image'))
+    const unsupported = settingsFor(useChannel('openai-queue', 'gpt-image-2'))
 
-    const normalized = normalizeParamsForSettings(params, settings)
-    expect(normalized.gemini_thinking_level).toBeUndefined()
+    const normalizedUnsupported = normalizeParamsForSettings(params, unsupported)
+    expect(normalizedUnsupported.gemini_thinking_level).toBeUndefined()
     // 仓库按合并写回：差量里必须带上这一键，旧值才会被清掉。
-    expect(getChangedParams(params, normalized)).toEqual({ gemini_thinking_level: undefined })
+    expect(getChangedParams(params, normalizedUnsupported)).toEqual({
+      gemini_thinking_level: undefined,
+    })
+
+    const supported = settingsFor(useChannel('gemini-queue', 'gemini-nano-banana-2.1'))
+    const normalizedSupported = normalizeParamsForSettings(params, supported)
+    expect(normalizedSupported.gemini_thinking_level).toBe('high')
+    expect(
+      getParamCapabilities(useChannel('gemini-queue', 'gemini-nano-banana-2.1'), 'png')
+        .geminiThinkingLevels,
+    ).toEqual(['minimal', 'high'])
   })
 
   it('keeps explicit no_rewrite choice across gemini channels (guard is provider-gated at dispatch)', () => {

@@ -309,9 +309,19 @@ export function ImageSettings({
   const visibleSummary = summaryParts
     .filter((part, index) => part && !(ratioOmitted && index === 0))
     .join(' · ')
+  const defaultGeminiThinking = capabilities.geminiThinkingLevels[0]
+  const geminiThinkingValue =
+    params.gemini_thinking_level &&
+    capabilities.geminiThinkingLevels.includes(params.gemini_thinking_level)
+      ? params.gemini_thinking_level
+      : defaultGeminiThinking
   // 摘要里看不到、又偏离了默认值的参数。
   const dirty =
     Boolean(extra?.dirty) ||
+    (isGemini &&
+      capabilities.geminiThinkingLevels.length > 0 &&
+      params.gemini_thinking_level != null &&
+      params.gemini_thinking_level !== defaultGeminiThinking) ||
     (outputs &&
       ((capabilities.quality && params.quality !== DEFAULT_PARAMS.quality) ||
         params.output_format !== DEFAULT_PARAMS.output_format ||
@@ -324,6 +334,7 @@ export function ImageSettings({
       ? {
           gemini_aspect_ratio: undefined,
           gemini_image_size: undefined,
+          gemini_thinking_level: undefined,
         }
       : { size: DEFAULT_PARAMS.size }
     if (countVisible && fixedCount === undefined) patch.n = DEFAULT_PARAMS.n
@@ -453,15 +464,40 @@ export function ImageSettings({
 
         {!specialFormat &&
           (isGemini
-            ? tuning && (
-                <SettingsSection title={t('param.resolution')}>
-                  <SettingsSegmented
-                    label={t('param.resolution')}
-                    options={withAuto(capabilities.geminiImageSizes, t('settings.autoOption'))}
-                    value={geminiImageSize ?? 'auto'}
-                    onChange={(value) => setParams({ gemini_image_size: fromAuto(value) })}
-                  />
-                </SettingsSection>
+            ? (tuning || capabilities.geminiThinkingLevels.length > 0) && (
+                <>
+                  {tuning && (
+                    <SettingsSection title={t('param.resolution')}>
+                      <SettingsSegmented
+                        label={t('param.resolution')}
+                        options={withAuto(capabilities.geminiImageSizes, t('settings.autoOption'))}
+                        value={geminiImageSize ?? 'auto'}
+                        onChange={(value) => setParams({ gemini_image_size: fromAuto(value) })}
+                      />
+                    </SettingsSection>
+                  )}
+                  {capabilities.geminiThinkingLevels.length > 0 && (
+                    <SettingsSection title={t('param.thinkingLevel')}>
+                      <SettingsSegmented
+                        label={t('param.thinkingLevel')}
+                        options={capabilities.geminiThinkingLevels.map((level) => ({
+                          value: level,
+                          label:
+                            level === 'high'
+                              ? t('param.thinking.high')
+                              : t('param.thinking.minimal'),
+                        }))}
+                        value={geminiThinkingValue ?? null}
+                        onChange={(value) =>
+                          setParams({
+                            gemini_thinking_level:
+                              value === defaultGeminiThinking ? undefined : value,
+                          })
+                        }
+                      />
+                    </SettingsSection>
+                  )}
+                </>
               )
             : capabilities.size && (
                 <SettingsSection
