@@ -72,6 +72,11 @@
   "param": {
     "aspectRatio": "Ratio",
     "resolution": "Resolution",
+    "thinkingLevel": "Thinking",
+    "thinking": {
+      "minimal": "Minimal",
+      "high": "High"
+    },
     "size": "Size",
     "quality": "Quality",
     "format": "Format",

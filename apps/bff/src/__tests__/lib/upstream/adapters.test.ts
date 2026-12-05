@@ -147,27 +147,11 @@ describe('image adapters plan platform requests into upstream calls', () => {
     expect(plan.dropped).toEqual([])
   })
 
-  it('vertex gemini defaults to the highest thinking level the model declares', () => {
+  it('vertex gemini defaults to the minimal thinking level the model declares', () => {
     const plan = geminiAdapter.plan(
       { prompt: 'a cup', resolution: '1K', ratio: '1:1', count: 1 },
       'gemini-nano-banana-2.1',
       { ...guest, vertex: true, imageSizes: ['1K', '2K'] },
-    )
-    expect(plan.calls[0]!.body).toMatchObject({
-      generationConfig: { thinkingConfig: { thinkingLevel: 'high' } },
-    })
-    expect(plan.applied).toMatchObject({ thinking_level: 'high' })
-  })
-
-  it('the receipt reports the thinking level actually sent when extra overrides it', () => {
-    const plan = geminiAdapter.plan(
-      {
-        prompt: 'a cup',
-        count: 1,
-        extra: { generationConfig: { thinkingConfig: { thinkingLevel: 'minimal' } } },
-      },
-      'gemini-nano-banana-2.1',
-      { ...guest, vertex: true },
     )
     expect(plan.calls[0]!.body).toMatchObject({
       generationConfig: { thinkingConfig: { thinkingLevel: 'minimal' } },
@@ -175,14 +159,30 @@ describe('image adapters plan platform requests into upstream calls', () => {
     expect(plan.applied).toMatchObject({ thinking_level: 'minimal' })
   })
 
+  it('the receipt reports the thinking level actually sent when extra overrides it', () => {
+    const plan = geminiAdapter.plan(
+      {
+        prompt: 'a cup',
+        count: 1,
+        extra: { generationConfig: { thinkingConfig: { thinkingLevel: 'high' } } },
+      },
+      'gemini-nano-banana-2.1',
+      { ...guest, vertex: true },
+    )
+    expect(plan.calls[0]!.body).toMatchObject({
+      generationConfig: { thinkingConfig: { thinkingLevel: 'high' } },
+    })
+    expect(plan.applied).toMatchObject({ thinking_level: 'high' })
+  })
+
   it('gemini keeps an explicit level, skips models without one and the generic gateway', () => {
-    const minimal = geminiAdapter.plan(
-      { prompt: 'a cup', count: 1, thinking: 'minimal' },
+    const explicitHigh = geminiAdapter.plan(
+      { prompt: 'a cup', count: 1, thinking: 'high' },
       'gemini-3-pro-image',
       { ...guest, vertex: true },
     )
-    expect(minimal.calls[0]!.body).toMatchObject({
-      generationConfig: { thinkingConfig: { thinkingLevel: 'minimal' } },
+    expect(explicitHigh.calls[0]!.body).toMatchObject({
+      generationConfig: { thinkingConfig: { thinkingLevel: 'high' } },
     })
     const unknown = geminiAdapter.plan({ prompt: 'a cup', count: 1 }, 'imagen-4.0-generate', {
       ...guest,
