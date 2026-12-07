@@ -187,7 +187,12 @@ export async function mediaHeldOutsideGenerations(
       OR EXISTS (
         SELECT 1 FROM agent_generation_drafts d
         INNER JOIN agent_conversations c ON c.id = d.conversation_id
-        WHERE c.user_id = ${userId} AND POSITION(${mediaId} IN d.submission::text) > 0
+        WHERE c.user_id = ${userId}
+          AND (
+            c.deleted_at IS NULL
+            OR EXISTS (SELECT 1 FROM canvas_projects bp WHERE bp.conversation_id = c.id)
+          )
+          AND POSITION(${mediaId} IN d.submission::text) > 0
       )
       OR EXISTS (
         SELECT 1 FROM user_preferences up

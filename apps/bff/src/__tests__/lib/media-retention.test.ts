@@ -605,6 +605,7 @@ describe('media retention (#440)', () => {
 
   it('does not let soft-deleted standalone conversations permanently block media retention', async () => {
     await seedMedia('m-deleted-conv')
+    await seedMedia('m-deleted-conv-draft')
     await db.insert(schema.agent_conversations).values({
       id: 'conv-soft-deleted',
       user_id: USER,
@@ -613,6 +614,20 @@ describe('media retention (#440)', () => {
       created_at: NOW - 40 * DAY,
       updated_at: NOW - 35 * DAY,
       deleted_at: NOW - 35 * DAY,
+    })
+    await db.insert(schema.agent_generation_drafts).values({
+      id: 'draft-soft-deleted',
+      conversation_id: 'conv-soft-deleted',
+      turn_id: 'turn-soft-deleted',
+      tool_call_id: 'call-soft-deleted',
+      provider: 'openai-compat',
+      model: 'test-model',
+      title: 'draft',
+      prompt: 'test',
+      submission: { ref: 'm-deleted-conv-draft' } as never,
+      status: 'pending',
+      created_at: NOW - 35 * DAY,
+      updated_at: NOW - 35 * DAY,
     })
     await seedGeneration('g-from-deleted-conv', {
       createdAt: NOW - 35 * DAY,
