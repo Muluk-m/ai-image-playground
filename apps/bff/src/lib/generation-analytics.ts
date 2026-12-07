@@ -60,9 +60,13 @@ function outputCount(event: TaskFinishedEvent): number {
 
 /**
  * 查账最多等这么久，超时按 `credits_charged: null` 照常上报。保证事件总能在退出窗口
- * （`shutdownAnalytics` 的 5 秒）内入队发出，而不是卡在慢查询上被进程退出丢掉。
+ * （`shutdownAnalytics` 的 7 秒）内入队发出，而不是卡在慢查询上被进程退出丢掉。
  */
 export const CREDIT_LOOKUP_TIMEOUT_MS = 2_000
+
+/** 同时在查的账最多这么多条；计费端卡住时不再叠加新查询，直接按 null 上报，避免资源越积越多。 */
+const MAX_CONCURRENT_CREDIT_LOOKUPS = 20
+let creditLookupsInFlight = 0
 
 async function lookupChargedCredits(event: TaskFinishedEvent): Promise<number | null> {
   const metering = await loadMeteringPort()
@@ -72,12 +76,19 @@ async function lookupChargedCredits(event: TaskFinishedEvent): Promise<number | 
 
 async function chargedCredits(event: TaskFinishedEvent): Promise<number | null> {
   if (event.meteringMode === 'none') return 0
+  if (creditLookupsInFlight >= MAX_CONCURRENT_CREDIT_LOOKUPS) return null
+  creditLookupsInFlight += 1
+  const lookup = lookupChargedCredits(event)
+    .catch(() => null)
+    .finally(() => {
+      creditLookupsInFlight -= 1
+    })
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), CREDIT_LOOKUP_TIMEOUT_MS)
   })
   try {
-    return await Promise.race([lookupChargedCredits(event).catch(() => null), timeout])
+    return await Promise.race([lookup, timeout])
   } finally {
     clearTimeout(timer)
   }

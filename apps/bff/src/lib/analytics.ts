@@ -55,6 +55,8 @@ const MAX_QUEUE = 2000
 const BATCH_SIZE = 200
 const FLUSH_INTERVAL_MS = 10_000
 const REQUEST_TIMEOUT_MS = 5_000
+/** 进行中的查账最多 2 秒（见 generation-analytics），再留一次完整请求的时间。 */
+const SHUTDOWN_WINDOW_MS = 2_000 + REQUEST_TIMEOUT_MS
 const WARN_INTERVAL_MS = 60_000
 
 let settings: AnalyticsSettings | null | undefined
@@ -230,8 +232,8 @@ export function trackAnalyticsWork(work: Promise<unknown>): void {
 }
 
 /**
- * 进程退出前尽量发掉剩下的事件，最多等 5 秒；须在关闭数据库之前调用。
- * 进行中的上报自带超时（查账最多 2 秒），所以正常情况下都能在窗口内入队并发出。
+ * 进程退出前尽量发掉剩下的事件；须在关闭数据库之前调用。窗口 = 查账超时 2 秒 + 一次请求超时 5 秒，
+ * 覆盖最坏时延。PostHog 一直不可达时仍会丢事件：分析是尽力而为，不为它拖长退出。
  */
 export async function shutdownAnalytics(): Promise<void> {
   if (timer) clearInterval(timer)
@@ -240,7 +242,7 @@ export async function shutdownAnalytics(): Promise<void> {
     await Promise.all([...pendingWork])
     await flushAnalytics()
   })().catch(() => {})
-  await Promise.race([drain, Bun.sleep(5_000)])
+  await Promise.race([drain, Bun.sleep(SHUTDOWN_WINDOW_MS)])
 }
 
 export function _resetAnalyticsForTesting(options?: {
