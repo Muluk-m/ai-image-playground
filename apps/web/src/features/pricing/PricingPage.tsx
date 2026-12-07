@@ -6,6 +6,7 @@ import { Icon } from '../../components/ui/icon'
 import { i18next, setDocumentTitleOverride, useTranslation } from '../../i18n'
 import { formatCount, formatNumber } from '../../i18n/format'
 import { useLocalePicker } from '../../i18n/useLocalePicker'
+import { trackEvent } from '../../lib/analytics'
 import { isClientCapabilityEnabled } from '../../lib/clientCapabilities'
 import { navigate } from '../../lib/pathname'
 import {
@@ -108,6 +109,10 @@ export default function PricingPage({
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null)
   const [catalogError, setCatalogError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    trackEvent('pricing_viewed', { surface: presentation })
+  }, [presentation])
 
   useEffect(() => {
     if (embedded) return

@@ -81,8 +81,11 @@ async function start(): Promise<void> {
   // 首帧的明暗已由 index.html 里的内联脚本定好；这里接手后续变化。
   initTheme()
   signalBootStage('modules')
-  const [auth, { preloadChannels, refreshChannelsWhenVisible }, { bootstrapClientCapabilities }] =
-    await gateModules
+  const [
+    auth,
+    { preloadChannels, refreshChannelsWhenVisible },
+    { bootstrapClientCapabilities, getAnalyticsClientConfig },
+  ] = await gateModules
   // 频道清单只决定模型下拉里有什么，首帧不等它；能力决定登录页还是工作台，必须等。
   preloadChannels(runtime.bff.enabled, runtime.bff.baseUrl)
   // 页面开着时运营可能停用或恢复模型：回到前台时再问一次，别一直按打开那一刻的清单走。
@@ -103,6 +106,10 @@ async function start(): Promise<void> {
         localeReady,
         bootstrapClientCapabilities(runtime.bff.enabled, runtime.bff.baseUrl, true),
       ])
+      // 产品分析在首帧之后按需加载；没下发配置时什么都不做。
+      void import('./lib/analytics')
+        .then(({ startAnalytics }) => startAnalytics(getAnalyticsClientConfig()))
+        .catch(() => undefined)
       render(<auth.AuthGate />)
     } catch (error) {
       reportClientError('error', error, { stage: 'capabilities' })

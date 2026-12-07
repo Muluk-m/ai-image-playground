@@ -1,4 +1,5 @@
 import {
+  type AnalyticsClientConfig,
   type AttachmentLimits,
   CAPABILITIES,
   type CapabilityKey,
@@ -6,6 +7,7 @@ import {
   type ClientCapabilityManifest,
   canvasUploadConflictsSupported,
   type MediaLimits,
+  parseAnalyticsClientConfig,
 } from '@image-playground/shared'
 
 function disabledManifest(): ClientCapabilityManifest {
@@ -35,6 +37,7 @@ let attachmentLimits: AttachmentLimits | undefined
 let mediaLimits: MediaLimits | undefined
 let generationRetentionDays: number | undefined
 let directSubmitExactMedia = false
+let analyticsConfig: AnalyticsClientConfig | null = null
 const CAPABILITY_RETRY_DELAYS_MS = [5000, 10_000]
 const CAPABILITY_DEADLINE_MS = 30_000
 
@@ -48,6 +51,7 @@ export async function bootstrapClientCapabilities(
   mediaLimits = undefined
   generationRetentionDays = undefined
   directSubmitExactMedia = false
+  analyticsConfig = null
   if (!bffEnabled) return currentManifest
 
   let result: { body: unknown; parsed: ClientCapabilityManifest | null } | null = null
@@ -112,6 +116,8 @@ export async function bootstrapClientCapabilities(
     ) {
       directSubmitExactMedia = true
     }
+    if (typeof body === 'object' && body !== null && 'analytics' in body)
+      analyticsConfig = parseAnalyticsClientConfig((body as { analytics?: unknown }).analytics)
   } catch (error) {
     // A missing capability response must never enable a feature.
     if (required) throw error
@@ -224,4 +230,9 @@ export function getAttachmentLimits(): Readonly<AttachmentLimits> | undefined {
 /** 服务端是否支持队列提交原字节媒体直通（避免旧代 BFF 二次压缩破坏幂等哈希）。 */
 export function supportsDirectSubmitExactMedia(): boolean {
   return directSubmitExactMedia
+}
+
+/** BFF 下发的产品分析配置；没下发或格式不对时为 null（不上报）。 */
+export function getAnalyticsClientConfig(): AnalyticsClientConfig | null {
+  return analyticsConfig
 }
