@@ -356,6 +356,7 @@ it('EXIF 方向 6 的照片按显示宽高入库', async () => {
   const completed = await request(`media/${upload.id}/complete`, deviceA, {})
   expect(completed.status).toBe(200)
   expect(await completed.json()).toMatchObject({ status: 'ready', width: 6, height: 8 })
+  expect(storage.objects.has(key(upload.uploadUrl))).toBe(false)
 })
 
 it('修复前入库的 EXIF 方向 6 旧记录：再次上传撞上时按转正的预览纠正宽高，只纠正一次（BUG-43）', async () => {

@@ -302,9 +302,15 @@ export async function purgeOldTasks(
       ),
     ),
   )
-  // Candidate spool objects and reconciliation media have no bucket lifecycle. Keep their task row
-  // on cleanup failure or shutdown, so the next maintenance pass retries, and lock it against
-  // concurrent reconciliation.
+  // Owned cloud-archived tasks, candidate spools, and reconciliation media write under durable/
+  // (which has no bucket lifecycle). Keep their task row on cleanup failure or shutdown so the next
+  // maintenance pass retries, and lock it against concurrent reconciliation.
+  const hasDurableTaskPrefix = or(
+    isNotNull(schema.tasks.user_id),
+    sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
+    eq(schema.tasks.reconciliation_required, true),
+  )!
+  const DURABLE_TASK_PURGE_BATCH = 10
   let candidatesRemoved = 0
   let afterId: string | undefined
   while (true) {
@@ -315,15 +321,12 @@ export async function purgeOldTasks(
         .where(
           and(
             purgeable,
-            or(
-              sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
-              eq(schema.tasks.reconciliation_required, true),
-            ),
+            hasDurableTaskPrefix,
             afterId === undefined ? undefined : gt(schema.tasks.id, afterId),
           ),
         )
         .orderBy(asc(schema.tasks.id))
-        .limit(100)
+        .limit(DURABLE_TASK_PURGE_BATCH)
         .for('update', { skipLocked: true })
       let count = 0
       let lastId: string | undefined
@@ -353,7 +356,7 @@ export async function purgeOldTasks(
     if (signal?.aborted) return candidatesRemoved
     // Move past failures in this pass; retry them next time without starving later tasks.
     afterId = batch.lastId
-    if (batch.scanned < 100) break
+    if (batch.scanned < DURABLE_TASK_PURGE_BATCH) break
   }
   if (signal?.aborted) return candidatesRemoved
   const deleted = await db
@@ -361,6 +364,7 @@ export async function purgeOldTasks(
     .where(
       and(
         purgeable,
+        isNull(schema.tasks.user_id),
         sql`${taskRequestPayloadSubquerySql}->>'output_retention' IS DISTINCT FROM 'candidate'`,
         eq(schema.tasks.reconciliation_required, false),
       ),

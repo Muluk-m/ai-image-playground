@@ -452,10 +452,40 @@ describe('media retention (#440)', () => {
     await put('objects/gone-user/ghost/u1/original', old)
     await put('staging/retention-user/stray', old)
     await put('staging/retention-user/m-live', old)
+    await put('staging/retention-user/m-pending-active', old)
+    await put('staging/retention-user/m-pending-expired', old)
     await db
       .update(schema.media_objects)
       .set({ staging_key: 'staging/retention-user/m-live' })
       .where(eq(schema.media_objects.id, 'm-live'))
+    await db.insert(schema.media_objects).values([
+      {
+        id: 'm-pending-active',
+        user_id: USER,
+        sha256: 'hash-pending-active',
+        bytes: 10,
+        content_type: 'image/png',
+        status: 'pending',
+        reserved_bytes: 10,
+        staging_key: 'staging/retention-user/m-pending-active',
+        expires_at: NOW + 10 * 60 * 1000,
+        created_at: old,
+        updated_at: old,
+      },
+      {
+        id: 'm-pending-expired',
+        user_id: USER,
+        sha256: 'hash-pending-expired',
+        bytes: 10,
+        content_type: 'image/png',
+        status: 'pending',
+        reserved_bytes: 10,
+        staging_key: 'staging/retention-user/m-pending-expired',
+        expires_at: old,
+        created_at: old,
+        updated_at: old,
+      },
+    ])
     // m-live 自己的原图、预览没有修改时间（未知），也不能删。
     await db
       .update(schema.media_objects)
@@ -464,13 +494,14 @@ describe('media retention (#440)', () => {
 
     const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
 
-    expect(report.storage).toMatchObject({ scanned: true, objects: 3, removed: 3 })
+    expect(report.storage).toMatchObject({ scanned: true, objects: 4, removed: 4 })
     expect(objectKeys()).toEqual([
       'objects/gone-user/ghost/u1/original',
       'objects/retention-user/ghost-new/u1/original',
       'objects/retention-user/m-live/u1/original',
       'objects/retention-user/m-live/u1/preview.webp',
-      'staging/retention-user/m-live',
+      'staging/retention-user/m-pending-active',
+      'staging/retention-user/m-pending-expired',
     ])
   })
 

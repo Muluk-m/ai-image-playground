@@ -715,6 +715,9 @@ async function sweepStorageOrphans(
       .where(inArray(media.id, mediaIds.slice(index, index + 500))))
       rowsById.set(row.id, row)
   }
+  // 保护所有 pending 预留（避免与 reserveMedia 续租复用 staging_key 产生无锁竞态）；
+  // 已 ready 或已删除账本行的历史 staging 残留可安全回收。
+  const activeStagingKey = eq(media.status, 'pending')
   const stagingKeys = new Set<string>()
   const stagingOwners = [...new Set(staging.map((entry) => entry.key.split('/')[1] ?? ''))].filter(
     (id) => alive.has(id),
@@ -723,7 +726,9 @@ async function sweepStorageOrphans(
     for (const row of await db
       .select({ key: media.staging_key })
       .from(media)
-      .where(inArray(media.user_id, stagingOwners.slice(index, index + 500))))
+      .where(
+        and(inArray(media.user_id, stagingOwners.slice(index, index + 500)), activeStagingKey),
+      ))
       stagingKeys.add(row.key)
   }
 
@@ -808,7 +813,7 @@ async function sweepStorageOrphans(
         const [row] = await db
           .select({ id: media.id })
           .from(media)
-          .where(eq(media.staging_key, removal.key))
+          .where(and(eq(media.staging_key, removal.key), activeStagingKey))
         if (row) continue
         await store.deleteObject(removal.key)
       }
