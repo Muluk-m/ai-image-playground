@@ -59,6 +59,7 @@ describe('TaskSubmissionPlugin registration', () => {
       'stage-authorization',
       'project-archive',
       'agent-job',
+      'generation-analytics',
     ])
   })
 

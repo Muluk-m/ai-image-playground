@@ -29,8 +29,11 @@ describe('GET /api/capabilities', () => {
         'projectDocumentIdentity',
         'canvasPendingMedia',
         'directSubmitExactMedia',
+        'analytics',
       ].sort(),
     )
+    // 未配置 PostHog 项目 key（或 analytics:product 关闭）时不下发分析配置。
+    expect(body.analytics).toBeNull()
     // 节点画布常开后（752adb55c）退役的四个旧字段不再下发。
     for (const retired of [
       'canvas:nodes',

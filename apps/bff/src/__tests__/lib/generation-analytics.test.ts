@@ -1,0 +1,120 @@
+import { afterEach, expect, it, mock } from 'bun:test'
+
+process.env.PORT = '0'
+process.env.DATABASE_URL = 'postgres://unused/unused'
+process.env.UPSTREAM_BASE_URL = 'http://gateway.test'
+process.env.UPSTREAM_API_KEY = 'fixture-key'
+process.env.OPERATOR_CONFIG_FILE = ''
+process.env.LOG_LEVEL = 'silent'
+
+mock.module('../../lib/billing-ports', () => ({
+  loadMeteringPort: async () => ({
+    taskCredits: async ({ taskIds }: { taskIds: readonly string[] }) =>
+      Object.fromEntries(taskIds.map((id) => [id, 42])),
+  }),
+}))
+
+const analytics = await import('../../lib/analytics')
+const generation = await import('../../lib/generation-analytics')
+const { config } = await import('../../config')
+const operator = config.operator
+
+const KEY = 'phc_testProjectKey0123456789abcdefABCDEF'
+
+function enable() {
+  const batches: Array<Array<Record<string, any>>> = []
+  analytics._resetAnalyticsForTesting({
+    env: { POSTHOG_PROJECT_API_KEY: KEY, POSTHOG_ENVIRONMENT: 'test' },
+    fetch: async (_url, init) => {
+      batches.push(JSON.parse(String(init.body)).batch)
+      return new Response('{}')
+    },
+  })
+  config.operator = {
+    ...operator,
+    capabilities: { ...operator.capabilities, 'analytics:product': true },
+  }
+  return batches
+}
+
+afterEach(() => {
+  config.operator = operator
+  analytics._resetAnalyticsForTesting()
+})
+
+const finished = {
+  taskId: 'task-1',
+  taskKind: 'queue',
+  agentConversationId: null,
+  agentTurnId: null,
+  userId: 'user-1',
+  model: 'gpt-image-2',
+  completedAt: 10_000,
+  submittedAt: 1_000,
+  startedAt: 4_000,
+  upstreamInvocationCount: 1,
+  meteringMode: 'credits' as const,
+  media: [
+    { role: 'input' as const, position: 0, mediaId: 'm0' },
+    { role: 'output' as const, position: 0, mediaId: 'm1' },
+    { role: 'output' as const, position: 1, mediaId: 'm2' },
+  ],
+}
+
+it('reports completion with durations, outputs and the charged credits', async () => {
+  const batches = enable()
+  generation.captureGenerationFinished({ ...finished, status: 'completed' })
+  await Bun.sleep(5)
+  await analytics.flushAnalytics()
+  const [event] = batches.flat()
+  expect(event).toMatchObject({
+    event: 'generation_completed',
+    distinct_id: 'user-1',
+    properties: {
+      model: 'gpt-image-2',
+      media_type: 'image',
+      is_agent: false,
+      duration_ms: 9000,
+      queue_ms: 3000,
+      run_ms: 6000,
+      output_count: 2,
+      credits_charged: 42,
+      environment: 'test',
+    },
+  })
+})
+
+it('reports failures with the error type and skips chat tasks and anonymous users', async () => {
+  const batches = enable()
+  generation.captureGenerationFinished({
+    ...finished,
+    status: 'failed',
+    errorType: 'upstream_error',
+    upstreamStatus: 502,
+  })
+  generation.captureGenerationFinished({ ...finished, taskKind: 'chat', status: 'completed' })
+  generation.captureGenerationFinished({ ...finished, userId: null, status: 'completed' })
+  await Bun.sleep(5)
+  await analytics.flushAnalytics()
+  const events = batches.flat()
+  expect(events).toHaveLength(1)
+  expect(events[0]).toMatchObject({
+    event: 'generation_failed',
+    properties: { error_type: 'upstream_error', upstream_status: 502 },
+  })
+})
+
+it('emits nothing while analytics is off', async () => {
+  const batches: unknown[] = []
+  analytics._resetAnalyticsForTesting({
+    env: {},
+    fetch: async () => {
+      batches.push(1)
+      return new Response('{}')
+    },
+  })
+  generation.captureGenerationFinished({ ...finished, status: 'completed' })
+  await Bun.sleep(5)
+  await analytics.flushAnalytics()
+  expect(batches).toHaveLength(0)
+})

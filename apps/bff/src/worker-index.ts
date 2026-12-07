@@ -6,6 +6,7 @@ import './bootstrap/task-submission'
 import { config } from './config'
 import { close as closeDb } from './db/client'
 import { recoverAnalysisTasks } from './lib/analysis-tasks'
+import { shutdownAnalytics } from './lib/analytics'
 import { autoReconcileTasks } from './lib/auto-reconcile'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
 import { isCapabilityEnabled } from './lib/capabilities'
@@ -234,6 +235,7 @@ let shuttingDown = false
 
 async function finalize(exitCode = 0): Promise<never> {
   await closeDb()
+  await shutdownAnalytics()
   await shutdownTelemetry()
   log.flush()
   process.exit(exitCode)

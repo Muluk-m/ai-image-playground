@@ -127,11 +127,22 @@ const agentJobPlugin: TaskSubmissionPlugin = {
   },
 }
 
+/** 产品分析：任务提交成功后记 `generation_submitted`（惰性加载，失败静默）。 */
+const generationAnalyticsPlugin: TaskSubmissionPlugin = {
+  id: 'generation-analytics',
+  afterTaskCommitted(context) {
+    void import('../lib/generation-analytics')
+      .then((mod) => mod.captureGenerationSubmitted(context))
+      .catch(() => undefined)
+  },
+}
+
 const DEFAULT_TASK_SUBMISSION_PLUGINS: readonly TaskSubmissionPlugin[] = [
   maskedInputPlugin,
   stageAuthorizationPlugin,
   projectArchivePlugin,
   agentJobPlugin,
+  generationAnalyticsPlugin,
 ]
 
 /**

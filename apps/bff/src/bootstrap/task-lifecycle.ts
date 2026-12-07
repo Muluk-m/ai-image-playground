@@ -164,6 +164,28 @@ const agentJobSettlementListener: TaskLifecycleListener = {
   },
 }
 
+/** 产品分析：终态提交后记 generation_completed / failed / cancelled，不阻塞也不抛错。 */
+const generationAnalyticsListener: TaskLifecycleListener = {
+  id: 'generation-analytics',
+  stage: 'after-settlement',
+  async afterTaskFinished(event) {
+    try {
+      const { captureGenerationFinished } = await import('../lib/generation-analytics')
+      captureGenerationFinished(event)
+    } catch {
+      // 分析上报失败不影响任务终态。
+    }
+  },
+  async afterTasksCancelled(event) {
+    try {
+      const { captureGenerationsCancelled } = await import('../lib/generation-analytics')
+      captureGenerationsCancelled(event)
+    } catch {
+      // 同上。
+    }
+  },
+}
+
 const DEFAULT_TASK_LIFECYCLE_LISTENERS: readonly TaskLifecycleListener[] = [
   generationMediaListener,
   projectArchiveListener,
@@ -171,6 +193,7 @@ const DEFAULT_TASK_LIFECYCLE_LISTENERS: readonly TaskLifecycleListener[] = [
   modelAvailabilityListener,
   agentWakeListener,
   agentJobSettlementListener,
+  generationAnalyticsListener,
 ]
 
 /**

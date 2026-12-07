@@ -1,5 +1,10 @@
-import type { AdminCapabilityManifest, ClientCapabilityManifest } from '@image-playground/shared'
+import type {
+  AdminCapabilityManifest,
+  AnalyticsClientConfig,
+  ClientCapabilityManifest,
+} from '@image-playground/shared'
 import { Elysia } from 'elysia'
+import { analyticsClientConfig } from '../lib/analytics'
 import { capabilityManifest, isCapabilityEnabled } from '../lib/capabilities'
 import { requireInternalService } from '../lib/user-auth'
 
@@ -20,11 +25,14 @@ export const capabilitiesRoutes = new Elysia().get(
     canvasPendingMedia: boolean
     /** 队列提交支持 `input_media_ids` 与 `exact_input_images` 原字节直通，工作台可安全开启预签名直传。 */
     directSubmitExactMedia: true
+    /** 产品分析（PostHog）配置；部署没配 key 或运营开关关着时为 null，前端不加载 SDK。 */
+    analytics: AnalyticsClientConfig | null
   } => ({
     ...capabilityManifest(),
     projectDocumentIdentity: true,
     canvasPendingMedia: CANVAS_PENDING_MEDIA_WRITES,
     directSubmitExactMedia: true,
+    analytics: analyticsClientConfig(),
   }),
 )
 

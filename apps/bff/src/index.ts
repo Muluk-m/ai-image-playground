@@ -3,6 +3,7 @@ import { MODEL_CATALOG } from '@image-playground/shared/model-catalog'
 import './bootstrap/agent-runtime'
 import { config } from './config'
 import { close as closeDb, db, schema } from './db/client'
+import { shutdownAnalytics } from './lib/analytics'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
 import { canvasSyncRooms } from './lib/canvasSyncRooms'
 import { isCapabilityEnabled } from './lib/capabilities'
@@ -338,6 +339,7 @@ let shuttingDown = false
 
 async function finalize(exitCode = 0): Promise<never> {
   await closeDb()
+  await shutdownAnalytics()
   await shutdownTelemetry()
   // pino async transport：log.flush() 同步刷盘，防 process.exit 吞最后几行。
   log.flush()
