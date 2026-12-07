@@ -273,6 +273,33 @@
       },
       "additionalProperties": false
     },
+    "analytics": {
+      "type": "object",
+      "required": [
+        "posthog"
+      ],
+      "properties": {
+        "posthog": {
+          "type": "object",
+          "required": [
+            "projectKey",
+            "host"
+          ],
+          "properties": {
+            "projectKey": {
+              "type": "string",
+              "pattern": "^phc_[A-Za-z0-9]{20,80}$"
+            },
+            "host": {
+              "type": "string",
+              "pattern": "^https://[^/\\s]+$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "observability": {
       "type": "object",
       "required": [

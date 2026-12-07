@@ -38,6 +38,13 @@ export const CAPABILITIES = {
    * 「会删多少」（dry-run），不删任何记录或对象；保留天数见 `sync:generation-retention-days`。
    */
   'sync:media-retention': { defaultValue: false, clientExposed: false },
+  /**
+   * 产品分析上报（PostHog）。还要部署里配了项目 key 才会真的上报；关着时前端不加载 SDK、
+   * 服务端不发任何事件。规范见 docs/analytics/tracking-plan.md。
+   */
+  'analytics:product': { defaultValue: false, clientExposed: false },
+  /** PostHog 会话录屏（输入框、可编辑区域打码，图片与画布整块遮住）。依赖 `analytics:product`。 */
+  'analytics:session-replay': { defaultValue: false, clientExposed: false },
 } as const satisfies Record<`${string}:${string}`, CapabilityDefinition>
 
 /**
@@ -438,6 +445,20 @@ const OPERATOR_METADATA: Readonly<Record<string, Partial<OperatorRegistryEntry>>
     max: 256 * 1024 ** 2,
   },
   'quota:daily': { name: '每日额度', description: '启用每日生成额度', group: 'generation' },
+  'analytics:product': {
+    name: '产品分析上报',
+    description:
+      '向 PostHog 上报页面浏览与关键业务事件（不含提示词、图片和邮箱）；需部署配好项目 key',
+    group: 'analytics',
+    risk: 'high',
+  },
+  'analytics:session-replay': {
+    name: '会话录屏',
+    description: 'PostHog 会话录屏，输入与图片打码；依赖产品分析上报',
+    group: 'analytics',
+    risk: 'high',
+    dependencies: ['analytics:product'],
+  },
 }
 
 const registryEntry = (

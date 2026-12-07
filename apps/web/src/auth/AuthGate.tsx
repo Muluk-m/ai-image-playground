@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button'
 import { Icon } from '../components/ui/icon'
 import PricingSheet from '../features/pricing/PricingSheet'
 import { useTranslation } from '../i18n'
+import { identifyAnalyticsUser, resetAnalytics, trackEvent } from '../lib/analytics'
 import {
   AUTH_SESSION_EXPIRED_EVENT,
   AuthRequestError,
@@ -198,6 +199,7 @@ export function AuthGate() {
         if (!cancelled) {
           setAdoptedTaskCount(adopted)
           noteBrowserSession(currentUser.id)
+          identifyAnalyticsUser(currentUser.id)
           setUser(currentUser)
           signalBootStage('workspace')
           setPhase('ready')
@@ -253,6 +255,10 @@ export function AuthGate() {
   useEffect(() => subscribeLoginPrompt(setLoginReason), [])
 
   useEffect(() => {
+    if (loginReason) trackEvent('login_prompt_shown', { reason: loginReason })
+  }, [loginReason])
+
+  useEffect(() => {
     if (phase !== 'ready' || user || sessionExpired || loginReason) return
     if (!shouldAutoOpenGuestLoginPrompt(pathname)) return
     setLoginReason('gated-action')
@@ -272,6 +278,7 @@ export function AuthGate() {
       }
     } finally {
       if (signedOut) {
+        resetAnalytics()
         noteBrowserSession(null)
         // A reload is required here because several account-scoped stores are
         // module singletons. Keep the exact workspace URL while asking the next

@@ -132,6 +132,24 @@ export const DeploymentSchema = Type.Object(
       },
       { additionalProperties: false },
     ),
+    /**
+     * 产品分析（PostHog）。项目 key 是 phc_ 开头的公开 key（本来就下发给浏览器），不是密钥。
+     * 不写就整套不上报；写了还要在后台打开 `analytics:product` 才会上报。
+     */
+    analytics: Type.Optional(
+      Type.Object(
+        {
+          posthog: Type.Object(
+            {
+              projectKey: Type.String({ pattern: '^phc_[A-Za-z0-9]{20,80}$' }),
+              host: Type.String({ pattern: '^https://[^/\\s]+$' }),
+            },
+            { additionalProperties: false },
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     observability: Type.Optional(
       Type.Object(
         {

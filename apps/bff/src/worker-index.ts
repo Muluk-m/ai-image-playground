@@ -6,6 +6,7 @@ import './bootstrap/task-submission'
 import { config } from './config'
 import { close as closeDb } from './db/client'
 import { recoverAnalysisTasks } from './lib/analysis-tasks'
+import { shutdownAnalytics } from './lib/analytics'
 import { autoReconcileTasks } from './lib/auto-reconcile'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
 import { isCapabilityEnabled } from './lib/capabilities'
@@ -233,6 +234,8 @@ log.info(
 let shuttingDown = false
 
 async function finalize(exitCode = 0): Promise<never> {
+  // 先发完分析事件：生成结束事件要先查实扣积分，DB 关了就只能丢掉或缺字段。
+  await shutdownAnalytics()
   await closeDb()
   await shutdownTelemetry()
   log.flush()

@@ -45,9 +45,11 @@ import {
   assertTaskSubmissionPluginRegistered,
   type CreateQueueTaskInput,
   type CreateQueueTaskOutcome,
+  runSubmissionAfterTaskCommitted,
   runSubmissionAfterTaskCreated,
   runSubmissionBeforeAdmission,
   type SubmitPreparedResult,
+  type TaskSubmissionContext,
 } from './task-submission-plugins'
 
 /**
@@ -86,6 +88,7 @@ export async function submitPrepared<T>(
     throw error
   }
   const created = new Set<string>()
+  const committedContexts: TaskSubmissionContext[] = []
   // `submit` 抛过错而 `work` 吞掉了它：仍让整个事务回滚。提交了半截（例如预扣后才抛错）的任务
   // 不能落库，否则调用方以为失败去重试，会多建一条、多扣一次。
   let submitError: unknown
@@ -96,7 +99,9 @@ export async function submitPrepared<T>(
         const one = prepared[index]
         if (!one) throw new RangeError(`no prepared submission at ${index}`)
         try {
-          const outcome = await submitQueueTask({ ...inputs[index]!, tx }, one)
+          const outcome = await submitQueueTask({ ...inputs[index]!, tx }, one, (context) =>
+            committedContexts.push(context),
+          )
           if (outcome.kind === 'created' && outcome.taskId === one.taskId) created.add(one.taskId)
           return outcome
         } catch (error) {
@@ -112,11 +117,22 @@ export async function submitPrepared<T>(
     throw error
   }
   await discardExcept(created)
+  for (const context of committedContexts) {
+    if (created.has(context.taskId)) runSubmissionAfterTaskCommitted(context)
+  }
   return { kind: 'committed', value }
 }
 
 export async function createQueueTask(raw: CreateQueueTaskInput): Promise<CreateQueueTaskOutcome> {
-  return submitQueueTask(raw)
+  if (raw.tx) return submitQueueTask(raw)
+  let committed: TaskSubmissionContext | null = null
+  const outcome = await submitQueueTask(raw, undefined, (context) => {
+    committed = context
+  })
+  const context = committed as TaskSubmissionContext | null
+  if (context && outcome.kind === 'created' && outcome.taskId === context.taskId)
+    runSubmissionAfterTaskCommitted(context)
+  return outcome
 }
 
 function assertRequiredSubmissionPlugins(input: CreateQueueTaskInput): void {
@@ -137,6 +153,8 @@ function assertRequiredSubmissionPlugins(input: CreateQueueTaskInput): void {
 async function submitQueueTask(
   raw: CreateQueueTaskInput,
   prepared?: PreparedQueueTask,
+  /** 建成任务时交回提交上下文；由持有事务的一方在提交后触发 `afterTaskCommitted`。 */
+  onCreated?: (context: TaskSubmissionContext) => void,
 ): Promise<CreateQueueTaskOutcome> {
   const stage = alignStageSubmission(raw)
   // 产品开关是唯一来源。关着时连 1K 也不降级、不送 sub2api。
@@ -258,14 +276,16 @@ async function submitQueueTask(
     })
     if (reservation.kind === 'refused') return reservation.outcome
 
-    await runSubmissionAfterTaskCreated(tx, {
+    const createdContext: TaskSubmissionContext = {
       input,
       taskId: id,
       submittedAt: now,
       requestPayload,
       pricing,
       reservedCredits: reservation.reservedCredits,
-    })
+    }
+    await runSubmissionAfterTaskCreated(tx, createdContext)
+    onCreated?.(createdContext)
     if (input.userId && commandId)
       await tx.insert(schema.generation_commands).values({
         user_id: input.userId,

@@ -26,6 +26,9 @@ export interface TaskFinishedEvent {
   readonly model: string
   readonly status: TerminalTaskStatus
   readonly completedAt: number
+  /** 任务行的提交与开始执行时刻（毫秒），供耗时统计；旧调用方可不给。 */
+  readonly submittedAt?: number
+  readonly startedAt?: number | null
   readonly errorType?: TaskErrorType
   readonly upstreamStatus?: number | null
   readonly upstreamInvocationCount: number

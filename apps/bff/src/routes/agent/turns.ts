@@ -7,6 +7,7 @@ import type {
 import {
   AGENT_QUEUE_MAX_PENDING,
   AGENT_USER_MESSAGE_MAX_CHARS,
+  analyticsLengthBucket,
   DEVICE_ID_HEADER,
   isAgentSurface,
   parseAgentCanvasSnapshot,
@@ -20,6 +21,7 @@ import {
 } from '../../lib/agent/conversation-inbox'
 import { findUserMessageId } from '../../lib/agent/conversation-service'
 import { agentTurnRateLimited } from '../../lib/agent/turn-rate-limit'
+import { captureServerEvent } from '../../lib/analytics'
 import { capabilityUnavailable, isCapabilityEnabled } from '../../lib/capabilities'
 import { bffDrain } from '../../lib/drain'
 import { clientAddress, deviceIdHeaderSchema, deviceIdSchema } from '../../lib/http'
@@ -145,6 +147,28 @@ export const agentTurnRoutes = createAgentRouteGroup('agent-turns')
             code: sent.code,
           }
           return status(409, refused)
+        }
+        if (
+          authUser &&
+          (sent.kind === 'started' || sent.kind === 'queued' || sent.kind === 'confirmed')
+        ) {
+          captureServerEvent({
+            event: 'agent_message_sent',
+            distinctId: authUser.id,
+            properties: {
+              conversation_id: conversation.id,
+              outcome: sent.kind,
+              surface: isAgentSurface(body.surface) ? body.surface : 'agent',
+              experience:
+                body.experience === 'chat' || body.experience === 'canvas' ? body.experience : null,
+              mode: body.mode ?? null,
+              reference_count: references.length,
+              has_canvas: Boolean(canvas),
+              production: Boolean(body.params?.productionMode || body.params?.production),
+              clarification_answer: Boolean(body.clarificationAnswer),
+              text_length_bucket: analyticsLengthBucket(body.text.length),
+            },
+          })
         }
         if (sent.kind === 'confirmed') {
           return {

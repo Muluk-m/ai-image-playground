@@ -3,6 +3,11 @@ import { capabilityUnavailable, isCapabilityEnabled } from '../../lib/capabiliti
 import { requireInternalService, requireUser } from '../../lib/user-auth'
 import { adminOperator, validateAdminOperator } from './admin-operator'
 import {
+  captureOrderCreated,
+  captureOrderPaid,
+  captureOrderPaymentClaimed,
+} from './order-analytics'
+import {
   adminOrder,
   confirmOrder,
   createOrder,
@@ -35,11 +40,12 @@ export const orderRoutes = new Elysia()
       .get('/', async ({ authUser, status }) =>
         authUser ? listOrders(authUser.id) : status(401, { error: 'unauthorized' }),
       )
-      .post('/:id/claim', async ({ authUser, params, status }) =>
-        authUser
-          ? userOrderAction(authUser.id, params.id, 'claim')
-          : status(401, { error: 'unauthorized' }),
-      )
+      .post('/:id/claim', async ({ authUser, params, status }) => {
+        if (!authUser) return status(401, { error: 'unauthorized' })
+        const order = await userOrderAction(authUser.id, params.id, 'claim')
+        captureOrderPaymentClaimed(order)
+        return order
+      })
       .post('/:id/cancel', async ({ authUser, params, status }) =>
         authUser
           ? userOrderAction(authUser.id, params.id, 'cancel')
@@ -55,8 +61,12 @@ export const orderRoutes = new Elysia()
       )
       .post(
         '/',
-        async ({ authUser, body, status }) =>
-          authUser ? createOrder(authUser.id, body) : status(401, { error: 'unauthorized' }),
+        async ({ authUser, body, status }) => {
+          if (!authUser) return status(401, { error: 'unauthorized' })
+          const order = await createOrder(authUser.id, body)
+          captureOrderCreated(order)
+          return order
+        },
         {
           body: t.Union([
             t.Object({
@@ -105,7 +115,11 @@ export const orderRoutes = new Elysia()
       )
       .post(
         '/:id/confirm',
-        async ({ params, body, operatorId }) => confirmOrder(params.id, body, operatorId),
+        async ({ params, body, operatorId }) => {
+          const order = await confirmOrder(params.id, body, operatorId)
+          captureOrderPaid(order)
+          return order
+        },
         {
           body: t.Object({
             channel: t.UnionEnum(['wechat', 'alipay']),

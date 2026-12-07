@@ -11,6 +11,7 @@ import {
 } from '@image-playground/shared'
 import { Elysia, t } from 'elysia'
 import { accountProfileView } from '../lib/account-profile-view'
+import { captureServerEvent } from '../lib/analytics'
 import { passwordEntryAllowed, registrationEntryAllowed } from '../lib/auth-origin-policy'
 import { capabilityUnavailable, isCapabilityEnabled } from '../lib/capabilities'
 import { clientAddress } from '../lib/http'
@@ -248,6 +249,12 @@ export const userAuthRoutes = new Elysia()
       const { issued, user } = registration
       await reclaimSwitchedAccount(cookie[USER_SESSION_COOKIE]?.value, user.id)
       setUserSessionCookie(cookie, issued)
+      captureServerEvent({
+        event: 'user_signed_up',
+        distinctId: user.id,
+        properties: { method: 'password', has_referral: Boolean(body.referral_code?.trim()) },
+        setOnce: { signup_method: 'password', signed_up_at: new Date().toISOString() },
+      })
       return status(201, {
         user: accountProfileView({
           id: user.id,
@@ -317,6 +324,11 @@ export const userAuthRoutes = new Elysia()
       setUserSessionCookie(cookie, authenticated.issued)
       sourceLimiter.recordSuccess(key)
       accountLimiter.recordSuccess(username)
+      captureServerEvent({
+        event: 'user_logged_in',
+        distinctId: authenticated.user.id,
+        properties: { method: 'password' },
+      })
       return { user: authenticated.user }
     },
     {

@@ -229,6 +229,8 @@ export interface OAuthLoginResult {
   readonly user: { id: string; username: string }
   readonly sessionToken: string
   readonly issued: IssuedWebSession
+  /** 这次登录新建了账号（首次 OAuth 登录即注册）。 */
+  readonly registered?: true
 }
 
 export type OAuthLoginOutcome = OAuthLoginResult | { readonly registrationClosed: true }
@@ -380,6 +382,7 @@ export async function loginWithOAuthIdentity(
           user: created,
           sessionToken: issued.accessToken,
           issued,
+          registered: true as const,
         }
       })
     } catch (error) {

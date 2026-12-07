@@ -534,6 +534,25 @@ const BASE_SETTINGS: SettingDef[] = [
     doc: 'span 上的部署名',
     value: observability((_, c) => c.deployment.legacy.opsName),
   },
+  // 产品分析（PostHog，docs/analytics/tracking-plan.md）。不配就不上报。
+  {
+    env: 'POSTHOG_PROJECT_API_KEY',
+    services: APP,
+    doc: 'PostHog 项目公开 key（phc_）',
+    value: (ctx) => ctx.deployment.analytics?.posthog.projectKey,
+  },
+  {
+    env: 'POSTHOG_HOST',
+    services: APP,
+    doc: 'PostHog 采集地址',
+    value: (ctx) => ctx.deployment.analytics?.posthog.host,
+  },
+  {
+    env: 'POSTHOG_ENVIRONMENT',
+    services: APP,
+    doc: '事件上的 environment 属性',
+    value: (ctx) => (ctx.deployment.analytics ? ctx.deployment.name : undefined),
+  },
   {
     env: 'OBS_PROXY_URL',
     services: [...APP, 'admin'],

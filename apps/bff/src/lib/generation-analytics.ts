@@ -1,0 +1,165 @@
+import { videoModelSupportOf } from '@image-playground/shared'
+import type {
+  TaskFinishedEvent,
+  TaskSubmissionContext,
+  TasksCancelledEvent,
+} from '../modules/execution'
+import { analyticsEnabled, captureServerEvent, trackAnalyticsWork } from './analytics'
+import { loadMeteringPort } from './billing-ports'
+
+/**
+ * 生成任务的产品分析事件（generation_submitted / completed / failed / cancelled）。
+ * 只报模型、入口、数量、耗时、错误类型和积分这类度量，不报提示词、参考图或产物地址。
+ */
+
+function mediaType(model: string): 'image' | 'video' {
+  return videoModelSupportOf(model) ? 'video' : 'image'
+}
+
+/** 任务所在事务提交后调用；同步返回，不等网络。 */
+export function captureGenerationSubmitted(context: TaskSubmissionContext): void {
+  const { input } = context
+  if (!input.userId || !analyticsEnabled()) return
+  const request = input.request
+  captureServerEvent({
+    event: 'generation_submitted',
+    distinctId: input.userId,
+    timestamp: context.submittedAt,
+    dedupeKey: context.taskId,
+    properties: {
+      task_id: context.taskId,
+      model: input.model,
+      provider: input.provider,
+      media_type: input.video ? 'video' : mediaType(input.model),
+      entry: input.entry,
+      is_agent: Boolean(input.agent),
+      in_project: Boolean(input.projectSlot),
+      input_image_count: request.input_images?.length ?? 0,
+      has_mask: Boolean(request.mask),
+      output_count: request.n ?? 1,
+      size: request.size ?? request.image_size ?? null,
+      quality: request.quality ?? null,
+      credits_reserved: context.reservedCredits,
+    },
+  })
+}
+
+function durations(event: TaskFinishedEvent): Record<string, number | undefined> {
+  const total = event.submittedAt ? event.completedAt - event.submittedAt : undefined
+  const queue =
+    event.submittedAt && event.startedAt ? event.startedAt - event.submittedAt : undefined
+  const run = event.startedAt ? event.completedAt - event.startedAt : undefined
+  const valid = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
+  return { duration_ms: valid(total), queue_ms: valid(queue), run_ms: valid(run) }
+}
+
+function outputCount(event: TaskFinishedEvent): number {
+  return event.media?.filter((link) => link.role === 'output').length ?? 0
+}
+
+/**
+ * 查账最多等这么久，超时按 `credits_charged: null` 照常上报。保证事件总能在退出窗口
+ * （`shutdownAnalytics` 的 7 秒）内入队发出，而不是卡在慢查询上被进程退出丢掉。
+ */
+export const CREDIT_LOOKUP_TIMEOUT_MS = 2_000
+
+/** 同时在查的账最多这么多条；计费端卡住时不再叠加新查询，直接按 null 上报，避免资源越积越多。 */
+const MAX_CONCURRENT_CREDIT_LOOKUPS = 20
+let creditLookupsInFlight = 0
+
+async function lookupChargedCredits(event: TaskFinishedEvent): Promise<number | null> {
+  const metering = await loadMeteringPort()
+  const credits = await metering.taskCredits({ taskIds: [event.taskId] })
+  return credits[event.taskId] ?? null
+}
+
+async function chargedCredits(event: TaskFinishedEvent): Promise<number | null> {
+  if (event.meteringMode === 'none') return 0
+  if (creditLookupsInFlight >= MAX_CONCURRENT_CREDIT_LOOKUPS) return null
+  creditLookupsInFlight += 1
+  const lookup = lookupChargedCredits(event)
+    .catch(() => null)
+    .finally(() => {
+      creditLookupsInFlight -= 1
+    })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), CREDIT_LOOKUP_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([lookup, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 终态事务提交后调用。实扣积分要问计费账本，放到后台去查，不占调用方的时间。 */
+export function captureGenerationFinished(event: TaskFinishedEvent): void {
+  if (event.taskKind && event.taskKind !== 'queue') return
+  if (!event.userId || !analyticsEnabled()) return
+  const userId = event.userId
+  const base = {
+    task_id: event.taskId,
+    model: event.model,
+    media_type: mediaType(event.model),
+    is_agent: Boolean(event.agentConversationId),
+    upstream_invocation_count: event.upstreamInvocationCount,
+    ...durations(event),
+  }
+  if (event.status === 'cancelled') {
+    captureServerEvent({
+      event: 'generation_cancelled',
+      distinctId: userId,
+      timestamp: event.completedAt,
+      dedupeKey: event.taskId,
+      properties: { ...base, cancel_reason: event.errorType ?? null },
+    })
+    return
+  }
+  trackAnalyticsWork(
+    (async () => {
+      const credits = await chargedCredits(event)
+      captureServerEvent(
+        event.status === 'completed'
+          ? {
+              event: 'generation_completed',
+              distinctId: userId,
+              timestamp: event.completedAt,
+              dedupeKey: event.taskId,
+              properties: { ...base, output_count: outputCount(event), credits_charged: credits },
+            }
+          : {
+              event: 'generation_failed',
+              distinctId: userId,
+              timestamp: event.completedAt,
+              dedupeKey: event.taskId,
+              properties: {
+                ...base,
+                error_type: event.errorType ?? 'unknown',
+                upstream_status: event.upstreamStatus ?? null,
+                credits_charged: credits,
+              },
+            },
+      )
+    })(),
+  )
+}
+
+export function captureGenerationsCancelled(event: TasksCancelledEvent): void {
+  if (!analyticsEnabled()) return
+  for (const task of event.tasks) {
+    if (!task.userId || (task.taskKind && task.taskKind !== 'queue')) continue
+    captureServerEvent({
+      event: 'generation_cancelled',
+      distinctId: task.userId,
+      timestamp: event.completedAt,
+      dedupeKey: task.taskId,
+      properties: {
+        task_id: task.taskId,
+        is_agent: Boolean(task.agentConversationId),
+        cancel_reason: event.failedAs ?? 'user',
+      },
+    })
+  }
+}
