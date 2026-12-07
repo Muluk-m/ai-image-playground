@@ -304,6 +304,7 @@ export async function purgeOldTasks(
     sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
     eq(schema.tasks.reconciliation_required, true),
   )!
+  const DURABLE_TASK_PURGE_BATCH = 10
   let candidatesRemoved = 0
   let afterId: string | undefined
   while (true) {
@@ -319,7 +320,7 @@ export async function purgeOldTasks(
           ),
         )
         .orderBy(asc(schema.tasks.id))
-        .limit(100)
+        .limit(DURABLE_TASK_PURGE_BATCH)
         .for('update', { skipLocked: true })
       let count = 0
       let lastId: string | undefined
@@ -349,7 +350,7 @@ export async function purgeOldTasks(
     if (signal?.aborted) return candidatesRemoved
     // Move past failures in this pass; retry them next time without starving later tasks.
     afterId = batch.lastId
-    if (batch.scanned < 100) break
+    if (batch.scanned < DURABLE_TASK_PURGE_BATCH) break
   }
   if (signal?.aborted) return candidatesRemoved
   const deleted = await db

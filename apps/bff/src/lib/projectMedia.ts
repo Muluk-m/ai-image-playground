@@ -609,7 +609,7 @@ async function publishMedia(
     // 写入成功即可读（R2/S3 写后读强一致），不再逐个 HEAD 回读核对，省一次往返。
     for (const result of written) if (result.status === 'rejected') throw result.reason
     mark('publish')
-    const summary = await database.transaction(async (tx) => {
+    return await database.transaction(async (tx) => {
       await lockMediaOwner(tx, userId)
       const [current] = await tx
         .select()
@@ -643,16 +643,6 @@ async function publishMedia(
       published = true
       return mediaSummary(ready!)
     })
-    if (published && !serverBytes) {
-      // 转正后 staging 原件不再被读取；删失败由周期存储孤儿清扫兜底。
-      await store.deleteObject(row.staging_key).catch((error) => {
-        log.warn(
-          { event: 'media.staging_cleanup_failed', mediaId: id, key: row.staging_key, err: error },
-          'staged upload cleanup failed; retention storage sweep will reclaim it',
-        )
-      })
-    }
-    return summary
   } catch (error) {
     if (error instanceof MediaError || error instanceof ReservationChanged) throw error
     throw new MediaError(503, 'media_storage_unavailable')
@@ -662,6 +652,16 @@ async function publishMedia(
         await durableMediaStore().deletePrefix(`${candidatePrefix}/`)
       } catch {
         /* Still charged; the managed media sweep retries the whole prefix. */
+      }
+    } else if (published && !serverBytes) {
+      // 转正后 staging 原件不再被读取；删失败由周期存储孤儿清扫兜底。
+      try {
+        await durableMediaStore().deleteObject(row.staging_key)
+      } catch (error) {
+        log.warn(
+          { event: 'media.staging_cleanup_failed', mediaId: id, key: row.staging_key, err: error },
+          'staged upload cleanup failed; retention storage sweep will reclaim it',
+        )
       }
     }
   }
