@@ -31,6 +31,7 @@ import {
 import { log } from '../lib/logger'
 import { knownInactiveModels, refreshInactiveModels } from '../lib/model-availability'
 import type { TaskUsage } from '../lib/private-overlay'
+import { MediaError } from '../lib/projectMedia'
 import { isAbortError } from '../lib/queueProvider'
 import { isRetryableError, planNextAttempt, shouldRetryEmptyResult } from '../lib/retry'
 import { taskFailureLogLevel } from '../lib/task-failure-log'
@@ -445,7 +446,9 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const rejectedMaskedOutput =
       err instanceof MaskedOutputArchiveError &&
       Boolean(maskedHooks?.isMaskedOutputError(err.cause))
-    if (archivePayload && !rejectedMaskedOutput) {
+    const terminalArchiveMediaError =
+      err instanceof MediaError && (err.status === 413 || err.status === 422)
+    if (archivePayload && !rejectedMaskedOutput && !terminalArchiveMediaError) {
       if (await stopExpiredArchive(err)) return
       await execution.requeueArchive(Date.now() + 60_000, archivePayload)
       log.warn(
@@ -456,12 +459,19 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     }
     const isTimeout = err instanceof UpstreamTimeoutError
     const isUnknownResult = err instanceof UpstreamResultUnknownError
-    const isStorageError = err instanceof ObjectStorageError && !rejectedMaskedOutput
+    const isStorageError =
+      (err instanceof ObjectStorageError && !rejectedMaskedOutput) || terminalArchiveMediaError
     const message = isTimeout
       ? `上游超时：BFF 等待超过 ${Math.round(QUEUE_TIMEOUTS.UPSTREAM_HARD_TIMEOUT_MS / 60000)} 分钟未拿到响应`
-      : err instanceof Error
-        ? err.message
-        : String(err)
+      : terminalArchiveMediaError
+        ? err.message === 'media_quota_exceeded'
+          ? '云端存储空间已满，无法保存生成结果。请清理部分作品或素材后重试。'
+          : err.message === 'media_too_large'
+            ? '生成结果文件过大，超出云端单文件存储上限。'
+            : err.message
+        : err instanceof Error
+          ? err.message
+          : String(err)
     const upstreamFailure = extractUpstreamFailure(err)
     const errorType: TaskErrorType =
       err instanceof ImagePlanRequiredError
@@ -507,6 +517,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       status: 'failed',
       errorMessage: message,
       errorType,
+      ...(terminalArchiveMediaError && archivePayload ? { preserveArchive: true } : {}),
       ...(err instanceof UpstreamPartialResultError
         ? {
             resultPayload: await archiveOutputImages(id, task.provider, err.payload, protectOutput),
