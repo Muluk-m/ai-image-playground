@@ -1,6 +1,7 @@
 import { CLIENT_ERROR_LIMITS, CLIENT_ERRORS_PATH } from '@image-playground/shared'
 import { Elysia } from 'elysia'
 import {
+  logClientQueueStalls,
   parseClientErrorBatch,
   recordClientErrorRecoveries,
   recordClientErrors,
@@ -48,6 +49,7 @@ export const clientErrorRoutes = new Elysia().post(
       }
       await recordClientErrors(batch.errors, meta)
       await recordClientErrorRecoveries(batch.recoveries, meta)
+      logClientQueueStalls(batch.errors, meta)
     } catch (err) {
       log.error({ event: 'client_errors.record_failed', err }, 'failed to record client errors')
       return status(503, { error: 'unavailable' })

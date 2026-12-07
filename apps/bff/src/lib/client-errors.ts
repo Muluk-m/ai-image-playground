@@ -9,6 +9,7 @@ import {
 } from '@image-playground/shared'
 import { inArray, lt } from 'drizzle-orm'
 import { db, schema } from '../db/client'
+import { log } from './logger'
 
 export const CLIENT_ERROR_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -162,6 +163,46 @@ export interface ClientErrorMeta {
   deviceId: string | null
   userId: string | null
   userAgent: string | null
+}
+
+function finiteNonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined
+}
+
+/**
+ * 浏览器端 `reportQueueStall` 上报的轮询/取图卡顿事件额外落一条结构化 warn 日志，
+ * 方便服务端日志直接按 `event: 'client.queue_stall'` 或 `taskId` 定位「后台早已完成、前端卡住」的现场。
+ * 字段严格白名单收窄，不透传任意客户端 JSON。
+ */
+export function logClientQueueStalls(
+  reports: readonly ClientErrorReport[],
+  meta: ClientErrorMeta,
+): void {
+  for (const report of reports) {
+    const context = report.context
+    if (!context || context.operation !== 'queue.stall') continue
+    log.warn(
+      {
+        event: 'client.queue_stall',
+        stage: clip(context.stage, 64),
+        taskId: clip(context.taskId, 80),
+        phase: clip(context.phase, 64),
+        errorName: clip(context.errorName, 80),
+        online: typeof context.online === 'boolean' ? context.online : undefined,
+        elapsedMs: finiteNonNegativeInt(context.elapsedMs),
+        streak: finiteNonNegativeInt(context.streak),
+        attempt: finiteNonNegativeInt(context.attempt),
+        index: finiteNonNegativeInt(context.index),
+        userId: meta.userId ?? undefined,
+        deviceId: meta.deviceId ?? undefined,
+        release: report.release,
+        clientTraceId: report.traceId,
+      },
+      'client reported queue stall',
+    )
+  }
 }
 
 export async function recordClientErrors(
