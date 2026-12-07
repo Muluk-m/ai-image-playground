@@ -23,7 +23,11 @@ process.env.UPSTREAM_API_KEY = 'fixture-key'
 
 const { close: closeDb, db, schema } = await import('../../db/client')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
+const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { mediaUsage } = await import('../../lib/projectMedia')
+const { purgeExpiredRecycledProjects, resetRecycledProjectPurgeCursorForTesting } = await import(
+  '../../lib/maintenance'
+)
 const { mediaRetentionSettings, resetMediaRetentionStateForTesting, runMediaRetention } =
   await import('../../lib/mediaRetention')
 
@@ -40,6 +44,7 @@ const ENFORCE = { enforce: true, retentionDays: 30 } as const
 const DRY_RUN = { enforce: false, retentionDays: 30 } as const
 
 let store: DurableTestStore
+let objectStorage: InMemoryObjectStore
 
 async function createUser(id: string) {
   await db.insert(schema.users).values({
@@ -165,8 +170,11 @@ const usage = () => db.transaction((tx) => mediaUsage(tx, USER, NOW))
 
 beforeEach(async () => {
   store = new DurableTestStore()
+  objectStorage = new InMemoryObjectStore()
   setDurableMediaStoreForTesting(store)
+  setObjectStoreForTesting(objectStorage)
   resetMediaRetentionStateForTesting()
+  resetRecycledProjectPurgeCursorForTesting()
   await db.delete(schema.media_references)
   await db.delete(schema.generation_records)
   await db.delete(schema.media_objects)
@@ -177,7 +185,10 @@ beforeEach(async () => {
   await createUser(USER)
 })
 
-afterEach(() => setDurableMediaStoreForTesting())
+afterEach(() => {
+  setDurableMediaStoreForTesting()
+  setObjectStoreForTesting()
+})
 
 afterAll(async () => {
   await closeDb()
@@ -491,5 +502,143 @@ describe('media retention (#440)', () => {
     expect(await generationIds()).toEqual(['g-free', 'g-p1', 'g-p2'])
     await runMediaRetention({ now: NOW, settings, limits })
     expect(await generationIds()).toEqual(['g-p1', 'g-p2'])
+  })
+
+  it('purges expired recycled projects and lets media retention reclaim their media and quota', async () => {
+    await seedMedia('m-expired-proj')
+    await seedMedia('m-unexpired-proj')
+    await seedMedia('m-unexpired-conv-gen')
+    await seedMedia('m-unexpired-conv-prod')
+    await db.insert(schema.agent_conversations).values([
+      {
+        id: 'conv-expired',
+        user_id: USER,
+        title: 'expired project chat',
+        created_at: NOW - 40 * DAY,
+        updated_at: NOW - 40 * DAY,
+        deleted_at: NOW - 35 * DAY,
+      },
+      {
+        id: 'conv-unexpired',
+        user_id: USER,
+        title: 'recycled project chat',
+        production: { ref: 'm-unexpired-conv-prod' } as never,
+        created_at: NOW - 40 * DAY,
+        updated_at: NOW - 40 * DAY,
+        deleted_at: NOW - 5 * DAY,
+      },
+    ])
+    await seedGeneration('g-unexpired-conv', {
+      createdAt: NOW - 35 * DAY,
+      outputs: ['m-unexpired-conv-gen'],
+      source: { kind: 'agent', conversationId: 'conv-unexpired' },
+    })
+    await db.insert(schema.canvas_projects).values([
+      {
+        id: 'proj-expired',
+        user_id: USER,
+        name: 'expired',
+        revision: 1,
+        document: { elements: [{ type: 'image', mediaId: 'm-expired-proj' }] } as never,
+        element_count: 1,
+        cover_media_id: 'm-expired-proj',
+        conversation_id: 'conv-expired',
+        receipts: [],
+        created_at: NOW - 40 * DAY,
+        updated_at: NOW - 35 * DAY,
+        deleted_at: NOW - 35 * DAY,
+        restore_until: NOW - 5 * DAY,
+      },
+      {
+        id: 'proj-unexpired',
+        user_id: USER,
+        name: 'still-restorable',
+        revision: 1,
+        document: { elements: [{ type: 'image', mediaId: 'm-unexpired-proj' }] } as never,
+        element_count: 1,
+        cover_media_id: 'm-unexpired-proj',
+        conversation_id: 'conv-unexpired',
+        receipts: [],
+        created_at: NOW - 10 * DAY,
+        updated_at: NOW - 5 * DAY,
+        deleted_at: NOW - 5 * DAY,
+        restore_until: NOW + 25 * DAY,
+      },
+    ])
+    await reference('m-expired-proj', 'project', 'proj-expired')
+    await reference('m-expired-proj', 'conversation', 'conv-expired')
+    await reference('m-unexpired-proj', 'project', 'proj-unexpired')
+    await objectStorage.write(
+      'agent/conv-expired/model-history.json',
+      new Uint8Array([1]),
+      'application/json',
+    )
+    await objectStorage.write(
+      'agent/conv-unexpired/model-history.json',
+      new Uint8Array([2]),
+      'application/json',
+    )
+
+    expect(await purgeExpiredRecycledProjects(NOW)).toBe(1)
+    expect(
+      (await db.select({ id: schema.canvas_projects.id }).from(schema.canvas_projects)).map(
+        (r) => r.id,
+      ),
+    ).toEqual(['proj-unexpired'])
+    expect(
+      (await db.select({ id: schema.agent_conversations.id }).from(schema.agent_conversations)).map(
+        (r) => r.id,
+      ),
+    ).toEqual(['conv-unexpired'])
+    expect(objectStorage.objects.has('agent/conv-expired/model-history.json')).toBe(false)
+    expect(objectStorage.objects.has('agent/conv-unexpired/model-history.json')).toBe(true)
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(await generationIds()).toEqual(['g-unexpired-conv'])
+    expect(await mediaIds()).toEqual([
+      'm-unexpired-conv-gen',
+      'm-unexpired-conv-prod',
+      'm-unexpired-proj',
+    ])
+    expect(await usage()).toBe(3300)
+  })
+
+  it('does not let soft-deleted standalone conversations permanently block media retention', async () => {
+    await seedMedia('m-deleted-conv')
+    await seedMedia('m-deleted-conv-draft')
+    await db.insert(schema.agent_conversations).values({
+      id: 'conv-soft-deleted',
+      user_id: USER,
+      title: 'deleted chat',
+      production: { ref: 'm-deleted-conv' } as never,
+      created_at: NOW - 40 * DAY,
+      updated_at: NOW - 35 * DAY,
+      deleted_at: NOW - 35 * DAY,
+    })
+    await db.insert(schema.agent_generation_drafts).values({
+      id: 'draft-soft-deleted',
+      conversation_id: 'conv-soft-deleted',
+      turn_id: 'turn-soft-deleted',
+      tool_call_id: 'call-soft-deleted',
+      tool_name: 'generateImage',
+      media: 'image',
+      provider: 'openai-compat',
+      model: 'test-model',
+      prompt: 'test',
+      request: { prompt: 'test' } as never,
+      submission: { ref: 'm-deleted-conv-draft' } as never,
+      created_at: NOW - 35 * DAY,
+    })
+    await seedGeneration('g-from-deleted-conv', {
+      createdAt: NOW - 35 * DAY,
+      outputs: ['m-deleted-conv'],
+      source: { kind: 'agent', conversationId: 'conv-soft-deleted' },
+    })
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(report.generations.removed).toBe(1)
+    expect(await generationIds()).toEqual([])
+    expect(await mediaIds()).toEqual([])
+    expect(await usage()).toBe(0)
   })
 })

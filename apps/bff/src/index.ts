@@ -12,7 +12,11 @@ import { bffDrain } from './lib/drain'
 import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { startHttpServer } from './lib/httpServer'
 import { log } from './lib/logger'
-import { purgeOldTasks, purgeOrphanedAssetObjects } from './lib/maintenance'
+import {
+  purgeExpiredRecycledProjects,
+  purgeOldTasks,
+  purgeOrphanedAssetObjects,
+} from './lib/maintenance'
 import { runMediaRetention } from './lib/mediaRetention'
 import { stopManualReachabilityChecks } from './lib/network-reachability'
 import {
@@ -174,6 +178,18 @@ const stopMaintenance = startPeriodicSteps(
                 log.info(
                   { event: 'periodic.reclaimed_asset_media', count: reclaimed },
                   'reclaimed unreferenced synced asset media',
+                )
+              }
+            },
+          },
+          {
+            event: 'periodic.purge_recycled_projects_failed',
+            run: async (signal: AbortSignal) => {
+              const purged = await purgeExpiredRecycledProjects(Date.now(), signal)
+              if (purged > 0) {
+                log.info(
+                  { event: 'periodic.purged_recycled_projects', count: purged },
+                  'purged expired recycled projects',
                 )
               }
             },

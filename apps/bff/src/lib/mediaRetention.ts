@@ -124,6 +124,13 @@ function generationProtected(): SQL {
       AND EXISTS (
         SELECT 1 FROM ${schema.agent_conversations} conversation
         WHERE conversation.id = ${g.source} ->> 'conversationId'
+          AND (
+            conversation.deleted_at IS NULL
+            OR EXISTS (
+              SELECT 1 FROM ${schema.canvas_projects} bound_project
+              WHERE bound_project.conversation_id = conversation.id
+            )
+          )
       )
     )
     OR (
@@ -169,13 +176,23 @@ export async function mediaHeldOutsideGenerations(
       )
       OR EXISTS (
         SELECT 1 FROM agent_conversations c
-        WHERE c.user_id = ${userId} AND c.production IS NOT NULL
+        WHERE c.user_id = ${userId}
+          AND (
+            c.deleted_at IS NULL
+            OR EXISTS (SELECT 1 FROM canvas_projects bp WHERE bp.conversation_id = c.id)
+          )
+          AND c.production IS NOT NULL
           AND POSITION(${mediaId} IN c.production::text) > 0
       )
       OR EXISTS (
         SELECT 1 FROM agent_generation_drafts d
         INNER JOIN agent_conversations c ON c.id = d.conversation_id
-        WHERE c.user_id = ${userId} AND POSITION(${mediaId} IN d.submission::text) > 0
+        WHERE c.user_id = ${userId}
+          AND (
+            c.deleted_at IS NULL
+            OR EXISTS (SELECT 1 FROM canvas_projects bp WHERE bp.conversation_id = c.id)
+          )
+          AND POSITION(${mediaId} IN d.submission::text) > 0
       )
       OR EXISTS (
         SELECT 1 FROM user_preferences up
