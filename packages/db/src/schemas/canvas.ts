@@ -41,6 +41,9 @@ export const canvas_projects = pgTable(
     index('idx_canvas_projects_owner_active_updated')
       .on(t.user_id, t.updated_at.desc(), t.id.desc())
       .where(sql`${t.deleted_at} IS NULL`),
+    index('idx_canvas_projects_recycled_restore_until')
+      .on(t.restore_until, t.id)
+      .where(sql`${t.deleted_at} IS NOT NULL AND ${t.restore_until} IS NOT NULL`),
     uniqueIndex('idx_canvas_projects_conversation').on(t.conversation_id),
     unique('canvas_projects_owner_id_key').on(t.user_id, t.id),
   ],
