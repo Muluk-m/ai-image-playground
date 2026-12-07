@@ -59,6 +59,11 @@ const profileColumns = {
 }
 
 export function avatarObjectKey(userId: string): string {
+  return `avatars/${userId}/avatar.webp`
+}
+
+/** 历史头像落在 45 天过期的 objectStore 下；保留只读兼容与清理入口。 */
+export function legacyAvatarObjectKey(userId: string): string {
   return `${assetOwnerPrefix(userId)}avatar.webp`
 }
 
@@ -185,13 +190,17 @@ export async function saveAccountAvatar(
 ): Promise<AccountProfileView> {
   const webp = await encodeAvatar(bytes, declaredType)
   const key = avatarObjectKey(userId)
-  await objectStore().write(key, webp, 'image/webp')
+  await durableMediaStore().write(key, webp, 'image/webp')
   const [row] = await db
     .update(schema.users)
     .set({ avatar_key: key, updated_at: Date.now() })
     .where(eq(schema.users.id, userId))
     .returning(profileColumns)
   if (!row) throw new AccountProfileError('unauthorized', 401)
+  // 顺手清理旧 45 天前缀下的历史头像，失败不影响保存。
+  await objectStore()
+    .deleteObject(legacyAvatarObjectKey(userId))
+    .catch(() => {})
   return accountProfileView(row)
 }
 
@@ -203,7 +212,8 @@ export async function readAccountAvatar(userId: string): Promise<Uint8Array<Arra
     .limit(1)
   if (!row || row.status !== 'active' || !row.avatar_key) return null
   try {
-    return await objectStore().read(row.avatar_key)
+    const store = row.avatar_key.startsWith('avatars/') ? durableMediaStore() : objectStore()
+    return await store.read(row.avatar_key)
   } catch {
     return null
   }
@@ -217,6 +227,8 @@ async function removeAccountObjects(userId: string, taskIds: readonly string[]):
   try {
     const durable = durableMediaStore()
     jobs.push(durable.deletePrefix(`objects/${userId}/`))
+    jobs.push(durable.deletePrefix(`staging/${userId}/`))
+    jobs.push(durable.deletePrefix(`avatars/${userId}/`))
     jobs.push(durable.deletePrefix(`feedback/${userId}/`))
     for (const taskId of taskIds) jobs.push(durable.deletePrefix(`${taskId}/`))
   } catch (error) {

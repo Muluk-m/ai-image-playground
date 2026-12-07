@@ -296,9 +296,14 @@ export async function purgeOldTasks(
       ),
     ),
   )
-  // Candidate spool objects and reconciliation media have no bucket lifecycle. Keep their task row
-  // on cleanup failure or shutdown, so the next maintenance pass retries, and lock it against
-  // concurrent reconciliation.
+  // Owned cloud-archived tasks, candidate spools, and reconciliation media write under durable/
+  // (which has no bucket lifecycle). Keep their task row on cleanup failure or shutdown so the next
+  // maintenance pass retries, and lock it against concurrent reconciliation.
+  const hasDurableTaskPrefix = or(
+    isNotNull(schema.tasks.user_id),
+    sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
+    eq(schema.tasks.reconciliation_required, true),
+  )!
   let candidatesRemoved = 0
   let afterId: string | undefined
   while (true) {
@@ -309,10 +314,7 @@ export async function purgeOldTasks(
         .where(
           and(
             purgeable,
-            or(
-              sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
-              eq(schema.tasks.reconciliation_required, true),
-            ),
+            hasDurableTaskPrefix,
             afterId === undefined ? undefined : gt(schema.tasks.id, afterId),
           ),
         )
@@ -355,6 +357,7 @@ export async function purgeOldTasks(
     .where(
       and(
         purgeable,
+        isNull(schema.tasks.user_id),
         sql`${taskRequestPayloadSubquerySql}->>'output_retention' IS DISTINCT FROM 'candidate'`,
         eq(schema.tasks.reconciliation_required, false),
       ),
