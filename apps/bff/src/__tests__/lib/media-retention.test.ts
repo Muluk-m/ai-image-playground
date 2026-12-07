@@ -620,14 +620,14 @@ describe('media retention (#440)', () => {
       conversation_id: 'conv-soft-deleted',
       turn_id: 'turn-soft-deleted',
       tool_call_id: 'call-soft-deleted',
+      tool_name: 'generateImage',
+      media: 'image',
       provider: 'openai-compat',
       model: 'test-model',
-      title: 'draft',
       prompt: 'test',
+      request: { prompt: 'test' } as never,
       submission: { ref: 'm-deleted-conv-draft' } as never,
-      status: 'pending',
       created_at: NOW - 35 * DAY,
-      updated_at: NOW - 35 * DAY,
     })
     await seedGeneration('g-from-deleted-conv', {
       createdAt: NOW - 35 * DAY,
