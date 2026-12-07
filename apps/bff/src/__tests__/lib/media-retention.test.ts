@@ -1,0 +1,495 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing'
+import { eq } from 'drizzle-orm'
+import { InMemoryObjectStore } from '../helpers/inMemoryObjectStore'
+
+const TEST_DB = await resetTestDatabase('bff_media_retention')
+const tempDir = await mkdtemp(join(tmpdir(), 'media-retention-'))
+const operatorConfigPath = join(tempDir, 'operator.json')
+await writeFile(
+  operatorConfigPath,
+  JSON.stringify({ capabilities: { 'accounts:login': true, 'accounts:sync': true } }),
+)
+
+process.env.PORT = '0'
+process.env.CORS_ALLOWED_ORIGINS = 'https://app.example.com'
+process.env.DATABASE_URL = TEST_DB
+process.env.OPERATOR_CONFIG_FILE = operatorConfigPath
+process.env.UPSTREAM_BASE_URL = 'http://gateway.test'
+process.env.UPSTREAM_API_KEY = 'fixture-key'
+
+const { close: closeDb, db, schema } = await import('../../db/client')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
+const { mediaUsage } = await import('../../lib/projectMedia')
+const { mediaRetentionSettings, resetMediaRetentionStateForTesting, runMediaRetention } =
+  await import('../../lib/mediaRetention')
+
+class DurableTestStore extends InMemoryObjectStore {
+  sign(key: string, method: 'GET' | 'PUT'): string {
+    return `https://durable.example.test/${method.toLowerCase()}/${key}`
+  }
+}
+
+const DAY = 24 * 60 * 60 * 1000
+const NOW = Date.UTC(2026, 11, 7, 9)
+const USER = 'retention-user'
+const ENFORCE = { enforce: true, retentionDays: 30 } as const
+const DRY_RUN = { enforce: false, retentionDays: 30 } as const
+
+let store: DurableTestStore
+
+async function createUser(id: string) {
+  await db.insert(schema.users).values({
+    id,
+    username: id,
+    password_hash: 'fixture-hash',
+    status: 'active',
+    created_at: NOW - 400 * DAY,
+    updated_at: NOW - 400 * DAY,
+  })
+}
+
+/** 一张就绪的持久媒体：原图 + 预览两个对象，配额按两者之和预留。 */
+async function seedMedia(
+  id: string,
+  options: { userId?: string; updatedAt?: number; contentType?: string } = {},
+) {
+  const userId = options.userId ?? USER
+  const prefix = `objects/${userId}/${id}/u1`
+  await store.write(`${prefix}/original`, new Uint8Array(1000), 'image/png')
+  await store.write(`${prefix}/preview.webp`, new Uint8Array(100), 'image/webp')
+  const at = options.updatedAt ?? NOW - 60 * DAY
+  await db.insert(schema.media_objects).values({
+    id,
+    user_id: userId,
+    sha256: `sha-${id}`,
+    bytes: 1000,
+    content_type: options.contentType ?? 'image/png',
+    status: 'ready',
+    reserved_bytes: 1100,
+    staging_key: `staging/${userId}/${id}`,
+    object_key: `${prefix}/original`,
+    preview_key: `${prefix}/preview.webp`,
+    preview_bytes: 100,
+    expires_at: at,
+    created_at: at,
+    updated_at: at,
+  })
+}
+
+async function seedGeneration(
+  id: string,
+  options: {
+    createdAt: number
+    outputs?: string[]
+    inputs?: string[]
+    deletedAt?: number
+    source?: Record<string, unknown>
+    userId?: string
+  },
+) {
+  const userId = options.userId ?? USER
+  await db.insert(schema.generation_records).values({
+    id,
+    user_id: userId,
+    provider: 'openai-compat',
+    model: 'gpt-image-2',
+    status: 'completed',
+    archive_status: 'ready',
+    prompt: 'fixture',
+    created_at: options.createdAt,
+    completed_at: options.createdAt + 1000,
+    revision: 1n,
+    ...(options.deletedAt ? { deleted_at: options.deletedAt } : {}),
+    ...(options.source ? { source: options.source as never } : {}),
+  })
+  const links = [
+    ...(options.outputs ?? []).map((mediaId, position) => ({
+      role: 'output' as const,
+      position,
+      mediaId,
+    })),
+    ...(options.inputs ?? []).map((mediaId, position) => ({
+      role: 'input' as const,
+      position,
+      mediaId,
+    })),
+  ]
+  if (!links.length) return
+  await db.insert(schema.generation_images).values(
+    links.map((link) => ({
+      generation_id: id,
+      role: link.role,
+      position: link.position,
+      media_id: link.mediaId,
+    })),
+  )
+  await db.insert(schema.media_references).values(
+    [...new Set(links.map((link) => link.mediaId))].map((mediaId) => ({
+      user_id: userId,
+      media_id: mediaId,
+      owner_kind: 'generation' as const,
+      owner_id: id,
+      created_at: options.createdAt,
+    })),
+  )
+}
+
+async function reference(
+  mediaId: string,
+  ownerKind: 'project' | 'asset' | 'conversation',
+  ownerId: string,
+) {
+  await db.insert(schema.media_references).values({
+    user_id: USER,
+    media_id: mediaId,
+    owner_kind: ownerKind,
+    owner_id: ownerId,
+    created_at: NOW,
+  })
+}
+
+const generationIds = async () =>
+  (await db.select({ id: schema.generation_records.id }).from(schema.generation_records))
+    .map((row) => row.id)
+    .sort()
+const mediaIds = async () =>
+  (await db.select({ id: schema.media_objects.id }).from(schema.media_objects))
+    .map((row) => row.id)
+    .sort()
+const objectKeys = () => [...store.objects.keys()].sort()
+const usage = () => db.transaction((tx) => mediaUsage(tx, USER, NOW))
+
+beforeEach(async () => {
+  store = new DurableTestStore()
+  setDurableMediaStoreForTesting(store)
+  resetMediaRetentionStateForTesting()
+  await db.delete(schema.media_references)
+  await db.delete(schema.generation_records)
+  await db.delete(schema.media_objects)
+  await db.delete(schema.tasks)
+  await db.delete(schema.canvas_projects)
+  await db.delete(schema.agent_conversations)
+  await db.delete(schema.users)
+  await createUser(USER)
+})
+
+afterEach(() => setDurableMediaStoreForTesting())
+
+afterAll(async () => {
+  await closeDb()
+  await rm(tempDir, { recursive: true, force: true })
+})
+
+describe('media retention (#440)', () => {
+  it('defaults to dry-run with a 30-day window', () => {
+    expect(mediaRetentionSettings()).toEqual({ enforce: false, retentionDays: 30 })
+  })
+
+  it('deletes an expired generation with its original and preview and releases the quota', async () => {
+    await seedMedia('m-old')
+    await seedGeneration('g-old', { createdAt: NOW - 31 * DAY, outputs: ['m-old'] })
+    expect(await usage()).toBe(1100)
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(report.generations).toMatchObject({ removed: 1 })
+    expect(report.media).toMatchObject({ removed: 1, bytes: 1100 })
+    expect(await generationIds()).toEqual([])
+    expect(await mediaIds()).toEqual([])
+    expect(objectKeys()).toEqual([])
+    expect(await usage()).toBe(0)
+  })
+
+  it('keeps generations inside the retention window, exactly at the boundary it expires', async () => {
+    await seedMedia('m-edge')
+    await seedMedia('m-fresh')
+    await seedGeneration('g-edge', { createdAt: NOW - 30 * DAY, outputs: ['m-edge'] })
+    await seedGeneration('g-fresh', { createdAt: NOW - 30 * DAY + 1, outputs: ['m-fresh'] })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await generationIds()).toEqual(['g-fresh'])
+    expect(await mediaIds()).toEqual(['m-fresh'])
+  })
+
+  it('never touches images saved as assets or used in a canvas or a chat', async () => {
+    for (const id of ['m-asset', 'm-project', 'm-chat', 'm-cover', 'm-doc']) await seedMedia(id)
+    await seedGeneration('g-asset', { createdAt: NOW - 90 * DAY, outputs: ['m-asset'] })
+    await seedGeneration('g-project', { createdAt: NOW - 90 * DAY, outputs: ['m-project'] })
+    await seedGeneration('g-chat', { createdAt: NOW - 90 * DAY, outputs: ['m-chat'] })
+    await seedGeneration('g-cover', { createdAt: NOW - 90 * DAY, outputs: ['m-cover'] })
+    await seedGeneration('g-doc', { createdAt: NOW - 90 * DAY, outputs: ['m-doc'] })
+    await reference('m-asset', 'asset', 'asset-1')
+    await reference('m-project', 'project', 'project-1')
+    await reference('m-chat', 'conversation', 'conversation-1')
+    // 画布封面与文档正文里提到它，即便没有引用行也算画布在用。
+    await db.insert(schema.canvas_projects).values({
+      id: 'canvas-1',
+      user_id: USER,
+      name: 'canvas',
+      revision: 1,
+      document: { elements: [{ type: 'image', mediaId: 'm-doc' }] } as never,
+      element_count: 1,
+      cover_media_id: 'm-cover',
+      receipts: [],
+      created_at: NOW,
+      updated_at: NOW,
+    })
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(report.generations.removed).toBe(0)
+    expect(report.generations.protected).toBe(5)
+    expect(await generationIds()).toEqual(['g-asset', 'g-chat', 'g-cover', 'g-doc', 'g-project'])
+    expect(await mediaIds()).toEqual(['m-asset', 'm-chat', 'm-cover', 'm-doc', 'm-project'])
+    expect(objectKeys()).toHaveLength(10)
+  })
+
+  it('keeps generations whose conversation, task or owner activity is still live', async () => {
+    for (const id of ['m-conv', 'm-task']) await seedMedia(id)
+    await db.insert(schema.agent_conversations).values({
+      id: 'conv-live',
+      user_id: USER,
+      title: 'chat',
+      created_at: NOW - 90 * DAY,
+      updated_at: NOW - 90 * DAY,
+    })
+    await seedGeneration('g-conv', {
+      createdAt: NOW - 90 * DAY,
+      outputs: ['m-conv'],
+      source: { kind: 'agent', conversationId: 'conv-live', turnId: 't', projectId: null },
+    })
+    await seedGeneration('g-task', { createdAt: NOW - 90 * DAY, outputs: ['m-task'] })
+    await insertTestTasks(db, {
+      id: 'g-task',
+      user_id: USER,
+      provider: 'openai-compat',
+      model: 'gpt-image-2',
+      status: 'completed',
+      request_payload: { prompt: 'kept for reconciliation' },
+      submitted_at: NOW - 90 * DAY,
+      completed_at: NOW - 89 * DAY,
+    })
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(await generationIds()).toEqual(['g-conv', 'g-task'])
+
+    // 用户有进行中的任务：请求里可能正拿着旧图当参考，这一轮整个跳过。
+    await seedMedia('m-busy')
+    await seedGeneration('g-busy', { createdAt: NOW - 90 * DAY, outputs: ['m-busy'] })
+    await insertTestTasks(db, {
+      id: 'running-task',
+      user_id: USER,
+      provider: 'openai-compat',
+      model: 'gpt-image-2',
+      status: 'queued',
+      request_payload: { prompt: 'reusing m-busy' },
+      submitted_at: NOW,
+    })
+    resetMediaRetentionStateForTesting()
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(await generationIds()).toEqual(['g-busy', 'g-conv', 'g-task'])
+    expect(await mediaIds()).toEqual(['m-busy', 'm-conv', 'm-task'])
+  })
+
+  it('keeps generated videos and video media out of retention', async () => {
+    await seedMedia('m-video', { contentType: 'video/mp4' })
+    await seedMedia('m-orphan-video', { contentType: 'video/mp4' })
+    await seedGeneration('g-video', { createdAt: NOW - 90 * DAY, outputs: ['m-video'] })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await generationIds()).toEqual(['g-video'])
+    expect(await mediaIds()).toEqual(['m-orphan-video', 'm-video'])
+  })
+
+  it('keeps an input still used by a newer generation while retiring the old record', async () => {
+    await seedMedia('m-shared-input')
+    await seedMedia('m-old-output')
+    await seedMedia('m-new-output')
+    await seedGeneration('g-old', {
+      createdAt: NOW - 40 * DAY,
+      outputs: ['m-old-output'],
+      inputs: ['m-shared-input'],
+    })
+    await seedGeneration('g-new', {
+      createdAt: NOW - 2 * DAY,
+      outputs: ['m-new-output'],
+      inputs: ['m-shared-input'],
+    })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await generationIds()).toEqual(['g-new'])
+    expect(await mediaIds()).toEqual(['m-new-output', 'm-shared-input'])
+  })
+
+  it('dry-run counts what would go and changes nothing', async () => {
+    await seedMedia('m-old')
+    await seedMedia('m-orphan')
+    await seedGeneration('g-old', { createdAt: NOW - 31 * DAY, outputs: ['m-old'] })
+    await store.write('objects/retention-user/ghost/u1/original', new Uint8Array(50), 'image/png')
+    store.modifiedAt.set('objects/retention-user/ghost/u1/original', NOW - 3 * DAY)
+    const before = objectKeys()
+
+    const report = await runMediaRetention({ now: NOW, settings: DRY_RUN })
+
+    expect(report.mode).toBe('dry-run')
+    expect(report.generations).toMatchObject({ eligible: 1, removed: 0 })
+    expect(report.media).toMatchObject({ eligible: 2, removed: 0, bytes: 2200 })
+    expect(report.storage).toMatchObject({ scanned: true, objects: 1, bytes: 50, removed: 0 })
+    expect(await generationIds()).toEqual(['g-old'])
+    expect(await mediaIds()).toEqual(['m-old', 'm-orphan'])
+    expect(objectKeys()).toEqual(before)
+  })
+
+  it('dry-run counts an image shared by several expiring records once, like enforcement frees it', async () => {
+    for (const id of ['m-shared', 'm-a', 'm-b']) await seedMedia(id)
+    await seedGeneration('g-a', {
+      createdAt: NOW - 40 * DAY,
+      outputs: ['m-a'],
+      inputs: ['m-shared'],
+    })
+    await seedGeneration('g-b', {
+      createdAt: NOW - 39 * DAY,
+      outputs: ['m-b'],
+      inputs: ['m-shared'],
+    })
+
+    const dry = await runMediaRetention({ now: NOW, settings: DRY_RUN })
+    expect(dry.media).toMatchObject({ eligible: 3, bytes: 3300 })
+
+    resetMediaRetentionStateForTesting()
+    const real = await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(real.media).toMatchObject({ removed: 3, bytes: 3300 })
+    expect(await mediaIds()).toEqual([])
+  })
+
+  it('reclaims works the user deleted more than a day ago, regardless of age', async () => {
+    await seedMedia('m-deleted')
+    await seedMedia('m-just-deleted')
+    await seedGeneration('g-deleted', {
+      createdAt: NOW - 3 * DAY,
+      deletedAt: NOW - 2 * DAY,
+      outputs: ['m-deleted'],
+    })
+    await seedGeneration('g-just-deleted', {
+      createdAt: NOW - 3 * DAY,
+      deletedAt: NOW - 60 * 60 * 1000,
+      outputs: ['m-just-deleted'],
+    })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await generationIds()).toEqual(['g-just-deleted'])
+    expect(await mediaIds()).toEqual(['m-just-deleted'])
+  })
+
+  it('reclaims a single deleted output of a live work and frees its quota', async () => {
+    await seedMedia('m-keep')
+    await seedMedia('m-drop')
+    await seedGeneration('g-live', { createdAt: NOW - 3 * DAY, outputs: ['m-keep', 'm-drop'] })
+    await db
+      .update(schema.generation_images)
+      .set({ deleted_at: NOW - 2 * DAY })
+      .where(eq(schema.generation_images.media_id, 'm-drop'))
+    expect(await usage()).toBe(2200)
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(report.deletedOutputs.removed).toBe(1)
+    expect(await generationIds()).toEqual(['g-live'])
+    expect(await mediaIds()).toEqual(['m-keep'])
+    expect(await usage()).toBe(1100)
+  })
+
+  it('deletes idle unreferenced media but not fresh uploads or canvas-held ones', async () => {
+    await seedMedia('m-idle')
+    await seedMedia('m-fresh-upload', { updatedAt: NOW - 60 * 60 * 1000 })
+    await seedMedia('m-in-doc')
+    await db.insert(schema.canvas_projects).values({
+      id: 'canvas-2',
+      user_id: USER,
+      name: 'canvas',
+      revision: 1,
+      document: { elements: [{ type: 'image', mediaId: 'm-in-doc' }] } as never,
+      element_count: 1,
+      receipts: [],
+      created_at: NOW,
+      updated_at: NOW,
+    })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await mediaIds()).toEqual(['m-fresh-upload', 'm-in-doc'])
+  })
+
+  it('removes storage left behind under live users only after the grace period', async () => {
+    await seedMedia('m-live')
+    await createUser('other-user')
+    const old = NOW - 3 * DAY
+    const put = async (key: string, at: number) => {
+      await store.write(key, new Uint8Array(10), 'image/png')
+      store.modifiedAt.set(key, at)
+    }
+    await put('objects/retention-user/ghost/u1/original', old)
+    await put('objects/retention-user/ghost-new/u1/original', NOW - 60 * 1000)
+    await put('objects/retention-user/m-live/stale-upload/original', old)
+    await put('objects/gone-user/ghost/u1/original', old)
+    await put('staging/retention-user/stray', old)
+    await put('staging/retention-user/m-live', old)
+    await db
+      .update(schema.media_objects)
+      .set({ staging_key: 'staging/retention-user/m-live' })
+      .where(eq(schema.media_objects.id, 'm-live'))
+    // m-live 自己的原图、预览没有修改时间（未知），也不能删。
+    await db
+      .update(schema.media_objects)
+      .set({ updated_at: NOW })
+      .where(eq(schema.media_objects.id, 'm-live'))
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(report.storage).toMatchObject({ scanned: true, objects: 3, removed: 3 })
+    expect(objectKeys()).toEqual([
+      'objects/gone-user/ghost/u1/original',
+      'objects/retention-user/ghost-new/u1/original',
+      'objects/retention-user/m-live/u1/original',
+      'objects/retention-user/m-live/u1/preview.webp',
+      'staging/retention-user/m-live',
+    ])
+  })
+
+  it('is idempotent and stops entirely when the retention window is 0', async () => {
+    await seedMedia('m-old')
+    await seedGeneration('g-old', { createdAt: NOW - 31 * DAY, outputs: ['m-old'] })
+    expect(
+      await runMediaRetention({ now: NOW, settings: { enforce: true, retentionDays: 0 } }),
+    ).toMatchObject({ mode: 'off', generations: { scanned: 0 } })
+    expect(await generationIds()).toEqual(['g-old'])
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+    resetMediaRetentionStateForTesting()
+    const again = await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(again.generations.removed + again.media.removed + again.storage.removed).toBe(0)
+    expect(await generationIds()).toEqual([])
+  })
+
+  it('rotates past protected records so they do not starve later ones', async () => {
+    for (const id of ['m-p1', 'm-p2', 'm-free']) await seedMedia(id)
+    await seedGeneration('g-p1', { createdAt: NOW - 50 * DAY, outputs: ['m-p1'] })
+    await seedGeneration('g-p2', { createdAt: NOW - 49 * DAY, outputs: ['m-p2'] })
+    await seedGeneration('g-free', { createdAt: NOW - 48 * DAY, outputs: ['m-free'] })
+    await reference('m-p1', 'asset', 'a1')
+    await reference('m-p2', 'asset', 'a2')
+    const settings = ENFORCE
+    const limits = { generations: 2 }
+    await runMediaRetention({ now: NOW, settings, limits })
+    expect(await generationIds()).toEqual(['g-free', 'g-p1', 'g-p2'])
+    await runMediaRetention({ now: NOW, settings, limits })
+    expect(await generationIds()).toEqual(['g-p1', 'g-p2'])
+  })
+})
