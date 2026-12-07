@@ -447,7 +447,9 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       err instanceof MaskedOutputArchiveError &&
       Boolean(maskedHooks?.isMaskedOutputError(err.cause))
     const terminalArchiveMediaError =
-      err instanceof MediaError && (err.status === 413 || err.status === 422)
+      Boolean(archivePayload) &&
+      err instanceof MediaError &&
+      (err.status === 413 || err.status === 422)
     if (archivePayload && !rejectedMaskedOutput && !terminalArchiveMediaError) {
       if (await stopExpiredArchive(err)) return
       await execution.requeueArchive(Date.now() + 60_000, archivePayload)
@@ -468,7 +470,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
           ? '云端存储空间已满，无法保存生成结果。请清理部分作品或素材后重试。'
           : err.message === 'media_too_large'
             ? '生成结果文件过大，超出云端单文件存储上限。'
-            : err.message
+            : '生成结果校验失败，无法保存到云端。'
         : err instanceof Error
           ? err.message
           : String(err)
@@ -545,6 +547,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
           errorType,
           attempt: attemptJustFailed,
           upstreamStatus: upstreamFailure.status,
+          ...(err instanceof MediaError ? { mediaErrorCode: err.message } : {}),
           err: message,
         },
         'task failed',
