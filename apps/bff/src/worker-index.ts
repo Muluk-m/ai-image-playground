@@ -234,8 +234,9 @@ log.info(
 let shuttingDown = false
 
 async function finalize(exitCode = 0): Promise<never> {
-  await closeDb()
+  // 先发完分析事件：生成结束事件要先查实扣积分，DB 关了就只能丢掉或缺字段。
   await shutdownAnalytics()
+  await closeDb()
   await shutdownTelemetry()
   log.flush()
   process.exit(exitCode)

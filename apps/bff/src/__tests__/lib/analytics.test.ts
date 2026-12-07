@@ -145,3 +145,31 @@ it('hands the browser its config only when enabled, with replay behind its own s
   setCapabilities({ 'analytics:product': true, 'analytics:session-replay': true })
   expect(analytics.analyticsClientConfig()?.sessionReplay).toBe(true)
 })
+
+it('drops already-queued events once the operator switch is turned off', async () => {
+  const { calls, fetch } = recordingFetch()
+  analytics._resetAnalyticsForTesting({ env: ENV, fetch })
+  setCapabilities({ 'analytics:product': true })
+  analytics.captureServerEvent({ event: 'user_logged_in', distinctId: 'u1', properties: {} })
+  expect(analytics._pendingAnalyticsEventsForTesting()).toHaveLength(1)
+
+  setCapabilities({ 'analytics:product': false })
+  await analytics.flushAnalytics()
+  expect(calls).toHaveLength(0)
+  expect(analytics._pendingAnalyticsEventsForTesting()).toHaveLength(0)
+})
+
+it('waits for in-progress captures before the final flush on shutdown', async () => {
+  const { calls, fetch } = recordingFetch()
+  analytics._resetAnalyticsForTesting({ env: ENV, fetch })
+  setCapabilities({ 'analytics:product': true })
+  analytics.trackAnalyticsWork(
+    (async () => {
+      await Bun.sleep(20)
+      analytics.captureServerEvent({ event: 'generation_completed', distinctId: 'u1' })
+    })(),
+  )
+  await analytics.shutdownAnalytics()
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.body.batch[0]?.event).toBe('generation_completed')
+})

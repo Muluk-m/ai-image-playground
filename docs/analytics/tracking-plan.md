@@ -112,7 +112,8 @@ Muvloom 的产品分析统一上报到 PostHog。本文是事件命名、属性�
 - 前端关闭 autocapture、热图、死点击、异常捕获、问卷、产品导览、Web 实验与功能开关，只发本目录里的事件。
 - 浏览器开了「请勿追踪」（DNT）或全局隐私控制（GPC）时不加载 SDK。
 - 地址类属性去掉查询参数（只留 `utm_*`、`ref`）和片段：登录回跳、邀请码、OAuth `code` 都可能在里面。
-- 会话录屏默认关；打开后输入框全部打码，`contenteditable`（提示词编辑器）文字打码，`img`/`video`/`canvas`/`picture` 整块遮住。
+- 会话录屏默认关；打开后页面上所有文字和输入框一律打码（含已发送的提示词与 Agent 对话），`img`/`video`/`canvas`/`picture` 整块遮住，只用来看交互路径。
+- 前端发送前清洗 URL：`$current_url`、`$referrer`、首访与会话入口 URL（含 `$set`/`$set_once` 里的）只保留 `utm_*` 与 `ref`，去掉 hash。
 - 隐私政策（`apps/web/src/i18n/locales/*/legal.json`）在打开 `analytics:product` 之前要补「产品分析」说明，见 PR 描述里的建议文案。
 
 ## 9. 指标口径（PostHog 看板）

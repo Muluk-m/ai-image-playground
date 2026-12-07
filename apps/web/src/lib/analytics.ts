@@ -30,8 +30,12 @@ const URL_PROPERTIES = [
   '$referrer',
   '$initial_current_url',
   '$initial_referrer',
-  '$prev_pageview_pathname',
+  '$session_entry_url',
+  '$session_entry_referrer',
 ] as const
+
+/** posthog-js 会把首访与会话入口 URL 放进这些嵌套对象，一样要清洗（OAuth 回跳的 code、邀请码等）。 */
+const NESTED_PROPERTY_BAGS = ['$set', '$set_once'] as const
 
 let client: PostHog | null = null
 let state: 'idle' | 'loading' | 'ready' | 'off' = 'idle'
@@ -56,11 +60,20 @@ export function privacySignalsOptOut(
 export function sanitizeCapturedProperties(
   properties: Record<string, unknown>,
 ): Record<string, unknown> {
+  const out = sanitizeUrlProperties(properties)
+  for (const bag of NESTED_PROPERTY_BAGS) {
+    const nested = out[bag]
+    if (nested && typeof nested === 'object' && !Array.isArray(nested))
+      out[bag] = sanitizeUrlProperties(nested as Record<string, unknown>)
+  }
+  return out
+}
+
+function sanitizeUrlProperties(properties: Record<string, unknown>): Record<string, unknown> {
   const out = { ...properties }
   for (const key of URL_PROPERTIES) {
     const value = out[key]
     if (typeof value !== 'string' || value === '$direct') continue
-    if (key === '$prev_pageview_pathname') continue
     out[key] = sanitizeAnalyticsUrl(value) ?? undefined
   }
   return out
@@ -96,8 +109,9 @@ export function posthogOptions(config: AnalyticsClientConfig): Partial<PostHogCo
     disable_session_recording: !config.sessionReplay,
     session_recording: {
       maskAllInputs: true,
-      // 提示词编辑器是 contenteditable，不是 input；用户的图、视频和画布整块遮住。
-      maskTextSelector: '[contenteditable], [data-ph-mask]',
+      // 页面上所有文字一律打码：已发送的提示词、Agent 对话、项目名都是用户内容，逐个标注必有遗漏。
+      // 录屏只用来看交互路径与卡点，不需要看清文字；用户的图、视频和画布整块遮住。
+      maskTextSelector: '*',
       blockSelector: 'img, video, canvas, picture, [data-ph-block]',
     },
     before_send: (event) => {

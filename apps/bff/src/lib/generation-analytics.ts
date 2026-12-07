@@ -4,7 +4,7 @@ import type {
   TaskSubmissionContext,
   TasksCancelledEvent,
 } from '../modules/execution'
-import { analyticsEnabled, captureServerEvent } from './analytics'
+import { analyticsEnabled, captureServerEvent, trackAnalyticsWork } from './analytics'
 import { loadMeteringPort } from './billing-ports'
 
 /**
@@ -92,31 +92,33 @@ export function captureGenerationFinished(event: TaskFinishedEvent): void {
     })
     return
   }
-  void (async () => {
-    const credits = await chargedCredits(event)
-    captureServerEvent(
-      event.status === 'completed'
-        ? {
-            event: 'generation_completed',
-            distinctId: userId,
-            timestamp: event.completedAt,
-            dedupeKey: event.taskId,
-            properties: { ...base, output_count: outputCount(event), credits_charged: credits },
-          }
-        : {
-            event: 'generation_failed',
-            distinctId: userId,
-            timestamp: event.completedAt,
-            dedupeKey: event.taskId,
-            properties: {
-              ...base,
-              error_type: event.errorType ?? 'unknown',
-              upstream_status: event.upstreamStatus ?? null,
-              credits_charged: credits,
+  trackAnalyticsWork(
+    (async () => {
+      const credits = await chargedCredits(event)
+      captureServerEvent(
+        event.status === 'completed'
+          ? {
+              event: 'generation_completed',
+              distinctId: userId,
+              timestamp: event.completedAt,
+              dedupeKey: event.taskId,
+              properties: { ...base, output_count: outputCount(event), credits_charged: credits },
+            }
+          : {
+              event: 'generation_failed',
+              distinctId: userId,
+              timestamp: event.completedAt,
+              dedupeKey: event.taskId,
+              properties: {
+                ...base,
+                error_type: event.errorType ?? 'unknown',
+                upstream_status: event.upstreamStatus ?? null,
+                credits_charged: credits,
+              },
             },
-          },
-    )
-  })()
+      )
+    })(),
+  )
 }
 
 export function captureGenerationsCancelled(event: TasksCancelledEvent): void {

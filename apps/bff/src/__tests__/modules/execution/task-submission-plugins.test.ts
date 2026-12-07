@@ -204,4 +204,45 @@ describe('TaskSubmissionPlugin fail-closed guards & transaction atomicity', () =
       .where(eq(schema.task_payloads.task_id, created.taskId))
     expect(persisted?.prompt.prompt).toBe('hello (transformed)')
   })
+
+  it('runs afterTaskCommitted once after commit, never on rollback or inside a caller-owned transaction', async () => {
+    const committed: string[] = []
+    let failCreate = false
+    registerTaskSubmissionPlugin({
+      id: 'commit-trace',
+      async afterTaskCreated() {
+        if (failCreate) throw new Error('rollback after create')
+      },
+      afterTaskCommitted(ctx) {
+        committed.push(ctx.taskId)
+      },
+    })
+    const request = (prompt: string) => ({
+      entry: 'web-direct' as const,
+      provider: 'openai-compat' as const,
+      model: 'gpt-image-2.5-flare',
+      userId: null,
+      request: { prompt },
+    })
+
+    const created = await createQueueTask(request('commit me'))
+    expect(created.kind).toBe('created')
+    if (created.kind !== 'created') return
+    expect(committed).toEqual([created.taskId])
+    const [row] = await db
+      .select({ id: schema.tasks.id })
+      .from(schema.tasks)
+      .where(eq(schema.tasks.id, created.taskId))
+    expect(row?.id).toBe(created.taskId)
+
+    failCreate = true
+    await expect(createQueueTask(request('rolled back'))).rejects.toThrow('rollback after create')
+    expect(committed).toEqual([created.taskId])
+    failCreate = false
+
+    // 调用方自带事务时由调用方负责提交后的事，这里不触发。
+    const inTx = await db.transaction((tx) => createQueueTask({ ...request('caller tx'), tx }))
+    expect(inTx.kind).toBe('created')
+    expect(committed).toEqual([created.taskId])
+  })
 })

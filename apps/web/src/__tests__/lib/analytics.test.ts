@@ -116,6 +116,24 @@ describe('sanitizeCapturedProperties', () => {
       other: 'kept',
     })
   })
+  it('also cleans first-touch and session-entry URLs nested in $set / $set_once', () => {
+    const out = sanitizeCapturedProperties({
+      $session_entry_url: 'https://muvloom.online/oauth/callback?code=abc&state=1',
+      $set: { $current_url: 'https://muvloom.online/?invite=XYZ' },
+      $set_once: {
+        $initial_current_url: 'https://muvloom.online/?invite=XYZ&ref=x',
+        $initial_referrer: '$direct',
+      },
+    })
+    expect(out).toEqual({
+      $session_entry_url: 'https://muvloom.online/oauth/callback',
+      $set: { $current_url: 'https://muvloom.online/' },
+      $set_once: {
+        $initial_current_url: 'https://muvloom.online/?ref=x',
+        $initial_referrer: '$direct',
+      },
+    })
+  })
 })
 
 describe('privacySignalsOptOut', () => {

@@ -202,10 +202,15 @@ async function sendBatch(current: AnalyticsSettings, batch: QueuedEvent[]): Prom
 /** 把队列里的事件发出去；同一时刻只有一个批次在路上。 */
 export async function flushAnalytics(): Promise<void> {
   if (inFlight) return inFlight
-  const current = currentSettings()
-  if (!current || queue.length === 0) return
+  if (queue.length === 0) return
   inFlight = (async () => {
     while (queue.length > 0) {
+      // 每批发送前重查开关：运营在 Admin 关掉 analytics:product 后，已入队的事件也立即丢弃。
+      const current = currentSettings()
+      if (!current || !isCapabilityEnabled('analytics:product')) {
+        queue = []
+        return
+      }
       const batch = queue.splice(0, BATCH_SIZE)
       await sendBatch(current, batch)
     }
@@ -215,11 +220,24 @@ export async function flushAnalytics(): Promise<void> {
   return inFlight
 }
 
-/** 进程退出前尽量发掉剩下的事件，最多等 3 秒。 */
+const pendingWork = new Set<Promise<unknown>>()
+
+/** 登记还没入队的异步上报（例如先查实扣积分再上报），退出前一起等。 */
+export function trackAnalyticsWork(work: Promise<unknown>): void {
+  const settled = work.catch(() => {})
+  pendingWork.add(settled)
+  void settled.finally(() => pendingWork.delete(settled))
+}
+
+/** 进程退出前尽量发掉剩下的事件，最多等 3 秒；须在关闭数据库之前调用。 */
 export async function shutdownAnalytics(): Promise<void> {
   if (timer) clearInterval(timer)
   timer = undefined
-  await Promise.race([flushAnalytics().catch(() => {}), Bun.sleep(3_000)])
+  const drain = (async () => {
+    await Promise.all([...pendingWork])
+    await flushAnalytics()
+  })().catch(() => {})
+  await Promise.race([drain, Bun.sleep(3_000)])
 }
 
 export function _resetAnalyticsForTesting(options?: {
@@ -230,6 +248,7 @@ export function _resetAnalyticsForTesting(options?: {
   timer = undefined
   queue = []
   inFlight = null
+  pendingWork.clear()
   lastWarnAt = 0
   droppedSinceWarn = 0
   settings = options?.env ? readAnalyticsSettings(options.env) : undefined
