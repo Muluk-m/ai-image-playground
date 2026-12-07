@@ -609,7 +609,7 @@ async function publishMedia(
     // 写入成功即可读（R2/S3 写后读强一致），不再逐个 HEAD 回读核对，省一次往返。
     for (const result of written) if (result.status === 'rejected') throw result.reason
     mark('publish')
-    return await database.transaction(async (tx) => {
+    const summary = await database.transaction(async (tx) => {
       await lockMediaOwner(tx, userId)
       const [current] = await tx
         .select()
@@ -640,9 +640,11 @@ async function publishMedia(
         })
         .where(eq(media.id, id))
         .returning()
-      published = true
       return mediaSummary(ready!)
     })
+    // 只有事务真正提交成功后才标记 published，避免 COMMIT 阶段失败回滚时误删重试所需的 staging 对象。
+    published = true
+    return summary
   } catch (error) {
     if (error instanceof MediaError || error instanceof ReservationChanged) throw error
     throw new MediaError(503, 'media_storage_unavailable')

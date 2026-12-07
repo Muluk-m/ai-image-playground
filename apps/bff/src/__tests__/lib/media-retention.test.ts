@@ -483,13 +483,14 @@ describe('media retention (#440)', () => {
 
     const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
 
-    expect(report.storage).toMatchObject({ scanned: true, objects: 5, removed: 5 })
+    expect(report.storage).toMatchObject({ scanned: true, objects: 4, removed: 4 })
     expect(objectKeys()).toEqual([
       'objects/gone-user/ghost/u1/original',
       'objects/retention-user/ghost-new/u1/original',
       'objects/retention-user/m-live/u1/original',
       'objects/retention-user/m-live/u1/preview.webp',
       'staging/retention-user/m-pending-active',
+      'staging/retention-user/m-pending-expired',
     ])
   })
 

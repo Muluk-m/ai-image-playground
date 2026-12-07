@@ -698,11 +698,9 @@ async function sweepStorageOrphans(
       .where(inArray(media.id, mediaIds.slice(index, index + 500))))
       rowsById.set(row.id, row)
   }
-  // 仅保护仍可能被 confirm 读取的活跃 pending 预留；已 ready 或过期未确认的 staging 应回收。
-  const activeStagingKey = and(
-    eq(media.status, 'pending'),
-    or(eq(media.attachment_managed, true), gt(media.expires_at, now)),
-  )
+  // 保护所有 pending 预留（避免与 reserveMedia 续租复用 staging_key 产生无锁竞态）；
+  // 已 ready 或已删除账本行的历史 staging 残留可安全回收。
+  const activeStagingKey = eq(media.status, 'pending')
   const stagingKeys = new Set<string>()
   const stagingOwners = [...new Set(staging.map((entry) => entry.key.split('/')[1] ?? ''))].filter(
     (id) => alive.has(id),
