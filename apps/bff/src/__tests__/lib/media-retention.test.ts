@@ -346,6 +346,28 @@ describe('media retention (#440)', () => {
     expect(objectKeys()).toEqual(before)
   })
 
+  it('dry-run counts an image shared by several expiring records once, like enforcement frees it', async () => {
+    for (const id of ['m-shared', 'm-a', 'm-b']) await seedMedia(id)
+    await seedGeneration('g-a', {
+      createdAt: NOW - 40 * DAY,
+      outputs: ['m-a'],
+      inputs: ['m-shared'],
+    })
+    await seedGeneration('g-b', {
+      createdAt: NOW - 39 * DAY,
+      outputs: ['m-b'],
+      inputs: ['m-shared'],
+    })
+
+    const dry = await runMediaRetention({ now: NOW, settings: DRY_RUN })
+    expect(dry.media).toMatchObject({ eligible: 3, bytes: 3300 })
+
+    resetMediaRetentionStateForTesting()
+    const real = await runMediaRetention({ now: NOW, settings: ENFORCE })
+    expect(real.media).toMatchObject({ removed: 3, bytes: 3300 })
+    expect(await mediaIds()).toEqual([])
+  })
+
   it('reclaims works the user deleted more than a day ago, regardless of age', async () => {
     await seedMedia('m-deleted')
     await seedMedia('m-just-deleted')

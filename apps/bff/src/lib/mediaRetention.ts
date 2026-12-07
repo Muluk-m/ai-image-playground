@@ -195,21 +195,25 @@ async function mediaUnreferenced(tx: BffTransaction | typeof db, mediaId: string
   return rows[0]?.free === true
 }
 
-/** 删一条生成记录之后哪些图会变成无主（只被这一条记录用着）。 */
+/** 这批生成记录都删掉之后，这张图是否不再被任何引用或生成记录图片用着。 */
 async function mediaOnlyHeldBy(
   tx: BffTransaction | typeof db,
   mediaId: string,
-  generationId: string,
+  generationIds: readonly string[],
 ): Promise<boolean> {
+  const ids = sql.join(
+    generationIds.map((id) => sql`${id}`),
+    sql`, `,
+  )
   const rows = (await tx.execute(sql`
     SELECT NOT EXISTS (
         SELECT 1 FROM media_references r
         WHERE r.media_id = ${mediaId}
-          AND NOT (r.owner_kind = 'generation' AND r.owner_id = ${generationId})
+          AND NOT (r.owner_kind = 'generation' AND r.owner_id IN (${ids}))
       )
       AND NOT EXISTS (
         SELECT 1 FROM generation_images i
-        WHERE i.media_id = ${mediaId} AND i.generation_id <> ${generationId}
+        WHERE i.media_id = ${mediaId} AND i.generation_id NOT IN (${ids})
       ) AS only
   `)) as unknown as Array<{ only: boolean }>
   return rows[0]?.only === true
@@ -325,6 +329,8 @@ async function sweepGenerations(
   const last = candidates.at(-1)
   cursors.generations =
     candidates.length < limit || !last ? undefined : { at: last.createdAt, id: last.id }
+  // dry-run：同一张图可能被这一批里好几条记录共用，等整批都「删掉」后再算哪些图会变成无主。
+  const planned: Array<{ id: string; userId: string; mediaIds: string[] }> = []
   for (const candidate of candidates) {
     if (signal?.aborted) return
     report.generations.scanned += 1
@@ -337,8 +343,7 @@ async function sweepGenerations(
       if (outcome.kind === 'gone') continue
       report.generations.eligible += 1
       if (outcome.kind === 'planned') {
-        report.media.eligible += outcome.freeable.length
-        report.media.bytes += await reservedBytes(outcome.freeable)
+        planned.push({ id: candidate.id, userId: candidate.userId, mediaIds: outcome.mediaIds })
         continue
       }
       report.generations.removed += 1
@@ -366,12 +371,27 @@ async function sweepGenerations(
       )
     }
   }
+  if (!planned.length) return
+  const plannedIds = planned.map((one) => one.id)
+  const owners = new Map<string, string>()
+  for (const one of planned) for (const mediaId of one.mediaIds) owners.set(mediaId, one.userId)
+  const freeable: string[] = []
+  for (const [mediaId, userId] of owners) {
+    if (signal?.aborted) return
+    if (
+      (await mediaOnlyHeldBy(db, mediaId, plannedIds)) &&
+      !(await mediaHeldOutsideGenerations(db, userId, mediaId))
+    )
+      freeable.push(mediaId)
+  }
+  report.media.eligible += freeable.length
+  report.media.bytes += await reservedBytes(freeable)
 }
 
 type RetireOutcome =
   | { kind: 'gone' }
   | { kind: 'protected' }
-  | { kind: 'planned'; freeable: string[] }
+  | { kind: 'planned'; mediaIds: string[] }
   | { kind: 'deleted'; mediaIds: string[] }
 
 async function retireGeneration(
@@ -401,16 +421,7 @@ async function retireGeneration(
       if (image.role !== 'output') continue
       if (await mediaHeldOutsideGenerations(tx, userId, image.mediaId)) return { kind: 'protected' }
     }
-    const mediaIds = [...new Set(images.map((image) => image.mediaId))]
-    const freeable: string[] = []
-    for (const mediaId of mediaIds) {
-      if (
-        (await mediaOnlyHeldBy(tx, mediaId, id)) &&
-        !(await mediaHeldOutsideGenerations(tx, userId, mediaId))
-      )
-        freeable.push(mediaId)
-    }
-    return { kind: 'planned', freeable }
+    return { kind: 'planned', mediaIds: [...new Set(images.map((image) => image.mediaId))] }
   }
   if (!settings.enforce) return plan(db)
   return db.transaction(async (tx) => {
@@ -484,7 +495,7 @@ async function sweepDeletedOutputs(
       if (!settings.enforce) {
         if (await mediaHeldOutsideGenerations(db, candidate.userId, candidate.mediaId)) continue
         report.deletedOutputs.eligible += 1
-        if (await mediaOnlyHeldBy(db, candidate.mediaId, candidate.generationId)) {
+        if (await mediaOnlyHeldBy(db, candidate.mediaId, [candidate.generationId])) {
           const [{ count } = { count: 0 }] = await db
             .select({ count: sql<number>`count(*)::int` })
             .from(gi)
