@@ -58,14 +58,28 @@ function outputCount(event: TaskFinishedEvent): number {
   return event.media?.filter((link) => link.role === 'output').length ?? 0
 }
 
+/**
+ * 查账最多等这么久，超时按 `credits_charged: null` 照常上报。保证事件总能在退出窗口
+ * （`shutdownAnalytics` 的 5 秒）内入队发出，而不是卡在慢查询上被进程退出丢掉。
+ */
+export const CREDIT_LOOKUP_TIMEOUT_MS = 2_000
+
+async function lookupChargedCredits(event: TaskFinishedEvent): Promise<number | null> {
+  const metering = await loadMeteringPort()
+  const credits = await metering.taskCredits({ taskIds: [event.taskId] })
+  return credits[event.taskId] ?? null
+}
+
 async function chargedCredits(event: TaskFinishedEvent): Promise<number | null> {
   if (event.meteringMode === 'none') return 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), CREDIT_LOOKUP_TIMEOUT_MS)
+  })
   try {
-    const metering = await loadMeteringPort()
-    const credits = await metering.taskCredits({ taskIds: [event.taskId] })
-    return credits[event.taskId] ?? null
-  } catch {
-    return null
+    return await Promise.race([lookupChargedCredits(event).catch(() => null), timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 

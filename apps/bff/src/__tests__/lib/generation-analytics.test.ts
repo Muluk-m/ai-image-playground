@@ -7,10 +7,14 @@ process.env.UPSTREAM_API_KEY = 'fixture-key'
 process.env.OPERATOR_CONFIG_FILE = ''
 process.env.LOG_LEVEL = 'silent'
 
+let meteringHangs = false
+
 mock.module('../../lib/billing-ports', () => ({
   loadMeteringPort: async () => ({
-    taskCredits: async ({ taskIds }: { taskIds: readonly string[] }) =>
-      Object.fromEntries(taskIds.map((id) => [id, 42])),
+    taskCredits: async ({ taskIds }: { taskIds: readonly string[] }) => {
+      if (meteringHangs) await new Promise(() => {})
+      return Object.fromEntries(taskIds.map((id) => [id, 42]))
+    },
   }),
 }))
 
@@ -38,6 +42,7 @@ function enable() {
 }
 
 afterEach(() => {
+  meteringHangs = false
   config.operator = operator
   analytics._resetAnalyticsForTesting()
 })
@@ -117,4 +122,16 @@ it('emits nothing while analytics is off', async () => {
   await Bun.sleep(5)
   await analytics.flushAnalytics()
   expect(batches).toHaveLength(0)
+})
+
+it('still delivers the completion within the shutdown window when the credit lookup hangs', async () => {
+  const batches = enable()
+  meteringHangs = true
+  generation.captureGenerationFinished({ ...finished, status: 'completed' })
+  const started = Date.now()
+  await analytics.shutdownAnalytics()
+  expect(Date.now() - started).toBeLessThan(generation.CREDIT_LOOKUP_TIMEOUT_MS + 1_000)
+  const [event] = batches.flat()
+  expect(event?.event).toBe('generation_completed')
+  expect(event?.properties.credits_charged).toBeNull()
 })

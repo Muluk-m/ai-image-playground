@@ -229,7 +229,10 @@ export function trackAnalyticsWork(work: Promise<unknown>): void {
   void settled.finally(() => pendingWork.delete(settled))
 }
 
-/** 进程退出前尽量发掉剩下的事件，最多等 3 秒；须在关闭数据库之前调用。 */
+/**
+ * 进程退出前尽量发掉剩下的事件，最多等 5 秒；须在关闭数据库之前调用。
+ * 进行中的上报自带超时（查账最多 2 秒），所以正常情况下都能在窗口内入队并发出。
+ */
 export async function shutdownAnalytics(): Promise<void> {
   if (timer) clearInterval(timer)
   timer = undefined
@@ -237,7 +240,7 @@ export async function shutdownAnalytics(): Promise<void> {
     await Promise.all([...pendingWork])
     await flushAnalytics()
   })().catch(() => {})
-  await Promise.race([drain, Bun.sleep(3_000)])
+  await Promise.race([drain, Bun.sleep(5_000)])
 }
 
 export function _resetAnalyticsForTesting(options?: {
