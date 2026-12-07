@@ -449,7 +449,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const terminalArchiveMediaError =
       Boolean(archivePayload) &&
       err instanceof MediaError &&
-      (err.status === 413 || err.status === 422)
+      (err.message === 'media_quota_exceeded' || err.status === 422)
     if (archivePayload && !rejectedMaskedOutput && !terminalArchiveMediaError) {
       if (await stopExpiredArchive(err)) return
       await execution.requeueArchive(Date.now() + 60_000, archivePayload)
@@ -468,9 +468,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       : terminalArchiveMediaError
         ? err.message === 'media_quota_exceeded'
           ? '云端存储空间已满，无法保存生成结果。请清理部分作品或素材后重试。'
-          : err.message === 'media_too_large'
-            ? '生成结果文件过大，超出云端单文件存储上限。'
-            : '生成结果校验失败，无法保存到云端。'
+          : '生成结果校验失败，无法保存到云端。'
         : err instanceof Error
           ? err.message
           : String(err)
