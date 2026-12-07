@@ -129,7 +129,7 @@ describe('sanitizeCapturedProperties', () => {
       $session_entry_url: 'https://muvloom.online/oauth/callback',
       $set: { $current_url: 'https://muvloom.online/' },
       $set_once: {
-        $initial_current_url: 'https://muvloom.online/?ref=x',
+        $initial_current_url: 'https://muvloom.online/',
         $initial_referrer: '$direct',
       },
     })

@@ -129,14 +129,16 @@ export function parseAnalyticsClientConfig(input: unknown): AnalyticsClientConfi
   }
 }
 
-/** 上报地址时只保留这些查询参数（投放归因用），其余一律丢掉：登录回跳、邀请码、OAuth code 都可能在里面。 */
+/**
+ * 上报地址时只保留这些查询参数（投放归因用），其余一律丢掉：登录回跳、邀请码、OAuth code 都可能在里面。
+ * 不留 `ref`：站内 `?ref=` 是邀请码，能用来绑定推荐关系；是否带邀请由服务端 `has_referral` 表达。
+ */
 const KEPT_QUERY_PARAMS = new Set([
   'utm_source',
   'utm_medium',
   'utm_campaign',
   'utm_term',
   'utm_content',
-  'ref',
 ])
 
 /** 去掉地址里的片段和非归因查询参数；解析不了的值原样丢弃成 null。 */

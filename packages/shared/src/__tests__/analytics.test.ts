@@ -64,7 +64,7 @@ describe('sanitizeAnalyticsUrl', () => {
       sanitizeAnalyticsUrl(
         'https://muvloom.online/p/abc?code=oauth-secret&utm_source=x&ref=friend&login=1#token',
       ),
-    ).toBe('https://muvloom.online/p/abc?utm_source=x&ref=friend')
+    ).toBe('https://muvloom.online/p/abc?utm_source=x')
     expect(sanitizeAnalyticsUrl('https://muvloom.online/image')).toBe(
       'https://muvloom.online/image',
     )
