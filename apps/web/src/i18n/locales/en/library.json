@@ -209,6 +209,7 @@
     "untitled": "Work",
     "empty": "No works yet",
     "noMatch": "No matching works",
-    "retry": "Reload"
+    "retry": "Reload",
+    "retentionHint": "Generation history is kept for {{days}} days. Images saved to assets or used in a canvas or chat are kept permanently."
   }
 }

@@ -28,7 +28,10 @@ import { useImagePreview } from '../../../hooks/useImagePreview'
 import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
-import { isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
+import {
+  getGenerationRetentionDays,
+  isClientCapabilityEnabled,
+} from '../../../lib/clientCapabilities'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
@@ -88,7 +91,10 @@ function matchesSearch(task: TaskRecord, query: string): boolean {
 export default function WorksTab({ search }: { search: string }) {
   const { t } = useTranslation('library')
   const userId = useAuth().user?.id
-  const cloud = useCloudGenerations(Boolean(userId) && isClientCapabilityEnabled('accounts:sync'))
+  const synced = Boolean(userId) && isClientCapabilityEnabled('accounts:sync')
+  const cloud = useCloudGenerations(synced)
+  // 只在服务端真正回收时提示；dry-run 或停用时不给天数，也就不提示。
+  const retentionDays = synced ? getGenerationRetentionDays() : undefined
   const tasks = useHistoryTasks()
   const rows = useStore((s) => s.platformGenerations)
   const historyReady = useSyncExternalStore(subscribeHistoryReady, isHistoryReady, () => false)
@@ -153,6 +159,11 @@ export default function WorksTab({ search }: { search: string }) {
           </Button>
         )}
       </div>
+      {retentionDays ? (
+        <p className="-mt-2 mb-4 text-xs text-muted-foreground">
+          {t('works.retentionHint', { days: retentionDays })}
+        </p>
+      ) : null}
       {loading ? (
         <WorksSkeleton />
       ) : visible.length > 0 ? (

@@ -33,6 +33,7 @@ function parseManifest(input: unknown): ClientCapabilityManifest | null {
 let currentManifest = disabledManifest()
 let attachmentLimits: AttachmentLimits | undefined
 let mediaLimits: MediaLimits | undefined
+let generationRetentionDays: number | undefined
 let directSubmitExactMedia = false
 const CAPABILITY_RETRY_DELAYS_MS = [5000, 10_000]
 const CAPABILITY_DEADLINE_MS = 30_000
@@ -45,6 +46,7 @@ export async function bootstrapClientCapabilities(
   currentManifest = disabledManifest()
   attachmentLimits = undefined
   mediaLimits = undefined
+  generationRetentionDays = undefined
   directSubmitExactMedia = false
   if (!bffEnabled) return currentManifest
 
@@ -91,6 +93,16 @@ export async function bootstrapClientCapabilities(
         )
       )
         mediaLimits = { imageBytes: limits.imageBytes, imagePixels: limits.imagePixels }
+    }
+    if (
+      result?.parsed?.['accounts:sync'] &&
+      typeof body === 'object' &&
+      body !== null &&
+      'generationRetentionDays' in body
+    ) {
+      const days = (body as { generationRetentionDays?: unknown }).generationRetentionDays
+      if (typeof days === 'number' && Number.isSafeInteger(days) && days > 0)
+        generationRetentionDays = days
     }
     if (
       typeof body === 'object' &&
@@ -198,6 +210,11 @@ export function isClientCapabilityEnabled(key: CapabilityKey): boolean {
 /** 普通云媒体单张上限（服务端 `sync:asset-image-bytes`）；服务端没有给就是 undefined。 */
 export function getMediaLimits(): Readonly<MediaLimits> | undefined {
   return mediaLimits
+}
+
+/** 服务端真正回收生成记录时的保留天数；dry-run、停用或旧服务端都是 undefined。 */
+export function getGenerationRetentionDays(): number | undefined {
+  return generationRetentionDays
 }
 
 export function getAttachmentLimits(): Readonly<AttachmentLimits> | undefined {

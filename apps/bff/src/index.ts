@@ -13,6 +13,7 @@ import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { startHttpServer } from './lib/httpServer'
 import { log } from './lib/logger'
 import { purgeOldTasks, purgeOrphanedAssetObjects } from './lib/maintenance'
+import { runMediaRetention } from './lib/mediaRetention'
 import { stopManualReachabilityChecks } from './lib/network-reachability'
 import {
   refreshOperatorConfig,
@@ -175,6 +176,13 @@ const stopMaintenance = startPeriodicSteps(
                   'reclaimed unreferenced synced asset media',
                 )
               }
+            },
+          },
+          {
+            // 生成记录保留期与孤儿媒体回收（#440）；`sync:media-retention` 关着时只统计（dry-run）。
+            event: 'periodic.media_retention_failed',
+            run: async (signal: AbortSignal) => {
+              await runMediaRetention({ signal })
             },
           },
           {
