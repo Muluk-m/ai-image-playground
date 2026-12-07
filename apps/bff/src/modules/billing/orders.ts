@@ -11,6 +11,7 @@ import {
 import type { BillingPeriodMonths, PurchaseOrder } from '@image-playground/shared'
 import { and, desc, eq, gt, sql } from 'drizzle-orm'
 import { db, schema as publicSchema } from '../../db/client'
+import { notifyUserEvent } from '../../lib/user-events'
 import { hasCreditAccount } from './accounts'
 import { addCalendarMonths, effectivePrice } from './calculations'
 import { grantSubscriptionInTransaction } from './commerce'
@@ -300,7 +301,7 @@ export async function confirmOrder(
   receipt: import('@image-playground/shared').OrderConfirmation,
   operatorId: string,
 ) {
-  const row = await db.transaction(async (tx) => {
+  const { row, changed } = await db.transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(purchaseOrders)
@@ -355,7 +356,7 @@ export async function confirmOrder(
         order.receipt_account !== normalized.receiving_account
       )
         throw new OrderError('receipt_conflict')
-      return order
+      return { row: order, changed: false }
     }
     if (normalized.received_at < order.created_at - 60_000)
       throw new OrderError('invalid_receipt', 400)
@@ -449,8 +450,15 @@ export async function confirmOrder(
       .where(eq(purchaseOrders.id, id))
       .returning()
     if (!completed) throw new Error('order_missing')
-    return completed
+    return { row: completed, changed: true }
   })
+  if (changed) {
+    await notifyUserEvent(db, row.user_id, {
+      type: 'billing_changed',
+      reason: 'order_completed',
+      orderId: row.id,
+    })
+  }
   return presentOrder(row)
 }
 
@@ -578,7 +586,7 @@ export async function reviewOrder(
   if (action === 'reject' && !rejectionMessage.trim())
     throw new OrderError('rejection_message_required', 400)
   if (!note.trim()) throw new OrderError('reason_required', 400)
-  await db.transaction(async (tx) => {
+  const notified = await db.transaction(async (tx) => {
     const [order] = await tx
       .select()
       .from(purchaseOrders)
@@ -612,6 +620,14 @@ export async function reviewOrder(
       details: { note: note.trim() },
       created_at: now,
     })
+    return { userId: order.user_id, orderId: order.id }
   })
+  if (action !== 'note') {
+    await notifyUserEvent(db, notified.userId, {
+      type: 'billing_changed',
+      reason: 'order_updated',
+      orderId: notified.orderId,
+    })
+  }
   return adminOrder(id)
 }

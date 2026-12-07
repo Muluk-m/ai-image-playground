@@ -25,16 +25,17 @@ function useChannel(
   modelId: string,
   defaults: PublicChannel['defaults'] = { apiMode: 'images', timeout: 600 },
   capabilities: ChannelCapability[] = ['generate', 'edit', 'quality', 'size'],
+  channelId = 'c1',
 ): ClientProfile {
   const channel: PublicChannel = {
-    id: 'c1',
+    id: channelId,
     kind,
     label: kind === 'gemini-queue' ? 'Gemini' : 'OpenAI',
     models: [{ id: modelId, label: modelId, capabilities }],
     defaults,
   }
   mockChannels.list = [channel]
-  return { id: 'c1', source: 'builtin-edge', channelId: 'c1', selectedModelId: modelId }
+  return { id: channelId, source: 'builtin-edge', channelId, selectedModelId: modelId }
 }
 
 function settingsFor(profile: ClientProfile): AppSettings {
@@ -96,14 +97,36 @@ describe('parameter compatibility', () => {
     expect(normalizeParamsForSettings(params, settings).transparent_output).toBe(false)
   })
 
-  it('drops a stored gemini thinking level: direct prompts leave it to the model', () => {
+  it('drops a stored gemini thinking level on non-vertex gateways, and keeps it on vertex-images', () => {
     const params = { ...DEFAULT_PARAMS, gemini_thinking_level: 'high' as const }
-    const settings = settingsFor(useChannel('gemini-queue', 'gemini-3.1-flash-image'))
-
-    const normalized = normalizeParamsForSettings(params, settings)
-    expect(normalized.gemini_thinking_level).toBeUndefined()
+    const gatewayProfile = useChannel(
+      'gemini-queue',
+      'gemini-nano-banana-2.1',
+      undefined,
+      undefined,
+      'gemini-flash-image',
+    )
+    const normalizedGateway = normalizeParamsForSettings(params, settingsFor(gatewayProfile))
+    expect(normalizedGateway.gemini_thinking_level).toBeUndefined()
+    expect(getParamCapabilities(gatewayProfile, 'png').geminiThinkingLevels).toEqual([])
     // 仓库按合并写回：差量里必须带上这一键，旧值才会被清掉。
-    expect(getChangedParams(params, normalized)).toEqual({ gemini_thinking_level: undefined })
+    expect(getChangedParams(params, normalizedGateway)).toEqual({
+      gemini_thinking_level: undefined,
+    })
+
+    const vertexProfile = useChannel(
+      'gemini-queue',
+      'gemini-nano-banana-2.1',
+      undefined,
+      undefined,
+      'vertex-images',
+    )
+    const normalizedVertex = normalizeParamsForSettings(params, settingsFor(vertexProfile))
+    expect(normalizedVertex.gemini_thinking_level).toBe('high')
+    expect(getParamCapabilities(vertexProfile, 'png').geminiThinkingLevels).toEqual([
+      'minimal',
+      'high',
+    ])
   })
 
   it('keeps explicit no_rewrite choice across gemini channels (guard is provider-gated at dispatch)', () => {

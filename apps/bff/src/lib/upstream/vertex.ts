@@ -17,10 +17,10 @@ import { clientError } from './shared'
  */
 
 /**
- * 请求没指定思考级别时用最高一档：画面构图、图中文字更稳，代价是更慢、上游多耗推理 token
- * （平台按张计费，不改用户扣费）。只对目录里声明了 `high` 的模型补，且只用在 Vertex 线路
- * （上面实测过的端点）；显式给的值（智能体计划、extra.generationConfig）照旧以调用方为准。
- * 429 回落换模型时按回落模型再求一次，同一单的几张图思考档一致。
+ * 请求没指定思考级别时用最低一档（`minimal`）：缩短出图耗时并降低上游推理 token 消耗，
+ * 避免高思考档在 Vertex 拥堵时段把单次生图拉到 2–3 分钟（#1928 原先默认 `high`）。
+ * 只对目录里声明了 `minimal` 的模型补，且只用在 Vertex 线路；显式给的值（智能体计划、
+ * extra.generationConfig）照旧以调用方为准。429 回落换模型时按回落模型再求一次。
  */
 export function withDefaultThinking<T extends { thinking_level?: string }>(
   request: T,
@@ -28,7 +28,7 @@ export function withDefaultThinking<T extends { thinking_level?: string }>(
 ): T {
   if (request.thinking_level) return request
   const levels = findCatalogModel(model)?.image?.thinking?.levels
-  return levels?.includes('high') ? { ...request, thinking_level: 'high' } : request
+  return levels?.includes('minimal') ? { ...request, thinking_level: 'minimal' } : request
 }
 
 /** Gemini 3 系图像模型单次最多 14 张参考图（官方上限）；超出时上游 400，提交前就拦下并说清楚。 */

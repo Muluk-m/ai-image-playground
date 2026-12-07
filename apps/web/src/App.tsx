@@ -43,6 +43,7 @@ import { installWorkbenchNavigation } from './lib/navigation/workbenchNavigation
 import { usePathname } from './lib/pathname'
 import { startSyncEngine } from './lib/sync/engine'
 import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
+import { startUserEvents } from './lib/userEvents'
 import { initStore, useStore } from './store'
 
 const ChangelogPage = lazyWithReload(() => import('./features/announcements/ChangelogPage'))
@@ -88,6 +89,8 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
 
   // 匿名设备没有同步；能力关不关由引擎自己判断。
   useEffect(() => (user ? startSyncEngine() : undefined), [user])
+  // 登录态建立通用用户事件流（SSE），接收账单/会员核销等服务端实时推送。
+  useEffect(() => (user ? startUserEvents(user.id) : undefined), [user])
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search)

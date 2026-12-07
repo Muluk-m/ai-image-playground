@@ -1,5 +1,13 @@
 import { isGptImage26Model, nearestImageSize } from '@image-playground/shared'
-import { type AppSettings, DEFAULT_PARAMS, type GeminiImageSize, type TaskParams } from '../types'
+import { findCatalogModel } from '@image-playground/shared/model-catalog'
+import {
+  type AppSettings,
+  DEFAULT_PARAMS,
+  GEMINI_THINKING_LEVELS,
+  type GeminiImageSize,
+  type GeminiThinkingLevel,
+  type TaskParams,
+} from '../types'
 import { clientProfileToApiProfile, getActiveApiProfile } from './apiProfiles'
 import { getModelCapabilities, getModelImageSizes } from './channels/profileSelectors'
 import { getPublicChannels } from './channels/publicChannels'
@@ -25,6 +33,21 @@ export interface ParamCapabilities {
   geminiImageTuning: boolean
   /** 分辨率面板列的档位：渠道给模型声明了 `imageSizes` 就只有这几档。 */
   geminiImageSizes: readonly GeminiImageSize[]
+  /** 模型目录声明支持的思考深度档位（如 minimal / high）；为空时不展示思考深度控件。 */
+  geminiThinkingLevels: readonly GeminiThinkingLevel[]
+}
+
+function getModelThinkingLevels(
+  profile: ClientProfile,
+  provider: string,
+  model: string,
+): readonly GeminiThinkingLevel[] {
+  // 后端仅对 vertex-images（vertex-generate-content）线路默认补 minimal 并实测过 thinkingConfig；
+  // 通用 Gemini 网关不展示该开关，避免界面默认值与实际请求不一致。
+  if (provider !== 'gemini' || profile.channelId !== 'vertex-images') return []
+  const declared = findCatalogModel(model)?.image?.thinking?.levels
+  if (!declared?.length) return []
+  return GEMINI_THINKING_LEVELS.filter((level) => declared.includes(level))
 }
 
 /**
@@ -52,6 +75,7 @@ export function getParamCapabilities(
     compression: outputFormat === 'jpeg' || outputFormat === 'webp',
     geminiImageTuning: view.provider === 'gemini' && isGeminiSeriesModel(view.model),
     geminiImageSizes: getModelImageSizes(profile, getPublicChannels()),
+    geminiThinkingLevels: getModelThinkingLevels(profile, view.provider, view.model),
   }
 }
 
@@ -89,10 +113,13 @@ export function normalizeParamsForSettings(
       caps.geminiImageSizes,
     )
   }
-  // 思考级别是模型画图前的内部推理，提示词直出不开放：本地旧值、复用配置带回来的值
-  // 一律丢掉，免得看不见的参数照样发出去。置 undefined 而不是删键：仓库按合并写回，
-  // 留着键 getChangedParams 才会把旧值清掉。智能体的生成计划不经这里，仍可自己定。
-  nextParams.gemini_thinking_level = undefined
+  // 仅保留当前模型目录支持的思考深度档位；切到不支持的模型时清掉旧值。
+  if (
+    nextParams.gemini_thinking_level &&
+    !caps.geminiThinkingLevels.includes(nextParams.gemini_thinking_level)
+  ) {
+    nextParams.gemini_thinking_level = undefined
+  }
   if (!caps.compression) {
     nextParams.output_compression = DEFAULT_PARAMS.output_compression
   }

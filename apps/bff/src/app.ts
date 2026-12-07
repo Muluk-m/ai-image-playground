@@ -61,6 +61,7 @@ import { statusRoutes } from './routes/status'
 import { submitRoutes } from './routes/submit'
 import { syncRoutes } from './routes/sync'
 import { textGenerationRoutes } from './routes/textGeneration'
+import { userEventsRoutes } from './routes/user-events'
 
 assertCredentialedCors(config.corsOrigins, config.operator.capabilities)
 const corsOrigin = config.corsOrigins === '*' ? true : config.corsOriginList
@@ -307,6 +308,7 @@ export const app = new Elysia()
   .use(submitRoutes)
   .use(statusRoutes)
   .use(gptPremiumRoutes)
+  .use(userEventsRoutes)
   .use(resultRoutes)
   .use(cancelRoutes)
   .use(agentRoutes)

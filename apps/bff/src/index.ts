@@ -28,6 +28,7 @@ import { initTelemetry, shutdownTelemetry } from './lib/telemetry'
 import { refreshUpstreamKeySources } from './lib/upstream/gpt-direct-admin'
 import { logFingerprintMacSourceOnce } from './lib/upstream/gpt-key-config'
 import { UPSTREAM_SECRET_REFRESH_MS } from './lib/upstream-secrets'
+import { userEventsHub } from './lib/user-events'
 import { purgeOldAgentTurnEvents } from './modules/agent'
 import { expireStaleStageAuthorizations } from './modules/agent/orchestration'
 
@@ -340,8 +341,8 @@ async function gracefulShutdown(signal: string): Promise<void> {
   ])
 
   try {
-    // Close idle canvas sockets after task drain so HTTP shutdown can finish.
-    await canvasSyncRooms.close()
+    // Close idle canvas sockets and user event SSE streams after task drain so HTTP shutdown can finish.
+    await Promise.all([canvasSyncRooms.close(), userEventsHub.close()])
     await server.stop()
   } catch (err) {
     log.error(
