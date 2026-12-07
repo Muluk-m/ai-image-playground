@@ -128,7 +128,7 @@ export const QUOTAS = {
   'agent:turns-per-device-minute': { defaultValue: 20 },
   'agent:turns-per-ip-hour': { defaultValue: 600 },
   'generation:daily-images': { defaultValue: 0 },
-  'sync:user-media-bytes': { defaultValue: 10 * 1024 * 1024 * 1024 },
+  'sync:user-media-bytes': { defaultValue: 100 * 1024 * 1024 * 1024 },
   'sync:attachment-lease-seconds': { defaultValue: 0 },
   'sync:asset-video-bytes': { defaultValue: 256 * 1024 * 1024 },
   'sync:asset-image-bytes': { defaultValue: MAX_IMAGE_UPLOAD_BYTES },
