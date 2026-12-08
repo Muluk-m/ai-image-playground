@@ -200,17 +200,24 @@ export function reportClientError(
   if (error instanceof Error) reportedErrors.add(error)
   const release = currentRelease()
   const traceId = reportTraceId(error)
+  const safeName = clip(described.name, CLIENT_ERROR_LIMITS.name)
+  const safeMessage = clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error'
+  const safeStack = clip(described.stack, CLIENT_ERROR_LIMITS.stack)
   pending.push({
     kind,
-    name: clip(described.name, CLIENT_ERROR_LIMITS.name),
-    message: clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error',
-    stack: clip(described.stack, CLIENT_ERROR_LIMITS.stack),
+    name: safeName,
+    message: safeMessage,
+    stack: safeStack,
     url: clip(currentUrl(), CLIENT_ERROR_LIMITS.url),
     release,
     traceId,
     context: diagnosticContext,
   })
-  capturePostHogException(error, {
+  // 与 BFF 上报共用同一套脱敏与截断边界：非 Error 对象（如带凭据的 rejection）不直接透传原对象。
+  const sanitizedError = new Error(safeMessage)
+  if (safeName) sanitizedError.name = safeName
+  sanitizedError.stack = safeStack
+  capturePostHogException(sanitizedError, {
     error_kind: kind,
     ...(traceId ? { trace_id: traceId } : {}),
     ...(release ? { release } : {}),

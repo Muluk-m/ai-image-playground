@@ -15,13 +15,17 @@ import { requireInternalService } from '../lib/user-auth'
 export const CANVAS_PENDING_MEDIA_WRITES = true
 
 function clientPostHogConfig(): ClientPostHogConfig | undefined {
-  const apiKey = config.analytics.posthog.apiKey
-  if (!apiKey) return undefined
-  const environment = config.analytics.posthog.environment
-  return {
-    apiKey,
-    apiHost: config.analytics.posthog.apiHost,
-    ...(environment ? { environment } : {}),
+  try {
+    const apiKey = config.analytics.posthog.apiKey
+    if (!apiKey) return undefined
+    const environment = config.analytics.posthog.environment
+    return {
+      apiKey,
+      apiHost: config.analytics.posthog.apiHost,
+      ...(environment ? { environment } : {}),
+    }
+  } catch {
+    return undefined
   }
 }
 

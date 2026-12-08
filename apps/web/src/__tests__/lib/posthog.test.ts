@@ -7,6 +7,7 @@ const mockPostHog = vi.hoisted(() => ({
   identify: vi.fn(),
   reset: vi.fn(),
   captureException: vi.fn(),
+  _isIdentified: vi.fn(() => false),
 }))
 
 vi.mock('posthog-js', () => ({ default: mockPostHog }))
@@ -17,6 +18,7 @@ import {
   identifyPostHogUser,
   initPostHog,
   resetPostHogUser,
+  sanitizePostHogEvent,
 } from '../../lib/posthog'
 
 function setHostAndAgent(hostname: string, userAgent: string): void {
@@ -42,6 +44,7 @@ describe('posthog integration', () => {
   beforeEach(() => {
     _resetPostHogForTesting()
     vi.clearAllMocks()
+    mockPostHog._isIdentified.mockReturnValue(false)
     setHostAndAgent('muvloom.online', 'Mozilla/5.0 Chrome/130.0.0.0')
   })
 
@@ -79,13 +82,19 @@ describe('posthog integration', () => {
     await vi.waitFor(() => {
       expect(mockPostHog.init).toHaveBeenCalledTimes(1)
     })
+
     expect(mockPostHog.init).toHaveBeenCalledWith(
       'phc_test',
       expect.objectContaining({
         api_host: 'https://us.i.posthog.com',
         capture_exceptions: false,
+        mask_all_text: true,
         person_profiles: 'identified_only',
-        session_recording: expect.objectContaining({ maskAllInputs: true }),
+        before_send: sanitizePostHogEvent,
+        session_recording: expect.objectContaining({
+          maskAllInputs: true,
+          maskTextSelector: expect.stringContaining('[contenteditable]'),
+        }),
       }),
     )
     expect(mockPostHog.register).toHaveBeenCalledWith(
@@ -107,5 +116,43 @@ describe('posthog integration', () => {
     expect(mockPostHog.reset).toHaveBeenCalledTimes(1)
     identifyPostHogUser({ id: 'u_1', username: 'alice' })
     expect(mockPostHog.identify).toHaveBeenCalledTimes(2)
+  })
+
+  it('applies queued reset once posthog-js finishes loading and respects onlyIfIdentified', async () => {
+    mockPostHog._isIdentified.mockReturnValue(true)
+    resetPostHogUser({ onlyIfIdentified: true })
+
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+    await vi.waitFor(() => {
+      expect(mockPostHog.reset).toHaveBeenCalledTimes(1)
+    })
+
+    mockPostHog._isIdentified.mockReturnValue(false)
+    resetPostHogUser({ onlyIfIdentified: true })
+    expect(mockPostHog.reset).toHaveBeenCalledTimes(1)
+  })
+
+  it('strips query parameters from URL properties in before_send', () => {
+    const sanitized = sanitizePostHogEvent({
+      uuid: 'evt_1',
+      event: '$pageview',
+      timestamp: new Date(),
+      properties: {
+        $current_url: 'https://muvloom.online/workspace?reset_token=secret123#/projects',
+        $referrer: 'https://muvloom.online/login?apiKey=sk-secret',
+        $set_once: {
+          $initial_current_url: 'https://muvloom.online/?code=oauth-secret',
+          $initial_referrer: 'https://example.com/path?token=abc',
+        },
+      },
+    })
+    expect(sanitized?.properties).toEqual({
+      $current_url: 'https://muvloom.online/workspace#/projects',
+      $referrer: 'https://muvloom.online/login',
+      $set_once: {
+        $initial_current_url: 'https://muvloom.online/',
+        $initial_referrer: 'https://example.com/path',
+      },
+    })
   })
 })

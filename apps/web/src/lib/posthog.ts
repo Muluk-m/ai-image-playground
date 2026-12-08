@@ -1,5 +1,5 @@
 import type { ClientPostHogConfig } from '@image-playground/shared'
-import type { PostHog } from 'posthog-js'
+import type { CaptureResult, PostHog } from 'posthog-js'
 import { BUILD_META_NAME } from '../boot/constants'
 import { getDeviceId } from './deviceId'
 
@@ -14,14 +14,23 @@ export interface PostHogUserIdentity {
   nickname?: string | null
 }
 
+type PendingResetMode = false | 'always' | 'if_identified'
+
 const MAX_PENDING_EXCEPTIONS = 20
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const URL_PROPERTY_KEYS = [
+  '$current_url',
+  '$referrer',
+  '$initial_current_url',
+  '$initial_referrer',
+] as const
 
 let client: PostHog | null = null
 let initStarted = false
 let disabled = false
 let identifiedUserId: string | null = null
 let pendingUser: PostHogUserIdentity | null = null
+let pendingReset: PendingResetMode = false
 const pendingExceptions: PendingException[] = []
 
 function shouldSkipPostHog(): boolean {
@@ -37,6 +46,39 @@ function currentRelease(): string | undefined {
   return meta?.content.slice(0, 12) || undefined
 }
 
+/** 剥离 URL query string，防止 `?reset_token=` / `?apiKey=` / `?code=` 等凭据外泄。 */
+function stripUrlQuery(value: unknown): unknown {
+  if (typeof value !== 'string' || !value.includes('?')) return value
+  try {
+    const parsed = new URL(value)
+    return `${parsed.origin}${parsed.pathname}${parsed.hash}`
+  } catch {
+    return value.split('?')[0]
+  }
+}
+
+function sanitizeUrlProps(record: Record<string, unknown> | undefined): void {
+  if (!record) return
+  for (const key of URL_PROPERTY_KEYS) {
+    if (key in record) record[key] = stripUrlQuery(record[key])
+  }
+}
+
+export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult | null {
+  if (!event) return null
+  const props = event.properties
+  if (props && typeof props === 'object') {
+    sanitizeUrlProps(props)
+    if (props.$set && typeof props.$set === 'object') {
+      sanitizeUrlProps(props.$set as Record<string, unknown>)
+    }
+    if (props.$set_once && typeof props.$set_once === 'object') {
+      sanitizeUrlProps(props.$set_once as Record<string, unknown>)
+    }
+  }
+  return event
+}
+
 function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
   if (identifiedUserId === user.id) return
   identifiedUserId = user.id
@@ -47,6 +89,16 @@ function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
     instance.identify(user.id, props)
   } catch {
     // 观测库异常不能影响业务流程。
+  }
+}
+
+function applyReset(instance: PostHog, onlyIfIdentified: boolean): void {
+  identifiedUserId = null
+  try {
+    if (onlyIfIdentified && !instance._isIdentified?.()) return
+    instance.reset()
+  } catch {
+    // 观测库异常不能影响登出流程。
   }
 }
 
@@ -67,6 +119,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
   if (!config?.apiKey || !config.apiHost || shouldSkipPostHog()) {
     disabled = true
     pendingUser = null
+    pendingReset = false
     pendingExceptions.length = 0
     return
   }
@@ -79,13 +132,17 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         ui_host: 'https://us.posthog.com',
         person_profiles: 'identified_only',
         autocapture: true,
+        // 不在 autocapture 事件里采集元素正文，避免提示词或对话内容进入事件流。
+        mask_all_text: true,
         capture_pageview: true,
         capture_pageleave: true,
         // 由 errorReporting.ts 统一去重、限流并附带 trace_id 后通过 captureException 上报。
         capture_exceptions: false,
+        before_send: sanitizePostHogEvent,
         session_recording: {
           maskAllInputs: true,
-          maskTextSelector: '[data-ph-mask]',
+          // 除原生表单控件外，遮罩提示词/富文本 contenteditable 编辑器及显式标记区域。
+          maskTextSelector: '[contenteditable], [contenteditable="true"], [data-ph-mask]',
         },
       })
       const superProps: Record<string, string> = {
@@ -97,6 +154,11 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
       posthog.register(superProps)
 
       client = posthog
+      if (pendingReset) {
+        const mode = pendingReset
+        pendingReset = false
+        applyReset(posthog, mode === 'if_identified')
+      }
       if (pendingUser) {
         const user = pendingUser
         pendingUser = null
@@ -110,6 +172,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     .catch(() => {
       disabled = true
       pendingUser = null
+      pendingReset = false
       pendingExceptions.length = 0
     })
 }
@@ -130,6 +193,7 @@ export function capturePostHogException(
 
 export function identifyPostHogUser(user: PostHogUserIdentity): void {
   if (disabled || !user.id) return
+  pendingReset = false
   if (client) {
     applyIdentify(client, user)
     return
@@ -137,15 +201,17 @@ export function identifyPostHogUser(user: PostHogUserIdentity): void {
   pendingUser = user
 }
 
-export function resetPostHogUser(): void {
+export function resetPostHogUser(options?: { onlyIfIdentified?: boolean }): void {
+  const onlyIfIdentified = options?.onlyIfIdentified === true
   pendingUser = null
   identifiedUserId = null
-  if (!client) return
-  try {
-    client.reset()
-  } catch {
-    // 观测库异常不能影响登出流程。
+  if (!client) {
+    if (!disabled && pendingReset !== 'always') {
+      pendingReset = onlyIfIdentified ? 'if_identified' : 'always'
+    }
+    return
   }
+  applyReset(client, onlyIfIdentified)
 }
 
 /** 仅供测试。 */
@@ -155,5 +221,6 @@ export function _resetPostHogForTesting(): void {
   disabled = false
   identifiedUserId = null
   pendingUser = null
+  pendingReset = false
   pendingExceptions.length = 0
 }

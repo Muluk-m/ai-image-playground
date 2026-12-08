@@ -182,6 +182,7 @@ export function AuthGate() {
           if (cancelled) return
           if (pendingSend) setLoginReason('gated-action')
           noteBrowserSession(null)
+          resetPostHogUser({ onlyIfIdentified: true })
           setUser(null)
           signalBootStage('workspace')
           setPhase('ready')

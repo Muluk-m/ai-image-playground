@@ -166,6 +166,7 @@ export const config = {
     if (config.gptDirect.enabled) configuredDirectKeys()
     assertOperatorRuntimePrerequisites(config.operator.capabilities, config)
     assertCredentialedCors(config.corsOrigins, config.operator.capabilities)
+    if (config.analytics.posthog.apiKey) void config.analytics.posthog.apiHost
     if (config.worker.healthStaleAfterMs < config.worker.pollIntervalMs * 3) {
       throw new Error('WORKER_HEALTH_STALE_AFTER_MS must be at least three poll intervals')
     }
