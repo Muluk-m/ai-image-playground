@@ -13,18 +13,24 @@ const mockPostHog = vi.hoisted(() => ({
 vi.mock('posthog-js', () => ({ default: mockPostHog }))
 
 import {
+  _resetErrorReportingForTesting,
+  configureErrorReporting,
+  reportClientError,
+} from '../../lib/errorReporting'
+import {
   _resetPostHogForTesting,
   capturePostHogException,
+  hasSensitiveQuery,
   identifyPostHogUser,
   initPostHog,
   resetPostHogUser,
   sanitizePostHogEvent,
 } from '../../lib/posthog'
 
-function setHostAndAgent(hostname: string, userAgent: string): void {
+function setHostAndAgent(hostname: string, userAgent: string, search = ''): void {
   Object.defineProperty(window, 'location', {
     configurable: true,
-    value: { ...window.location, hostname },
+    value: { ...window.location, hostname, search },
   })
   Object.defineProperty(navigator, 'userAgent', {
     configurable: true,
@@ -91,9 +97,10 @@ describe('posthog integration', () => {
         mask_all_text: true,
         person_profiles: 'identified_only',
         before_send: sanitizePostHogEvent,
+        disable_session_recording: false,
         session_recording: expect.objectContaining({
           maskAllInputs: true,
-          maskTextSelector: expect.stringContaining('[contenteditable]'),
+          maskTextSelector: '*',
         }),
       }),
     )
@@ -154,5 +161,59 @@ describe('posthog integration', () => {
         $initial_referrer: 'https://example.com/path',
       },
     })
+  })
+
+  it('disables session recording when URL carries sensitive query credentials', async () => {
+    expect(hasSensitiveQuery('?reset_token=abc')).toBe(true)
+    expect(hasSensitiveQuery('?apiKey=sk-123')).toBe(true)
+    expect(hasSensitiveQuery('?code=oauth')).toBe(true)
+    expect(hasSensitiveQuery('?tab=explore')).toBe(false)
+
+    setHostAndAgent('muvloom.online', 'Mozilla/5.0 Chrome/130.0.0.0', '?reset_token=secret')
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+    await vi.waitFor(() => {
+      expect(mockPostHog.init).toHaveBeenCalledTimes(1)
+    })
+    expect(mockPostHog.init).toHaveBeenCalledWith(
+      'phc_test',
+      expect.objectContaining({
+        disable_session_recording: true,
+      }),
+    )
+  })
+
+  it('forwards only sanitized error & allowlisted context from reportClientError to PostHog', async () => {
+    _resetErrorReportingForTesting()
+    configureErrorReporting('')
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+    await vi.waitFor(() => {
+      expect(mockPostHog.init).toHaveBeenCalledTimes(1)
+    })
+
+    const upstreamSecret = 'Bearer sk-secret-upstream-token'
+    const err = Object.assign(new Error('request failed'), { cause: new Error(upstreamSecret) })
+    reportClientError('error', err, {
+      stage: 'capabilities',
+      operation: 'canvas.scene.save',
+      secretField: upstreamSecret,
+    })
+
+    expect(mockPostHog.captureException).toHaveBeenCalledTimes(1)
+    const [capturedErr, capturedProps] = mockPostHog.captureException.mock.calls[0]!
+    expect(capturedErr).toBeInstanceOf(Error)
+    expect(capturedErr.message).toBe('request failed')
+    expect(JSON.stringify(capturedProps)).not.toContain(upstreamSecret)
+    expect(capturedProps).toMatchObject({
+      error_kind: 'error',
+      error_context: { stage: 'capabilities', operation: 'canvas.scene.save' },
+    })
+
+    // Non-Error rejection object with credentials is not passed raw to PostHog.
+    reportClientError('rejection', { token: upstreamSecret })
+    expect(mockPostHog.captureException).toHaveBeenCalledTimes(2)
+    const [rejectionErr] = mockPostHog.captureException.mock.calls[1]!
+    expect(rejectionErr).toBeInstanceOf(Error)
+    expect(rejectionErr.message).toBe('Non-error rejection')
+    expect(JSON.stringify(rejectionErr)).not.toContain(upstreamSecret)
   })
 })

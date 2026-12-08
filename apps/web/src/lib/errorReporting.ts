@@ -176,6 +176,32 @@ function currentRelease(): string | undefined {
   return meta?.content.slice(0, 12) || undefined
 }
 
+/**
+ * PostHog 上报只保留有限的结构化分类字段，不透传 `causes` 原文或组件栈，
+ * 避免上游错误消息里的凭据或内部细节流向第三方。
+ */
+const POSTHOG_SAFE_CONTEXT_KEYS = [
+  'operation',
+  'stage',
+  'errorName',
+  'errorCode',
+  'status',
+  'incidentId',
+] as const
+
+function sanitizePostHogErrorContext(
+  context: Record<string, unknown> | undefined,
+): Record<string, string | number> | undefined {
+  if (!context) return undefined
+  const safe: Record<string, string | number> = {}
+  for (const key of POSTHOG_SAFE_CONTEXT_KEYS) {
+    const value = context[key]
+    if (typeof value === 'string' && value) safe[key] = value.slice(0, 120)
+    else if (typeof value === 'number' && Number.isFinite(value)) safe[key] = value
+  }
+  return Object.keys(safe).length > 0 ? safe : undefined
+}
+
 /** query 里可能带一次性凭据（OAuth 回跳的 code 等），不上报。 */
 function currentUrl(): string {
   return `${location.origin}${location.pathname}${location.hash}`
@@ -217,11 +243,12 @@ export function reportClientError(
   const sanitizedError = new Error(safeMessage)
   if (safeName) sanitizedError.name = safeName
   sanitizedError.stack = safeStack
+  const posthogContext = sanitizePostHogErrorContext(diagnosticContext)
   capturePostHogException(sanitizedError, {
     error_kind: kind,
     ...(traceId ? { trace_id: traceId } : {}),
     ...(release ? { release } : {}),
-    ...(diagnosticContext ? { error_context: diagnosticContext } : {}),
+    ...(posthogContext ? { error_context: posthogContext } : {}),
   })
   scheduleFlush()
   return true

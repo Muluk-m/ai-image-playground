@@ -18,6 +18,17 @@ type PendingResetMode = false | 'always' | 'if_identified'
 
 const MAX_PENDING_EXCEPTIONS = 20
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const SENSITIVE_QUERY_KEYS = new Set([
+  'reset_token',
+  'token',
+  'code',
+  'apikey',
+  'api_key',
+  'settings',
+  'secret',
+  'password',
+  'key',
+])
 const URL_PROPERTY_KEYS = [
   '$current_url',
   '$referrer',
@@ -37,6 +48,20 @@ function shouldSkipPostHog(): boolean {
   if (typeof window === 'undefined') return true
   if (LOCAL_HOSTS.has(window.location.hostname)) return true
   if (typeof navigator !== 'undefined' && /HeadlessChrome\//.test(navigator.userAgent)) return true
+  return false
+}
+
+/** 地址栏带重置令牌、OAuth code 或旧版分享密钥时禁止开启回放，防止 rrweb 快照元数据采集原始 URL。 */
+export function hasSensitiveQuery(search: string): boolean {
+  if (!search || search === '?') return false
+  try {
+    const params = new URLSearchParams(search)
+    for (const key of params.keys()) {
+      if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) return true
+    }
+  } catch {
+    return true
+  }
   return false
 }
 
@@ -127,6 +152,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
   void import('posthog-js')
     .then(({ default: posthog }) => {
       if (disabled) return
+      const disableRecording = hasSensitiveQuery(window.location.search)
       posthog.init(config.apiKey, {
         api_host: config.apiHost,
         ui_host: 'https://us.posthog.com',
@@ -139,10 +165,11 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         // 由 errorReporting.ts 统一去重、限流并附带 trace_id 后通过 captureException 上报。
         capture_exceptions: false,
         before_send: sanitizePostHogEvent,
+        disable_session_recording: disableRecording,
         session_recording: {
           maskAllInputs: true,
-          // 除原生表单控件外，遮罩提示词/富文本 contenteditable 编辑器及显式标记区域。
-          maskTextSelector: '[contenteditable], [contenteditable="true"], [data-ph-mask]',
+          // 回放默认遮罩全部渲染文本，防止提示词详情、历史记录与 Agent 对话正文进入第三方。
+          maskTextSelector: '*',
         },
       })
       const superProps: Record<string, string> = {
