@@ -32,7 +32,7 @@
     "sync:attachment-lease-seconds": 0,
     "sync:asset-image-bytes": 52428800,
     "sync:user-asset-bytes": 524288000,
-    "sync:user-media-bytes": 10737418240
+    "sync:user-media-bytes": 107374182400
   },
   "channelsFile": "/run/operator/channels.json"
 }

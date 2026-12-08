@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { resolve } from 'node:path'
 import { resetTestDatabase } from '@image-playground/db/testing'
 import {
@@ -18,6 +18,7 @@ process.env.CLIENT_IP_SOURCE = 'x-forwarded-for'
 const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const { purgeOldClientErrors } = await import('../../lib/client-errors')
+const { log } = await import('../../lib/logger')
 
 afterAll(async () => {
   await close()
@@ -249,4 +250,88 @@ it('does not let malformed diagnostic fields reject an otherwise valid error bat
   })
   expect(response.status).toBe(204)
   expect(await db.select().from(schema.client_errors)).toHaveLength(1)
+})
+
+it('emits structured warn logs for queue.stall reports with allowlisted fields only', async () => {
+  const warn = spyOn(log, 'warn').mockImplementation(() => {})
+  try {
+    const response = await report({
+      deviceId: 'device-fixture-stall',
+      errors: [
+        {
+          kind: 'error',
+          message: 'queue poll-failing',
+          release: 'build-stall-1',
+          traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+          context: {
+            operation: 'queue.stall',
+            stage: 'poll-failing',
+            taskId: 'task-stall-123',
+            phase: 'running',
+            errorName: 'TypeError',
+            online: true,
+            elapsedMs: 185_432.6,
+            streak: 3,
+            untrustedField: 'must-not-be-logged',
+          },
+        },
+        {
+          kind: 'error',
+          message: 'queue image-timeout',
+          context: {
+            operation: 'queue.stall',
+            stage: 'image-timeout',
+            taskId: 'task-stall-456',
+            online: 'yes',
+            elapsedMs: -10,
+            attempt: 2,
+            index: 0,
+          },
+        },
+        {
+          kind: 'error',
+          message: 'unrelated error',
+          context: { operation: 'canvas.scene.save', taskId: 'ignored' },
+        },
+      ],
+    })
+    expect(response.status).toBe(204)
+
+    const stallCalls = warn.mock.calls.filter(
+      (call) =>
+        typeof call[0] === 'object' &&
+        call[0] !== null &&
+        (call[0] as Record<string, unknown>).event === 'client.queue_stall',
+    )
+    expect(stallCalls).toHaveLength(2)
+    expect(stallCalls[0]?.[0]).toEqual({
+      event: 'client.queue_stall',
+      stage: 'poll-failing',
+      taskId: 'task-stall-123',
+      phase: 'running',
+      errorName: 'TypeError',
+      online: true,
+      elapsedMs: 185433,
+      streak: 3,
+      attempt: undefined,
+      index: undefined,
+      userId: undefined,
+      deviceId: 'device-fixture-stall',
+      release: 'build-stall-1',
+      clientTraceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+    })
+    expect(stallCalls[0]?.[0]).not.toHaveProperty('untrustedField')
+    expect(stallCalls[1]?.[0]).toMatchObject({
+      event: 'client.queue_stall',
+      stage: 'image-timeout',
+      taskId: 'task-stall-456',
+      online: undefined,
+      elapsedMs: undefined,
+      attempt: 2,
+      index: 0,
+      deviceId: 'device-fixture-stall',
+    })
+  } finally {
+    warn.mockRestore()
+  }
 })

@@ -26,7 +26,7 @@ process.env.OAUTH_GOOGLE_CLIENT_SECRET = 'google-secret-fixture'
 
 const { app } = await import('../../app')
 const { close: closeDb, db, schema } = await import('../../db/client')
-const { avatarObjectKey } = await import('../../lib/account-profile')
+const { avatarObjectKey, legacyAvatarObjectKey } = await import('../../lib/account-profile')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setOAuthFetchForTesting } = await import('../../lib/oauth')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
@@ -248,8 +248,9 @@ describe('account profile', () => {
       `/api/avatars/${encodeURIComponent(me.user.id)}?v=${savedUser?.updated_at}`,
     )
 
-    const stored = storage.objects.get(avatarObjectKey(me.user.id))
+    const stored = durable.objects.get(avatarObjectKey(me.user.id))
     expect(stored?.contentType).toBe('image/webp')
+    expect(storage.objects.has(legacyAvatarObjectKey(me.user.id))).toBe(false)
     expect(await sharp(stored?.bytes).metadata()).toMatchObject({
       width: 512,
       height: 512,
@@ -287,6 +288,38 @@ describe('account profile', () => {
       contentType: 'image/webp',
     })
     expect(webpUpload.status).toBe(200)
+  })
+
+  it('keeps reading legacy avatars from objectStore and migrates them to durable on re-upload', async () => {
+    const session = await registerAccount('legacy-avatar@example.com')
+    const me = (await (await request('/api/auth/me', { session })).json()) as {
+      user: { id: string }
+    }
+    const legacyKey = legacyAvatarObjectKey(me.user.id)
+    const legacyBytes = new Uint8Array([9, 8, 7, 6])
+    await storage.write(legacyKey, legacyBytes, 'image/webp')
+    await db
+      .update(schema.users)
+      .set({ avatar_key: legacyKey })
+      .where(eq(schema.users.id, me.user.id))
+
+    const profileRes = await request('/api/me/profile', { session })
+    const profile = (await profileRes.json()) as AccountProfileView
+    expect(profile.avatar_is_default).toBe(false)
+
+    const oldImg = await request(profile.avatar_url)
+    expect(oldImg.status).toBe(200)
+    expect(new Uint8Array(await oldImg.arrayBuffer())).toEqual(legacyBytes)
+
+    const reupload = await request('/api/me/avatar', {
+      method: 'POST',
+      session,
+      bytes: await pngBytes(),
+      contentType: 'image/png',
+    })
+    expect(reupload.status).toBe(200)
+    expect(durable.objects.has(avatarObjectKey(me.user.id))).toBe(true)
+    expect(storage.objects.has(legacyKey)).toBe(false)
   })
 
   it('rejects the wrong type, a lying content type, and a file over 5MB', async () => {
@@ -395,8 +428,10 @@ describe('account deletion', () => {
       submitted_at: Date.now(),
       user_id: me.user.id,
     })
-    await storage.write(avatarObjectKey(me.user.id), new Uint8Array([1, 2, 3]), 'image/webp')
+    await durable.write(avatarObjectKey(me.user.id), new Uint8Array([1, 2, 3]), 'image/webp')
+    await storage.write(legacyAvatarObjectKey(me.user.id), new Uint8Array([5]), 'image/webp')
     await durable.write(`objects/${me.user.id}/media/original`, new Uint8Array([4]), 'image/webp')
+    await durable.write(`staging/${me.user.id}/temp-upload`, new Uint8Array([6]), 'image/png')
     await db
       .update(schema.users)
       .set({ avatar_key: avatarObjectKey(me.user.id) })
@@ -426,8 +461,10 @@ describe('account deletion', () => {
     expect(await db.select().from(schema.users)).toHaveLength(0)
     expect(await db.select().from(schema.user_sessions)).toHaveLength(0)
     expect(await db.select().from(schema.tasks)).toHaveLength(0)
-    expect(storage.objects.has(avatarObjectKey(me.user.id))).toBe(false)
+    expect(durable.objects.has(avatarObjectKey(me.user.id))).toBe(false)
+    expect(storage.objects.has(legacyAvatarObjectKey(me.user.id))).toBe(false)
     expect(durable.objects.has(`objects/${me.user.id}/media/original`)).toBe(false)
+    expect(durable.objects.has(`staging/${me.user.id}/temp-upload`)).toBe(false)
     expect((await request('/api/auth/me', { session })).status).toBe(401)
   })
 

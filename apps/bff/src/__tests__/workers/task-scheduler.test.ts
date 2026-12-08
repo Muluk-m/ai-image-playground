@@ -25,17 +25,22 @@ const { purgeOldTasks, recoverAbandonedTasks, recoverTasksByIds } = await import
 )
 const { TaskScheduler } = await import('../../workers/task-scheduler')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { MAX_ATTEMPTS, RETRY_BACKOFF_MS } = await import('../../lib/retry')
 let storage: InMemoryObjectStore
+let durable: InMemoryObjectStore & { sign: () => string }
 
 beforeEach(() => {
   storage = new InMemoryObjectStore()
+  durable = Object.assign(new InMemoryObjectStore(), { sign: () => 'http://durable.test/object' })
   setObjectStoreForTesting(storage)
+  setDurableMediaStoreForTesting(durable)
 })
 
 afterEach(() => {
   setObjectStoreForTesting()
+  setDurableMediaStoreForTesting()
 })
 afterAll(async () => {
   await closeDb()
@@ -625,6 +630,57 @@ describe('purgeOldTasks', () => {
         .where(eq(schema.tasks.id, 'orphan-task')),
     ).toHaveLength(0)
     expect(storage.objects.has('orphan-task/out/0')).toBe(true)
+  })
+
+  it('cleans durable prefixes for expired owned tasks and keeps the row when durable cleanup fails', async () => {
+    const userId = 'purge-owner-user'
+    await db
+      .insert(schema.users)
+      .values({
+        id: userId,
+        username: 'purge-owner@example.com',
+        password_hash: 'hash',
+        status: 'active',
+        created_at: 1,
+        updated_at: 1,
+      })
+      .onConflictDoNothing()
+    await insertTestTasks(db, {
+      id: 'owned-expired-task',
+      user_id: userId,
+      provider: 'openai-compat',
+      model: 'test-model',
+      status: 'completed',
+      request_payload: { prompt: 'expired owned' },
+      result_payload: {
+        archive_store: 'durable',
+        data: [{ object: 'owned-expired-task/out/0', mime: 'image/png' }],
+      },
+      submitted_at: 1,
+      completed_at: Date.now() - 1_000,
+    })
+    await storage.write('owned-expired-task/in/0', Buffer.from('input'), 'image/png')
+    await durable.write('owned-expired-task/in/0', Buffer.from('input'), 'image/png')
+    await durable.write('owned-expired-task/out/0', Buffer.from('output'), 'image/png')
+
+    durable.deleteFailuresRemaining = 1
+    expect(await purgeOldTasks(1)).toBe(0)
+    expect(
+      await db
+        .select({ id: schema.tasks.id })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, 'owned-expired-task')),
+    ).toHaveLength(1)
+
+    expect(await purgeOldTasks(1)).toBe(1)
+    expect(
+      await db
+        .select({ id: schema.tasks.id })
+        .from(schema.tasks)
+        .where(eq(schema.tasks.id, 'owned-expired-task')),
+    ).toHaveLength(0)
+    expect(storage.objects.size).toBe(0)
+    expect(durable.objects.size).toBe(0)
   })
 })
 

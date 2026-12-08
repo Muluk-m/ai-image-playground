@@ -51,6 +51,7 @@ describe('operator config', () => {
     expect(Object.values(resolved.capabilities).every((value) => value === false)).toBe(true)
     expect(resolved.quotas['sync:asset-image-bytes']).toBe(50 * 1024 * 1024)
     expect(resolved.quotas['sync:user-asset-bytes']).toBe(500 * 1024 * 1024)
+    expect(resolved.quotas['sync:user-media-bytes']).toBe(100 * 1024 * 1024 * 1024)
     expect(Object.values(resolved.quotaSources).every((source) => source === 'default')).toBe(true)
     expect(Object.values(resolved.capabilitySources).every((source) => source === 'default')).toBe(
       true,
@@ -70,6 +71,8 @@ describe('operator config', () => {
     expect(resolved.quotaSources['generation:daily-images']).toBe('file')
     expect(resolved.quotas['sync:asset-image-bytes']).toBe(50 * 1024 * 1024)
     expect(resolved.quotas['sync:user-asset-bytes']).toBe(500 * 1024 * 1024)
+    expect(resolved.quotas['sync:user-media-bytes']).toBe(100 * 1024 * 1024 * 1024)
+    expect(resolved.quotaSources['sync:user-media-bytes']).toBe('file')
     expect(resolved.channelsFile).toBe('/run/operator/channels.json')
     expect(resolved).not.toHaveProperty('preset')
     expect(resolved).not.toHaveProperty('presets')
@@ -300,4 +303,27 @@ it('client manifest carries the ordinary media limit whenever cloud sync is on',
   expect(
     manifest({ capabilities: { 'accounts:login': true, 'accounts:sync': false } }),
   ).not.toHaveProperty('mediaLimits')
+})
+
+it('client manifest promises a retention period only once retention actually deletes', () => {
+  const manifest = (value: unknown) =>
+    clientCapabilityManifest(loadOperatorConfig(temporaryFile(JSON.stringify(value))))
+  const synced = { 'accounts:login': true, 'accounts:sync': true }
+  // 默认 dry-run：不对用户承诺保留天数。
+  expect(manifest({ capabilities: synced })).not.toHaveProperty('generationRetentionDays')
+  expect(
+    manifest({ capabilities: { ...synced, 'sync:media-retention': true } }).generationRetentionDays,
+  ).toBe(30)
+  expect(
+    manifest({
+      capabilities: { ...synced, 'sync:media-retention': true },
+      quotas: { 'sync:generation-retention-days': 45 },
+    }).generationRetentionDays,
+  ).toBe(45)
+  expect(
+    manifest({
+      capabilities: { ...synced, 'sync:media-retention': true },
+      quotas: { 'sync:generation-retention-days': 0 },
+    }),
+  ).not.toHaveProperty('generationRetentionDays')
 })

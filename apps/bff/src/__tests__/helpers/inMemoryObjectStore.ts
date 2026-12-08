@@ -3,6 +3,8 @@ import type { ObjectEntry, ObjectRangeReader, ObjectStore } from '../../lib/obje
 export class InMemoryObjectStore implements ObjectStore {
   readonly objects = new Map<string, { bytes: Uint8Array<ArrayBuffer>; contentType: string }>()
   readonly events: string[] = []
+  /** 列举时报告的修改时间；没设的报 0（未知），与真实存储缺字段时一致。 */
+  readonly modifiedAt = new Map<string, number>()
   writeFailuresRemaining = 0
   readFailuresRemaining = 0
   deleteFailuresRemaining = 0
@@ -76,7 +78,11 @@ export class InMemoryObjectStore implements ObjectStore {
     this.events.push(`entries:${prefix}`)
     return Array.from(this.objects.entries())
       .filter(([key]) => key.startsWith(prefix))
-      .map(([key, stored]) => ({ key, size: stored.bytes.length, lastModified: 0 }))
+      .map(([key, stored]) => ({
+        key,
+        size: stored.bytes.length,
+        lastModified: this.modifiedAt.get(key) ?? 0,
+      }))
   }
 
   async deletePrefix(prefix: string): Promise<void> {

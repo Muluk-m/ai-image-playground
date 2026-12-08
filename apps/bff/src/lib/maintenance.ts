@@ -10,6 +10,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   notExists,
   notInArray,
   or,
@@ -18,8 +19,13 @@ import {
 } from 'drizzle-orm'
 import { config } from '../config'
 import { db, schema } from '../db/client'
-import { settleAgentConversationJobs } from '../modules/agent'
-import { snapshotAgentBatchesBeforePurge } from '../modules/agent/orchestration'
+import { settleAgentConversationJobs, withAgentLifecycle } from '../modules/agent'
+import { runningTurn } from '../modules/agent/contracts'
+import {
+  detachConversationBatches,
+  discardConversationBatchDrafts,
+  snapshotAgentBatchesBeforePurge,
+} from '../modules/agent/orchestration'
 import {
   finishTask,
   reconcileTasks,
@@ -296,9 +302,15 @@ export async function purgeOldTasks(
       ),
     ),
   )
-  // Candidate spool objects and reconciliation media have no bucket lifecycle. Keep their task row
-  // on cleanup failure or shutdown, so the next maintenance pass retries, and lock it against
-  // concurrent reconciliation.
+  // Owned cloud-archived tasks, candidate spools, and reconciliation media write under durable/
+  // (which has no bucket lifecycle). Keep their task row on cleanup failure or shutdown so the next
+  // maintenance pass retries, and lock it against concurrent reconciliation.
+  const hasDurableTaskPrefix = or(
+    isNotNull(schema.tasks.user_id),
+    sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
+    eq(schema.tasks.reconciliation_required, true),
+  )!
+  const DURABLE_TASK_PURGE_BATCH = 10
   let candidatesRemoved = 0
   let afterId: string | undefined
   while (true) {
@@ -309,15 +321,12 @@ export async function purgeOldTasks(
         .where(
           and(
             purgeable,
-            or(
-              sql`${taskRequestPayloadSubquerySql}->>'output_retention' = 'candidate'`,
-              eq(schema.tasks.reconciliation_required, true),
-            ),
+            hasDurableTaskPrefix,
             afterId === undefined ? undefined : gt(schema.tasks.id, afterId),
           ),
         )
         .orderBy(asc(schema.tasks.id))
-        .limit(100)
+        .limit(DURABLE_TASK_PURGE_BATCH)
         .for('update', { skipLocked: true })
       let count = 0
       let lastId: string | undefined
@@ -347,7 +356,7 @@ export async function purgeOldTasks(
     if (signal?.aborted) return candidatesRemoved
     // Move past failures in this pass; retry them next time without starving later tasks.
     afterId = batch.lastId
-    if (batch.scanned < 100) break
+    if (batch.scanned < DURABLE_TASK_PURGE_BATCH) break
   }
   if (signal?.aborted) return candidatesRemoved
   const deleted = await db
@@ -355,6 +364,7 @@ export async function purgeOldTasks(
     .where(
       and(
         purgeable,
+        isNull(schema.tasks.user_id),
         sql`${taskRequestPayloadSubquerySql}->>'output_retention' IS DISTINCT FROM 'candidate'`,
         eq(schema.tasks.reconciliation_required, false),
       ),
@@ -400,4 +410,209 @@ export async function purgeOldHostSamples(
     .where(lt(schema.host_samples.sampled_at, before))
     .returning({ sampled_at: schema.host_samples.sampled_at })
   return deleted.length
+}
+
+const RECYCLED_PROJECT_PURGE_LIMIT = 20
+let recycledPurgeCursor: { restoreUntil: number; id: string } | undefined
+
+export function resetRecycledProjectPurgeCursorForTesting() {
+  recycledPurgeCursor = undefined
+}
+
+/**
+ * 物理清理已过恢复期的回收站项目（`restore_until <= now`），释放其 `media_references`、
+ * 级联产出表与已软删的绑定会话（含批次引用与草稿输入），让后续媒体回收能够真正回收对应 R2 对象与用户配额。
+ */
+export async function purgeExpiredRecycledProjects(
+  now = Date.now(),
+  signal?: AbortSignal,
+  limit = RECYCLED_PROJECT_PURGE_LIMIT,
+): Promise<number> {
+  if (signal?.aborted) return 0
+  const projects = schema.canvas_projects
+  const expiredWhere = and(
+    isNotNull(projects.deleted_at),
+    isNotNull(projects.restore_until),
+    lte(projects.restore_until, now),
+  )
+  const afterCursor = recycledPurgeCursor
+    ? or(
+        gt(projects.restore_until, recycledPurgeCursor.restoreUntil),
+        and(
+          eq(projects.restore_until, recycledPurgeCursor.restoreUntil),
+          gt(projects.id, recycledPurgeCursor.id),
+        ),
+      )
+    : undefined
+  const candidates = await db
+    .select({ id: projects.id, userId: projects.user_id, restoreUntil: projects.restore_until })
+    .from(projects)
+    .where(and(expiredWhere, afterCursor))
+    .orderBy(asc(projects.restore_until), asc(projects.id))
+    .limit(limit)
+  const last = candidates.at(-1)
+  recycledPurgeCursor =
+    candidates.length === limit && last?.restoreUntil != null
+      ? { restoreUntil: last.restoreUntil, id: last.id }
+      : undefined
+
+  let removed = 0
+  for (const candidate of candidates) {
+    if (signal?.aborted) break
+    try {
+      const cleaned = await withAgentLifecycle({ kind: 'user', userId: candidate.userId }, () =>
+        db.transaction(async (tx) => {
+          await tx
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(eq(schema.users.id, candidate.userId))
+            .for('no key update')
+          const [project] = await tx
+            .select({
+              id: projects.id,
+              userId: projects.user_id,
+              deletedAt: projects.deleted_at,
+              restoreUntil: projects.restore_until,
+              conversationId: projects.conversation_id,
+            })
+            .from(projects)
+            .where(and(eq(projects.id, candidate.id), eq(projects.user_id, candidate.userId)))
+            .for('update')
+          if (
+            !project ||
+            project.deletedAt === null ||
+            project.restoreUntil === null ||
+            project.restoreUntil > now
+          )
+            return { deleted: false as const, conversationId: null, draftIds: [] as string[] }
+
+          if (project.conversationId) {
+            if (runningTurn(project.conversationId))
+              return { deleted: false as const, conversationId: null, draftIds: [] as string[] }
+            const [runningExecution] = await tx
+              .select({ turnId: schema.agent_executions.turn_id })
+              .from(schema.agent_executions)
+              .where(
+                and(
+                  eq(schema.agent_executions.conversation_id, project.conversationId),
+                  eq(schema.agent_executions.state, 'running'),
+                ),
+              )
+              .limit(1)
+            if (runningExecution)
+              return { deleted: false as const, conversationId: null, draftIds: [] as string[] }
+            const [activeTask] = await tx
+              .select({ id: schema.tasks.id })
+              .from(schema.tasks)
+              .where(
+                and(
+                  eq(schema.tasks.user_id, candidate.userId),
+                  eq(schema.tasks.agent_conversation_id, project.conversationId),
+                  notInArray(schema.tasks.status, ['completed', 'failed', 'cancelled']),
+                ),
+              )
+              .limit(1)
+            if (activeTask)
+              return { deleted: false as const, conversationId: null, draftIds: [] as string[] }
+          }
+
+          await tx
+            .delete(schema.media_references)
+            .where(
+              and(
+                eq(schema.media_references.user_id, candidate.userId),
+                eq(schema.media_references.owner_kind, 'project'),
+                eq(schema.media_references.owner_id, project.id),
+              ),
+            )
+          await tx
+            .delete(projects)
+            .where(and(eq(projects.id, project.id), eq(projects.user_id, candidate.userId)))
+
+          let deletedConversationId: string | null = null
+          let draftIds: string[] = []
+          if (project.conversationId) {
+            const [deletedConvTarget] = await tx
+              .select({ id: schema.agent_conversations.id })
+              .from(schema.agent_conversations)
+              .where(
+                and(
+                  eq(schema.agent_conversations.id, project.conversationId),
+                  eq(schema.agent_conversations.user_id, candidate.userId),
+                  isNotNull(schema.agent_conversations.deleted_at),
+                ),
+              )
+              .for('update')
+            if (deletedConvTarget) {
+              draftIds = (
+                await tx
+                  .select({ id: schema.agent_generation_drafts.id })
+                  .from(schema.agent_generation_drafts)
+                  .where(eq(schema.agent_generation_drafts.conversation_id, project.conversationId))
+              ).map((row) => row.id)
+              await discardConversationBatchDrafts(project.conversationId, tx)
+              await detachConversationBatches(project.conversationId, tx)
+              await tx
+                .delete(schema.agent_conversations)
+                .where(eq(schema.agent_conversations.id, project.conversationId))
+              await tx
+                .delete(schema.media_references)
+                .where(
+                  and(
+                    eq(schema.media_references.user_id, candidate.userId),
+                    eq(schema.media_references.owner_kind, 'conversation'),
+                    eq(schema.media_references.owner_id, project.conversationId),
+                  ),
+                )
+              deletedConversationId = project.conversationId
+            }
+          }
+
+          return { deleted: true as const, conversationId: deletedConversationId, draftIds }
+        }),
+      )
+      if (!cleaned.deleted) continue
+      removed += 1
+      if (cleaned.conversationId) {
+        await objectStore()
+          .deletePrefix(`agent/${cleaned.conversationId}/`)
+          .catch((error) => {
+            log.warn(
+              {
+                event: 'projects.recycled_conversation_storage_cleanup_failed',
+                projectId: candidate.id,
+                conversationId: cleaned.conversationId,
+                err: String(error),
+              },
+              'recycled conversation prefix left for lifecycle cleanup',
+            )
+          })
+      }
+      for (const draftId of cleaned.draftIds) {
+        await objectStore()
+          .deletePrefix(`${draftId}/in/`)
+          .catch((error) => {
+            log.warn(
+              {
+                event: 'projects.recycled_draft_storage_cleanup_failed',
+                projectId: candidate.id,
+                draftId,
+                err: String(error),
+              },
+              'recycled draft inputs left for lifecycle cleanup',
+            )
+          })
+      }
+    } catch (error) {
+      log.warn(
+        {
+          event: 'projects.recycled_purge_failed',
+          projectId: candidate.id,
+          err: String(error),
+        },
+        'expired recycled project left for the next sweep',
+      )
+    }
+  }
+  return removed
 }

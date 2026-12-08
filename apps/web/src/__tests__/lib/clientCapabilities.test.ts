@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   bootstrapClientCapabilities,
   getClientCapabilityManifest,
+  getGenerationRetentionDays,
   isClientCapabilityEnabled,
   supportsCanvasPendingMedia,
 } from '../../lib/clientCapabilities'
@@ -21,6 +22,28 @@ afterEach(async () => {
 })
 
 describe('client capability bootstrap', () => {
+  it('reads the generation retention window only with cloud sync and a sane value', async () => {
+    const serve = (body: Record<string, unknown>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json({ ...allCapabilitiesOff(), ...body })),
+      )
+    serve({ 'accounts:sync': true, generationRetentionDays: 30 })
+    await bootstrapClientCapabilities(true, 'https://bff.example.com')
+    expect(getGenerationRetentionDays()).toBe(30)
+
+    for (const body of [
+      { 'accounts:sync': false, generationRetentionDays: 30 },
+      { 'accounts:sync': true, generationRetentionDays: 0 },
+      { 'accounts:sync': true, generationRetentionDays: '30' },
+      { 'accounts:sync': true },
+    ]) {
+      serve(body)
+      await bootstrapClientCapabilities(true, 'https://bff.example.com')
+      expect(getGenerationRetentionDays()).toBeUndefined()
+    }
+  })
+
   it('loads only the BFF manifest and resolves enabled capabilities', async () => {
     const fetchSpy = vi.fn(async () =>
       Response.json({

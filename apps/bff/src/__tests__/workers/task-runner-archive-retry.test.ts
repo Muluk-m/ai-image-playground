@@ -20,6 +20,7 @@ await import('../../bootstrap/task-lifecycle')
 const { close: closeDb, db, schema } = await import('../../db/client')
 const { runTask } = await import('../../workers/task-runner')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { MAX_ATTEMPTS, RETRY_BACKOFF_MS } = await import('../../lib/retry')
 
@@ -154,5 +155,159 @@ describe('durable archive retry budget', () => {
     })
     expect(row?.errorMessage).toContain('超过 1 小时')
     expect(row?.completedAt).not.toBeNull()
+  })
+
+  it('fails fast with a clear message on deterministic media_quota_exceeded instead of retrying for an hour', async () => {
+    const sharp = (await import('sharp')).default
+    const png = new Uint8Array(
+      await sharp({ create: { width: 8, height: 8, channels: 3, background: '#112233' } })
+        .png()
+        .toBuffer(),
+    )
+    const durable = Object.assign(new InMemoryObjectStore(), {
+      sign: () => 'https://durable.test/object',
+    })
+    setDurableMediaStoreForTesting(durable)
+    const userId = 'quota-full-user'
+    try {
+      await db
+        .insert(schema.users)
+        .values({
+          id: userId,
+          username: 'quota-full@example.com',
+          password_hash: 'hash',
+          status: 'active',
+          created_at: 1,
+          updated_at: 1,
+        })
+        .onConflictDoNothing()
+      const { config } = await import('../../config')
+      const quotaLimit = config.operator.quotas['sync:user-media-bytes']
+      await db
+        .insert(schema.media_objects)
+        .values({
+          id: 'existing-full-media',
+          user_id: userId,
+          sha256: 'full-hash',
+          bytes: quotaLimit,
+          content_type: 'image/png',
+          status: 'ready',
+          reserved_bytes: quotaLimit,
+          staging_key: `staging/${userId}/full`,
+          object_key: `objects/${userId}/existing-full-media/u1/original`,
+          preview_key: `objects/${userId}/existing-full-media/u1/preview.webp`,
+          expires_at: Date.now() + 60_000,
+          created_at: 1,
+          updated_at: 1,
+        })
+        .onConflictDoNothing()
+      const checkpoint = {
+        archive_store: 'durable',
+        data: [{ object: 'archive-quota-full/out/0', mime: 'image/png' }],
+      }
+      await durable.write('archive-quota-full/out/0', png, 'image/png')
+      await insertTestTasks(db, {
+        id: 'archive-quota-full',
+        user_id: userId,
+        provider: 'openai-compat',
+        model: 'test-model',
+        status: 'queued',
+        request_payload: { prompt: 'already generated' },
+        archive_payload: checkpoint,
+        submitted_at: Date.now() - 10_000,
+      })
+
+      await runTask('archive-quota-full')
+
+      const row = await readTask('archive-quota-full')
+      expect(row).toMatchObject({
+        status: 'failed',
+        errorType: 'object_storage_error',
+        attempt: 0,
+        invocations: 0,
+        archivePayload: checkpoint,
+      })
+      expect(row?.errorMessage).toContain('云端存储空间已满')
+      expect(row?.completedAt).not.toBeNull()
+    } finally {
+      setDurableMediaStoreForTesting()
+      await db.delete(schema.tasks)
+      await db.delete(schema.media_objects)
+      await db.delete(schema.users)
+    }
+  })
+
+  it('fails fast with a Chinese fallback on 422 invalid image and keeps retrying transient archive errors', async () => {
+    const durable = Object.assign(new InMemoryObjectStore(), {
+      sign: () => 'https://durable.test/object',
+    })
+    setDurableMediaStoreForTesting(durable)
+    const userId = 'archive-422-user'
+    try {
+      await db
+        .insert(schema.users)
+        .values({
+          id: userId,
+          username: 'archive-422@example.com',
+          password_hash: 'hash',
+          status: 'active',
+          created_at: 1,
+          updated_at: 1,
+        })
+        .onConflictDoNothing()
+
+      // 422 损坏图片字节：直接终态失败并给出中文兜底文案。
+      const badCheckpoint = {
+        archive_store: 'durable',
+        data: [{ object: 'archive-422-bad/out/0', mime: 'image/png' }],
+      }
+      await durable.write('archive-422-bad/out/0', new Uint8Array([1, 2, 3, 4]), 'image/png')
+      await insertTestTasks(db, {
+        id: 'archive-422-bad',
+        user_id: userId,
+        provider: 'openai-compat',
+        model: 'test-model',
+        status: 'queued',
+        request_payload: { prompt: 'corrupt png' },
+        archive_payload: badCheckpoint,
+        submitted_at: Date.now() - 10_000,
+      })
+      await runTask('archive-422-bad')
+      const badRow = await readTask('archive-422-bad')
+      expect(badRow).toMatchObject({
+        status: 'failed',
+        errorType: 'object_storage_error',
+        archivePayload: badCheckpoint,
+      })
+      expect(badRow?.errorMessage).toBe('生成结果校验失败，无法保存到云端。')
+
+      // 瞬态对象读取失败（非 413/422 MediaError）：继续走 requeueArchive 重试。
+      const transientCheckpoint = {
+        archive_store: 'durable',
+        data: [{ object: 'archive-transient/out/0', mime: 'image/png' }],
+      }
+      await durable.write('archive-transient/out/0', new Uint8Array([1, 2, 3, 4]), 'image/png')
+      durable.open = () => Promise.reject(new Error('transient r2 timeout'))
+      await insertTestTasks(db, {
+        id: 'archive-transient',
+        user_id: userId,
+        provider: 'openai-compat',
+        model: 'test-model',
+        status: 'queued',
+        request_payload: { prompt: 'transient' },
+        archive_payload: transientCheckpoint,
+        submitted_at: Date.now() - 10_000,
+      })
+      await runTask('archive-transient')
+      const transientRow = await readTask('archive-transient')
+      expect(transientRow?.status).toBe('queued')
+      expect(transientRow?.completedAt).toBeNull()
+      expect(transientRow?.next).toBeGreaterThan(Date.now())
+    } finally {
+      setDurableMediaStoreForTesting()
+      await db.delete(schema.tasks)
+      await db.delete(schema.media_objects)
+      await db.delete(schema.users)
+    }
   })
 })
