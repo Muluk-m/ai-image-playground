@@ -20,6 +20,7 @@ import {
 import { BUILD_META_NAME } from '../boot/constants'
 import { accountScope } from './authScope'
 import { getDeviceId } from './deviceId'
+import { capturePostHogException } from './posthog'
 import { isTraceId, recentFailedTraceId } from './traceContext'
 
 /** 一次页面会话最多报这么多条，出错循环的页面不该一直往外发。 */
@@ -197,15 +198,23 @@ export function reportClientError(
   repeats.set(key, seen + 1)
   accepted += 1
   if (error instanceof Error) reportedErrors.add(error)
+  const release = currentRelease()
+  const traceId = reportTraceId(error)
   pending.push({
     kind,
     name: clip(described.name, CLIENT_ERROR_LIMITS.name),
     message: clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error',
     stack: clip(described.stack, CLIENT_ERROR_LIMITS.stack),
     url: clip(currentUrl(), CLIENT_ERROR_LIMITS.url),
-    release: currentRelease(),
-    traceId: reportTraceId(error),
+    release,
+    traceId,
     context: diagnosticContext,
+  })
+  capturePostHogException(error, {
+    error_kind: kind,
+    ...(traceId ? { trace_id: traceId } : {}),
+    ...(release ? { release } : {}),
+    ...(diagnosticContext ? { error_context: diagnosticContext } : {}),
   })
   scheduleFlush()
   return true

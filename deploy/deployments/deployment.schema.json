@@ -307,6 +307,30 @@
       },
       "additionalProperties": false
     },
+    "analytics": {
+      "type": "object",
+      "properties": {
+        "posthog": {
+          "type": "object",
+          "required": [
+            "apiKey"
+          ],
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiHost": {
+              "type": "string",
+              "pattern": "^https?://[^/\\s]+$",
+              "description": "不带路径和结尾斜杠的 origin"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "ops": {
       "type": "object",
       "required": [

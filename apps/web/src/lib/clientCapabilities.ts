@@ -4,6 +4,7 @@ import {
   type CapabilityKey,
   type ClientCapabilityKey,
   type ClientCapabilityManifest,
+  type ClientPostHogConfig,
   canvasUploadConflictsSupported,
   type MediaLimits,
 } from '@image-playground/shared'
@@ -35,6 +36,7 @@ let attachmentLimits: AttachmentLimits | undefined
 let mediaLimits: MediaLimits | undefined
 let generationRetentionDays: number | undefined
 let directSubmitExactMedia = false
+let posthogConfig: ClientPostHogConfig | undefined
 const CAPABILITY_RETRY_DELAYS_MS = [5000, 10_000]
 const CAPABILITY_DEADLINE_MS = 30_000
 
@@ -48,6 +50,7 @@ export async function bootstrapClientCapabilities(
   mediaLimits = undefined
   generationRetentionDays = undefined
   directSubmitExactMedia = false
+  posthogConfig = undefined
   if (!bffEnabled) return currentManifest
 
   let result: { body: unknown; parsed: ClientCapabilityManifest | null } | null = null
@@ -111,6 +114,26 @@ export async function bootstrapClientCapabilities(
       (body as { directSubmitExactMedia?: unknown }).directSubmitExactMedia === true
     ) {
       directSubmitExactMedia = true
+    }
+    if (typeof body === 'object' && body !== null && 'posthog' in body) {
+      const candidate = (body as { posthog?: unknown }).posthog
+      if (
+        typeof candidate === 'object' &&
+        candidate !== null &&
+        typeof (candidate as { apiKey?: unknown }).apiKey === 'string' &&
+        (candidate as { apiKey: string }).apiKey.trim().length > 0 &&
+        typeof (candidate as { apiHost?: unknown }).apiHost === 'string' &&
+        (candidate as { apiHost: string }).apiHost.trim().length > 0
+      ) {
+        const environment = (candidate as { environment?: unknown }).environment
+        posthogConfig = {
+          apiKey: (candidate as { apiKey: string }).apiKey.trim(),
+          apiHost: (candidate as { apiHost: string }).apiHost.trim().replace(/\/+$/, ''),
+          ...(typeof environment === 'string' && environment.trim()
+            ? { environment: environment.trim() }
+            : {}),
+        }
+      }
     }
   } catch (error) {
     // A missing capability response must never enable a feature.
@@ -224,4 +247,9 @@ export function getAttachmentLimits(): Readonly<AttachmentLimits> | undefined {
 /** 服务端是否支持队列提交原字节媒体直通（避免旧代 BFF 二次压缩破坏幂等哈希）。 */
 export function supportsDirectSubmitExactMedia(): boolean {
   return directSubmitExactMedia
+}
+
+/** 服务端下发的 PostHog 前端配置；未配置或未启用时返回 undefined。 */
+export function getClientPostHogConfig(): Readonly<ClientPostHogConfig> | undefined {
+  return posthogConfig
 }

@@ -78,11 +78,19 @@ export type ClientCapabilityKey = {
 }[CapabilityKey]
 
 export type CapabilityValues = { readonly [Key in CapabilityKey]: boolean }
+export interface ClientPostHogConfig {
+  readonly apiKey: string
+  readonly apiHost: string
+  readonly environment?: string
+}
+
 export type ClientCapabilityManifest = { readonly [Key in ClientCapabilityKey]: boolean } & {
   readonly attachmentLimits?: AttachmentLimits
   readonly mediaLimits?: MediaLimits
   /** 生成记录保留天数；只有回收真正开启（不是 dry-run）时才给，前端据此提示用户。 */
   readonly generationRetentionDays?: number
+  /** PostHog 前端分析/回放/异常追踪配置；未配置时省略，前端不加载 SDK。 */
+  readonly posthog?: ClientPostHogConfig
 }
 /**
  * 普通云媒体（画布原图、按 id 引用的参考图）单张上限，与服务端预约上传时用的是同一份配置。

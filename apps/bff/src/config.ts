@@ -390,6 +390,19 @@ export const config = {
   execution: {
     origin: executorOrigin,
   },
+  analytics: {
+    posthog: {
+      get apiKey(): string {
+        return env('POSTHOG_API_KEY', '')
+      },
+      get apiHost(): string {
+        return bareOrigin('POSTHOG_HOST', env('POSTHOG_HOST', 'https://us.i.posthog.com'))
+      },
+      get environment(): string {
+        return env('POSTHOG_ENVIRONMENT', '')
+      },
+    },
+  },
   worker: {
     activationFile: process.env.WORKER_ACTIVATION_FILE?.trim() ?? '',
     get startPaused() {
