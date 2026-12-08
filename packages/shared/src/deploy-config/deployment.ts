@@ -145,6 +145,24 @@ export const DeploymentSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    analytics: Type.Optional(
+      Type.Object(
+        {
+          posthog: Type.Optional(
+            Type.Object(
+              {
+                /** PostHog Project API Key（公开写令牌，phc_ 开头）。 */
+                apiKey: Type.String({ minLength: 1 }),
+                /** 上报地址；默认直连 https://us.i.posthog.com，后续可切独立反代。 */
+                apiHost: Type.Optional(Origin),
+              },
+              { additionalProperties: false },
+            ),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     ops: Type.Object({ hostAlerts: Type.Boolean() }, { additionalProperties: false }),
     /**
      * Cloudflare Tunnel：每个 Tunnel 的主机名分别转给哪个服务（api = 当前代次的 bff，admin = Admin）。

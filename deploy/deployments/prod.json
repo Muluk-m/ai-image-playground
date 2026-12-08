@@ -87,6 +87,12 @@
   "ops": {
     "hostAlerts": true
   },
+  "analytics": {
+    "posthog": {
+      "apiKey": "phc_uzgRg5HTnt2EW3TZEG9cinqg6PMrJzUPL5GYGm4wx3JR",
+      "apiHost": "https://us.i.posthog.com"
+    }
+  },
   "tunnels": {
     "main": {
       "routes": {
