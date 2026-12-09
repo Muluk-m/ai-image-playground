@@ -148,7 +148,11 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
       description={t('route.loadFailedDescription')}
       retryLabel={t('route.retry')}
     >
-      <Suspense fallback={<RouteLoading label={t('route.loading')} />}>{element}</Suspense>
+      <Suspense
+        fallback={<RouteLoading label={t('route.loading')} retryLabel={t('route.retry')} />}
+      >
+        {element}
+      </Suspense>
     </RouteChunkBoundary>
   )
 

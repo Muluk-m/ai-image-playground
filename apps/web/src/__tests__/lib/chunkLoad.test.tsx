@@ -7,7 +7,13 @@ import {
   PRELOAD_RELOAD_STORAGE_KEY,
   RELOAD_QUERY_PARAM,
 } from '../../boot/constants'
-import { isChunkFailure, lazyWithReload, reloadOnceForChunkFailure } from '../../lib/chunkLoad'
+import {
+  isChunkFailure,
+  lazyWithReload,
+  reloadForChunkFailure,
+  reloadOnceForChunkFailure,
+} from '../../lib/chunkLoad'
+import * as errorReporting from '../../lib/errorReporting'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -117,4 +123,74 @@ it('does not reload for ordinary module errors', async () => {
   await mount(() => Promise.reject(new Error('module threw')))
   expect(host.textContent).toBe('boundary')
   expect(replace).not.toHaveBeenCalled()
+})
+
+it('times out a hanging chunk import, reports it, and reloads once', async () => {
+  vi.useFakeTimers()
+  const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+  try {
+    const Lazy = lazyWithReload(() => new Promise<never>(() => {}), { timeoutMs: 500 })
+    await act(async () => {
+      root.render(
+        <Boundary>
+          <Suspense fallback={<p>loading</p>}>
+            <Lazy />
+          </Suspense>
+        </Boundary>,
+      )
+    })
+    expect(host.textContent).toBe('loading')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(reportSpy).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ name: 'ChunkLoadError' }),
+      { operation: 'route.chunk', stage: 'timeout' },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('hands a timed-out chunk import to the boundary once the reload budget is spent', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|`)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+  try {
+    const Lazy = lazyWithReload(() => new Promise<never>(() => {}), { timeoutMs: 500 })
+    await act(async () => {
+      root.render(
+        <Boundary>
+          <Suspense fallback={<p>loading</p>}>
+            <Lazy />
+          </Suspense>
+        </Boundary>,
+      )
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(host.textContent).toBe('boundary')
+    expect(replace).not.toHaveBeenCalled()
+    expect(reportSpy).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ name: 'ChunkLoadError' }),
+      { operation: 'route.chunk', stage: 'timeout' },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('reloadForChunkFailure clears the auto-reload budget and navigates with a cache-busting param', () => {
+  sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|build-a`)
+  reloadForChunkFailure()
+  expect(sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY)).toBeNull()
+  expect(replace).toHaveBeenCalledTimes(1)
+  const target = new URL(replace.mock.calls[0][0])
+  expect(target.pathname).toBe('/workbench')
+  expect(target.searchParams.has(RELOAD_QUERY_PARAM)).toBe(true)
 })

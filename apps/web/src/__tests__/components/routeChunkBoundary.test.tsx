@@ -40,6 +40,34 @@ describe('RouteChunkBoundary', () => {
   it('keeps the route shell content while a lazy page loads', () => {
     act(() => root.render(createElement(RouteLoading, { label: 'Opening page…' })))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Opening page…')
+    expect(host.querySelector('button')).toBeNull()
+  })
+
+  it('reveals a retry button when a lazy route stays pending past slowAfterMs', () => {
+    vi.useFakeTimers()
+    const onRetry = vi.fn()
+    try {
+      act(() =>
+        root.render(
+          createElement(RouteLoading, {
+            label: 'Opening page…',
+            retryLabel: 'Reload',
+            slowAfterMs: 6000,
+            onRetry,
+          }),
+        ),
+      )
+      expect(host.querySelector('button')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      const button = host.querySelector('button')
+      expect(button?.textContent).toBe('Reload')
+      act(() => button?.click())
+      expect(onRetry).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('recovers the child when retry clears the route failure', () => {
