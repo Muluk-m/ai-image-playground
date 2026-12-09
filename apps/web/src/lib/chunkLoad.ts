@@ -64,12 +64,14 @@ export function lazyWithReload<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {
   return lazy(() =>
-    load().catch((error: unknown) => {
-      if (isChunkFailure(error)) {
-        reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
-        if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
-      }
-      throw error
-    }),
+    Promise.resolve()
+      .then(load)
+      .catch((error: unknown) => {
+        if (isChunkFailure(error)) {
+          reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
+          if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
+        }
+        throw error
+      }),
   )
 }
