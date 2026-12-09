@@ -3,6 +3,8 @@ import { act, Component, createElement, type JSX, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RouteChunkBoundary, { RouteLoading } from '../../components/RouteChunkBoundary'
+import * as chunkLoad from '../../lib/chunkLoad'
+import * as errorReporting from '../../lib/errorReporting'
 
 class ParentBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
@@ -40,6 +42,68 @@ describe('RouteChunkBoundary', () => {
   it('keeps the route shell content while a lazy page loads', () => {
     act(() => root.render(createElement(RouteLoading, { label: 'Opening page…' })))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Opening page…')
+    expect(host.querySelector('button')).toBeNull()
+  })
+
+  it('reveals a retry button when a lazy route stays pending past slowAfterMs and reports stall only while mounted', () => {
+    vi.useFakeTimers()
+    const onRetry = vi.fn()
+    const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+    try {
+      act(() =>
+        root.render(
+          createElement(RouteLoading, {
+            label: 'Opening page…',
+            retryLabel: 'Reload',
+            slowAfterMs: 6000,
+            stallAfterMs: 15000,
+            onRetry,
+          }),
+        ),
+      )
+      expect(host.querySelector('button')).toBeNull()
+      act(() => {
+        vi.advanceTimersByTime(6000)
+      })
+      const button = host.querySelector('button')
+      expect(button?.textContent).toBe('Reload')
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(9000)
+      })
+      expect(reportSpy).toHaveBeenCalledWith('error', expect.any(Error), {
+        operation: 'route.chunk',
+        stage: 'slow',
+      })
+      act(() => button?.click())
+      expect(onRetry).toHaveBeenCalledOnce()
+
+      // Navigating away before stallAfterMs cancels the timer and does not report or reload.
+      reportSpy.mockClear()
+      act(() =>
+        root.render(
+          createElement(RouteLoading, {
+            label: 'Opening page…',
+            retryLabel: 'Reload',
+            slowAfterMs: 6000,
+            stallAfterMs: 15000,
+            onRetry,
+          }),
+        ),
+      )
+      act(() => {
+        vi.advanceTimersByTime(5000)
+        root.render(createElement('p', null, 'Back home'))
+      })
+      act(() => {
+        vi.advanceTimersByTime(20000)
+      })
+      expect(reportSpy).not.toHaveBeenCalled()
+    } finally {
+      reportSpy.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('recovers the child when retry clears the route failure', () => {
@@ -164,5 +228,36 @@ describe('RouteChunkBoundary', () => {
     act(() => root.render(tree()))
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Page unavailable')
     expect(onChunkError).toHaveBeenCalledOnce()
+  })
+
+  it('reports chunk errors to client-errors and uses cache-busting reload by default', () => {
+    const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+    const reloadSpy = vi.spyOn(chunkLoad, 'reloadForChunkFailure').mockImplementation(() => {})
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function BrokenPage(): JSX.Element {
+      throw new Error('Failed to fetch dynamically imported module: /assets/ToolboxPage-old.js')
+    }
+    try {
+      act(() =>
+        root.render(
+          createElement(RouteChunkBoundary, {
+            title: 'Page unavailable',
+            description: 'Try again',
+            retryLabel: 'Reload',
+            children: createElement(BrokenPage),
+          }),
+        ),
+      )
+      expect(reportSpy).toHaveBeenCalledWith('error', expect.any(Error), {
+        operation: 'route.chunk',
+        stage: 'boundary',
+      })
+      act(() => host.querySelector('button')?.click())
+      expect(reloadSpy).toHaveBeenCalledOnce()
+    } finally {
+      reportSpy.mockRestore()
+      reloadSpy.mockRestore()
+      consoleSpy.mockRestore()
+    }
   })
 })

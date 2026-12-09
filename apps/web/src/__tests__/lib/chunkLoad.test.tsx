@@ -5,9 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   BUILD_META_NAME,
   PRELOAD_RELOAD_STORAGE_KEY,
+  PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY,
   RELOAD_QUERY_PARAM,
 } from '../../boot/constants'
-import { isChunkFailure, lazyWithReload, reloadOnceForChunkFailure } from '../../lib/chunkLoad'
+import {
+  isChunkFailure,
+  lazyWithReload,
+  reloadForChunkFailure,
+  reloadOnceForChunkFailure,
+} from '../../lib/chunkLoad'
+import * as errorReporting from '../../lib/errorReporting'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -98,10 +105,15 @@ it('spends the budget per HTML build: a newer build may reload once more', () =>
   }
 })
 
-it('reloads instead of surfacing a missing chunk', async () => {
+it('reloads and reports instead of surfacing a missing chunk', async () => {
+  const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
   await mount(() => Promise.reject(missing()))
   expect(replace).toHaveBeenCalledTimes(1)
   expect(host.textContent).toBe('loading')
+  expect(reportSpy).toHaveBeenCalledWith('error', expect.any(TypeError), {
+    operation: 'route.chunk',
+    stage: 'failed',
+  })
 })
 
 it('hands the failure to the boundary once the reload budget is spent', async () => {
@@ -117,4 +129,16 @@ it('does not reload for ordinary module errors', async () => {
   await mount(() => Promise.reject(new Error('module threw')))
   expect(host.textContent).toBe('boundary')
   expect(replace).not.toHaveBeenCalled()
+})
+
+it('reloadForChunkFailure clears both reload budgets and navigates with a cache-busting param', () => {
+  sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|build-a`)
+  sessionStorage.setItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY, String(Date.now()))
+  reloadForChunkFailure()
+  expect(sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY)).toBeNull()
+  expect(sessionStorage.getItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY)).toBeNull()
+  expect(replace).toHaveBeenCalledTimes(1)
+  const target = new URL(replace.mock.calls[0][0])
+  expect(target.pathname).toBe('/workbench')
+  expect(target.searchParams.has(RELOAD_QUERY_PARAM)).toBe(true)
 })
