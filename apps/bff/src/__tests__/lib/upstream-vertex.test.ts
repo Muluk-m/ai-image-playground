@@ -850,9 +850,10 @@ describe('Vertex AI size declarations', () => {
       channels: { id: string; models: { id: string; imageSizes?: string[] }[] }[]
     }
     const vertex = shipped.channels.find((channel) => channel.id === 'vertex-images')
-    // 2026-10-22 global 端点实测：512 三个模型都 400，Lite 只出 1K。
+    // 2026-10-22 global 端点实测：512 三个模型都 400，Lite 只出 1K；Nano Banana 3 开放 1K / 2K。
     expect(Object.fromEntries(vertex!.models.map((model) => [model.id, model.imageSizes]))).toEqual(
       {
+        'gemini-nano-banana-3': ['1K', '2K'],
         'gemini-nano-banana-2.1': ['1K', '2K'],
         'gemini-3-pro-image': ['1K', '2K'],
         'gemini-3.1-flash-lite-image': ['1K'],
