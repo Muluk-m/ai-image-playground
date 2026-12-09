@@ -43,7 +43,7 @@ if (args[1] === 'inject') {
     const map = jsFiles()[0] + '.map'
     fs.writeFileSync(path.join(dir, map), '{not json')
   })
-  const release = flag('--release-id')
+  const release = flag('--release-id') || (fs.existsSync(path.join(process.env.HOME, 'release-id')) ? 'release-1' : undefined)
   for (const f of jsFiles()) {
     const file = path.join(dir, f)
     const text = fs.readFileSync(file, 'utf8')
@@ -77,6 +77,8 @@ interface Parts {
   vendor?: string
   lazy?: string
   main?: string
+  /** Order of the entry's dependency list; the chunks, and so their Rollup names, stay the same. */
+  order?: 'vendor-first' | 'lazy-first'
 }
 
 /** Rollup's shape: 8 url-safe characters over the chunk's content and the names it references. */
@@ -84,14 +86,17 @@ const rollupHash = (...parts: string[]) =>
   createHash('sha256').update(parts.join('\0')).digest('base64url').slice(0, 8)
 
 /** A Vite-like dist: hidden sourcemaps, so no `sourceMappingURL` comments except the one we add. */
-async function writeDist(dist: string, { vendor = 'v1', lazy = 'l1', main = 'm1' }: Parts = {}) {
+async function writeDist(
+  dist: string,
+  { vendor = 'v1', lazy = 'l1', main = 'm1', order = 'vendor-first' }: Parts = {},
+) {
   const hv = rollupHash('vendor', vendor)
   const hl = rollupHash('lazy', lazy, hv)
   const hm = rollupHash('main', main, hv, hl)
   const files: Record<string, string> = {
     [`react-vendor-${hv}.js`]: `export const react="${vendor}";`,
     [`Lazy-${hl}.js`]: `import{react}from"./react-vendor-${hv}.js";export const lazy="${lazy}"+react;\n//# sourceMappingURL=Lazy-${hl}.js.map`,
-    [`main-${hm}.js`]: `import{react}from"./react-vendor-${hv}.js";const deps=["assets/react-vendor-${hv}.js","assets/Lazy-${hl}.js"];export const run=()=>import("./Lazy-${hl}.js");const m="${main}";`,
+    [`main-${hm}.js`]: `import{react}from"./react-vendor-${hv}.js";const deps=${JSON.stringify(order === 'vendor-first' ? [`assets/react-vendor-${hv}.js`, `assets/Lazy-${hl}.js`] : [`assets/Lazy-${hl}.js`, `assets/react-vendor-${hv}.js`])};export const run=()=>import("./Lazy-${hl}.js");const m="${main}";`,
   }
   await mkdir(join(dist, 'assets'), { recursive: true })
   await mkdir(join(dist, 'en'), { recursive: true })
@@ -268,15 +273,41 @@ it('renames with the same length and rewrites every reference, map included', as
   }
 })
 
-it('changes the name when the injection itself changes the bytes', async () => {
-  const plain = await release('plain')
-  const withRelease = await release('rel', {}, ['--release-id', 'release-1'])
-  // A release id inside the chunk is part of the served bytes, so the name has to follow it.
-  expect(pick(await served(withRelease.dist), 'react-vendor')).not.toBe(
-    pick(await served(plain.dist), 'react-vendor'),
+it('names a chunk differently when only the order of its references differs', async () => {
+  // Same chunks, same Rollup names, same references: only their order in the entry differs.
+  // Not injected, so no chunk id can tell the two apart: the name alone has to.
+  const names: string[] = []
+  for (const order of ['vendor-first', 'lazy-first'] as const) {
+    const dist = join(tmp, order)
+    await writeDist(dist, { order })
+    await stabilizeChunkNames(dist)
+    const main = pick(await served(dist), 'main')
+    names.push(main)
+    expect(await danglingReferences(dist)).toEqual([])
+  }
+  expect(names[0]).not.toBe(names[1])
+})
+
+it('refuses to name chunks that carry a release id, and writes nothing', async () => {
+  const dist = join(tmp, 'rel')
+  const { hv } = await writeDist(dist)
+  await injectFake(dist, bin, ['--release-id', 'release-1'])
+  const before = await Promise.all(
+    (await served(dist)).map(async (name) => [
+      name,
+      await readFile(join(dist, 'assets', name), 'latin1'),
+    ]),
   )
-  expect(withRelease.releaseBound).toHaveLength(3)
-  expect(plain.releaseBound).toEqual([])
+  await expect(stabilizeChunkNames(dist)).rejects.toThrow('release id')
+  expect(
+    await Promise.all(
+      (await served(dist)).map(async (name) => [
+        name,
+        await readFile(join(dist, 'assets', name), 'latin1'),
+      ]),
+    ),
+  ).toEqual(before)
+  expect(await served(dist)).toContain(`react-vendor-${hv}.js`)
 })
 
 it('does nothing, and says so, when there is nothing to rename', async () => {
@@ -291,7 +322,7 @@ async function runUploadScript(
   name: string,
   parts: Parts = {},
   env: Record<string, string> = {},
-  { corruptMap = false } = {},
+  { corruptMap = false, releaseId = false } = {},
 ) {
   const dist = join(tmp, name)
   const home = join(tmp, `home-${name}`)
@@ -299,6 +330,7 @@ async function runUploadScript(
   await mkdir(home, { recursive: true })
   await mkdir(stubs, { recursive: true })
   if (corruptMap) await writeFile(join(home, 'corrupt-map'), '')
+  if (releaseId) await writeFile(join(home, 'release-id'), '')
   const hashes = await writeDist(dist, parts)
 
   const archive = join(tmp, 'archive')
@@ -381,6 +413,20 @@ it('leaves dist as Vite built it, minus the maps, when a step after inject fails
   expect(result.stdout + result.stderr).toContain('Renaming injected chunks failed')
 
   // Same names, same bytes as built: nothing was injected into the real dist, and no map is left.
+  const names = await served(dist)
+  expect(names).toContain(`react-vendor-${hashes.hv}.js`)
+  expect(names.filter((n) => n.endsWith('.map'))).toEqual([])
+  for (const [path, text] of await texts(dist)) expect(text, path).not.toContain('chunkId=')
+  expect(
+    (await readdir(tmp)).filter((n) => n.includes('posthog-stage') || n.includes('posthog-prev')),
+  ).toEqual([])
+})
+
+it('publishes without sourcemaps, as built, when the CLI embedded a release id', async () => {
+  const { dist, result, hashes } = await runUploadScript('script-d', {}, {}, { releaseId: true })
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout + result.stderr).toContain('Renaming injected chunks failed')
+
   const names = await served(dist)
   expect(names).toContain(`react-vendor-${hashes.hv}.js`)
   expect(names.filter((n) => n.endsWith('.map'))).toEqual([])
