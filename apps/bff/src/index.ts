@@ -3,6 +3,7 @@ import { MODEL_CATALOG } from '@image-playground/shared/model-catalog'
 import './bootstrap/agent-runtime'
 import { config } from './config'
 import { close as closeDb, db, schema } from './db/client'
+import { migrateLegacyAvatars } from './lib/account-profile'
 import { loadAccountLifecyclePort } from './lib/billing-ports'
 import { canvasSyncRooms } from './lib/canvasSyncRooms'
 import { isCapabilityEnabled } from './lib/capabilities'
@@ -121,8 +122,15 @@ await refreshOperatorConfig().catch((error) =>
 const runAccountLifecycleMaintenance = async () => {
   await (await loadAccountLifecyclePort()).runMaintenance(Date.now())
 }
+const runLegacyAvatarMigration = async (signal: AbortSignal) => {
+  const migrated = await migrateLegacyAvatars(signal)
+  if (migrated > 0) {
+    log.info({ event: 'avatars.legacy_migrated', count: migrated }, 'migrated legacy avatars')
+  }
+}
 const startupMaintenance = [
   { event: 'startup.private_maintenance_failed', run: runAccountLifecycleMaintenance },
+  { event: 'startup.migrate_legacy_avatars_failed', run: runLegacyAvatarMigration },
   {
     event: 'startup.purge_tasks_failed',
     run: async (signal: AbortSignal) => {
@@ -142,6 +150,7 @@ const stopMaintenance = startPeriodicSteps(
       },
     },
     { event: 'periodic.private_maintenance_failed', run: runAccountLifecycleMaintenance },
+    { event: 'periodic.migrate_legacy_avatars_failed', run: runLegacyAvatarMigration },
     {
       event: 'periodic.purge_client_errors_failed',
       run: async () => {
