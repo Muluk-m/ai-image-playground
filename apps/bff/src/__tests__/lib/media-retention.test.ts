@@ -672,4 +672,190 @@ describe('media retention (#440)', () => {
     expect(await mediaIds()).toEqual([])
     expect(await usage()).toBe(0)
   })
+  describe('recycled project purge guards', () => {
+    async function seedConversation(id: string, deletedAt: number | null = NOW - 35 * DAY) {
+      await db.insert(schema.agent_conversations).values({
+        id,
+        user_id: USER,
+        title: id,
+        created_at: NOW - 40 * DAY,
+        updated_at: NOW - 35 * DAY,
+        ...(deletedAt === null ? {} : { deleted_at: deletedAt }),
+      })
+    }
+
+    async function seedExpiredProject(
+      id: string,
+      options: { conversationId?: string; restoreUntil?: number } = {},
+    ) {
+      await db.insert(schema.canvas_projects).values({
+        id,
+        user_id: USER,
+        name: id,
+        revision: 1,
+        document: { elements: [] } as never,
+        element_count: 0,
+        ...(options.conversationId ? { conversation_id: options.conversationId } : {}),
+        receipts: [],
+        created_at: NOW - 40 * DAY,
+        updated_at: NOW - 35 * DAY,
+        deleted_at: NOW - 35 * DAY,
+        restore_until: options.restoreUntil ?? NOW - 5 * DAY,
+      })
+    }
+
+    const projectIds = async () =>
+      (await db.select({ id: schema.canvas_projects.id }).from(schema.canvas_projects))
+        .map((row) => row.id)
+        .sort()
+
+    it('skips a project whose conversation still has a running execution or an unfinished task, then purges it once idle', async () => {
+      await seedConversation('conv-busy')
+      await seedExpiredProject('proj-busy', { conversationId: 'conv-busy' })
+      await db.insert(schema.agent_executions).values({
+        conversation_id: 'conv-busy',
+        turn_id: 'turn-1',
+        instance: 'bff-test',
+        origin: 'test',
+        state: 'running',
+        heartbeat_at: NOW,
+      })
+
+      expect(await purgeExpiredRecycledProjects(NOW)).toBe(0)
+      expect(await projectIds()).toEqual(['proj-busy'])
+
+      await db
+        .update(schema.agent_executions)
+        .set({ state: 'completed' })
+        .where(eq(schema.agent_executions.conversation_id, 'conv-busy'))
+      await insertTestTasks(db, {
+        id: 'task-busy',
+        user_id: USER,
+        provider: 'openai-compat',
+        model: 'gpt-image-2',
+        status: 'in_progress',
+        agent_conversation_id: 'conv-busy',
+        request_payload: { prompt: 'still generating' },
+        submitted_at: NOW - DAY,
+      })
+      expect(await purgeExpiredRecycledProjects(NOW)).toBe(0)
+      expect(await projectIds()).toEqual(['proj-busy'])
+
+      await db
+        .update(schema.tasks)
+        .set({ status: 'completed', completed_at: NOW })
+        .where(eq(schema.tasks.id, 'task-busy'))
+      expect(await purgeExpiredRecycledProjects(NOW)).toBe(1)
+      expect(await projectIds()).toEqual([])
+    })
+
+    it('purges at most `limit` projects per sweep and advances to the rest on the next one', async () => {
+      for (const id of ['proj-1', 'proj-2', 'proj-3']) await seedExpiredProject(id)
+      await seedExpiredProject('proj-restorable', { restoreUntil: NOW + DAY })
+
+      expect(await purgeExpiredRecycledProjects(NOW, undefined, 2)).toBe(2)
+      expect(await projectIds()).toEqual(['proj-3', 'proj-restorable'])
+      expect(await purgeExpiredRecycledProjects(NOW, undefined, 2)).toBe(1)
+      expect(await projectIds()).toEqual(['proj-restorable'])
+      expect(await purgeExpiredRecycledProjects(NOW, undefined, 2)).toBe(0)
+    })
+
+    it('releases the bound conversation: draft batches go, a batch with nothing in flight detaches and closes, draft inputs are removed', async () => {
+      await seedConversation('conv-bound')
+      await seedConversation('conv-other', null)
+      await seedMedia('m-batch-input')
+      await seedExpiredProject('proj-bound', { conversationId: 'conv-bound' })
+      await db.insert(schema.agent_batches).values([
+        {
+          id: 'batch-draft',
+          user_id: USER,
+          conversation_id: 'conv-bound',
+          origin_turn_id: 'turn-1',
+          tool_call_id: 'call-draft',
+          experience: 'chat',
+          status: 'draft',
+          created_at: NOW - 36 * DAY,
+          updated_at: NOW - 36 * DAY,
+        },
+        {
+          id: 'batch-running',
+          user_id: USER,
+          conversation_id: 'conv-bound',
+          origin_turn_id: 'turn-1',
+          tool_call_id: 'call-running',
+          experience: 'chat',
+          status: 'running',
+          created_at: NOW - 36 * DAY,
+          updated_at: NOW - 36 * DAY,
+        },
+      ])
+      await db.insert(schema.media_references).values({
+        user_id: USER,
+        media_id: 'm-batch-input',
+        owner_kind: 'batch',
+        owner_id: 'batch-draft',
+        created_at: NOW - 36 * DAY,
+      })
+      await db.insert(schema.media_references).values({
+        user_id: USER,
+        media_id: 'm-batch-input',
+        owner_kind: 'batch',
+        owner_id: 'batch-running',
+        created_at: NOW - 36 * DAY,
+      })
+      for (const [id, conversationId] of [
+        ['draft-bound', 'conv-bound'],
+        ['draft-other', 'conv-other'],
+      ] as const) {
+        await db.insert(schema.agent_generation_drafts).values({
+          id,
+          conversation_id: conversationId,
+          turn_id: `turn-${id}`,
+          tool_call_id: `call-${id}`,
+          tool_name: 'generateImage',
+          media: 'image',
+          provider: 'openai-compat',
+          model: 'test-model',
+          prompt: 'test',
+          request: { prompt: 'test' } as never,
+          submission: { ref: 'unused' } as never,
+          created_at: NOW - 35 * DAY,
+        })
+        await objectStorage.write(`${id}/in/ref.png`, new Uint8Array([1]), 'image/png')
+      }
+
+      expect(await purgeExpiredRecycledProjects(NOW)).toBe(1)
+
+      expect(await projectIds()).toEqual([])
+      expect(
+        (
+          await db.select({ id: schema.agent_conversations.id }).from(schema.agent_conversations)
+        ).map((row) => row.id),
+      ).toEqual(['conv-other'])
+      const batches = await db
+        .select({
+          id: schema.agent_batches.id,
+          conversationId: schema.agent_batches.conversation_id,
+          status: schema.agent_batches.status,
+        })
+        .from(schema.agent_batches)
+      // 没有在途尝试的批次已经「落定」：脱离会话后直接关闭，不会停在暂停态。
+      expect(batches).toEqual([{ id: 'batch-running', conversationId: null, status: 'closed' }])
+      expect(
+        await db
+          .select()
+          .from(schema.media_references)
+          .where(eq(schema.media_references.owner_kind, 'batch')),
+      ).toEqual([])
+      expect(
+        (
+          await db
+            .select({ id: schema.agent_generation_drafts.id })
+            .from(schema.agent_generation_drafts)
+        ).map((row) => row.id),
+      ).toEqual(['draft-other'])
+      expect(objectStorage.objects.has('draft-bound/in/ref.png')).toBe(false)
+      expect(objectStorage.objects.has('draft-other/in/ref.png')).toBe(true)
+    })
+  })
 })
