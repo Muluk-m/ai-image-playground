@@ -58,9 +58,10 @@ export default defineConfig(() => {
   const enablePostHogSourcemaps = process.env.POSTHOG_SOURCEMAPS === 'true'
   // posthog-cli sourcemap inject 会在打包后向 .js 末尾写入新的随机 chunkId。
   // /assets/* 带 1 年 immutable 缓存且发布后会做逐字节校验，必须让本次构建产出全新 JS 文件名，
-  // 避免源码未变的 chunk（如 react-vendor）与线上旧 immutable 缓存发生同 URL 不同字节碰撞。
+  // 避免源码未变的 chunk（含 Worker）与线上旧 immutable 缓存发生同 URL 不同字节碰撞。
+  // 末尾追加恰好 8 位十六进制随机盐，保持与 scripts/retain-pages-assets.mjs 的 HASHED 规则兼容。
   const jsFileName = enablePostHogSourcemaps
-    ? `assets/[name]-[hash]-${randomBytes(3).toString('hex')}.js`
+    ? `assets/[name]-[hash]-${randomBytes(4).toString('hex')}.js`
     : undefined
 
   return {
@@ -97,7 +98,16 @@ export default defineConfig(() => {
     },
     // jSquash 用 `new URL('*.wasm', import.meta.url)` 找自己的 wasm；预打包会把路径改坏。
     optimizeDeps: { exclude: ['@jsquash/webp', '@jsquash/avif', '@jsquash/oxipng'] },
-    worker: { format: 'es' as const },
+    worker: {
+      format: 'es' as const,
+      ...(jsFileName
+        ? {
+            rollupOptions: {
+              output: { entryFileNames: jsFileName, chunkFileNames: jsFileName },
+            },
+          }
+        : {}),
+    },
     test: {
       ...vitestGuard('apps/web', parseCLI),
       // i18n 初始化跟着 locale 走，测试里必须钉死，否则 jsdom 的 en-US 会把

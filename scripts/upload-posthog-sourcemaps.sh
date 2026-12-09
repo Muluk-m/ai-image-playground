@@ -20,7 +20,15 @@ cleanup() {
     rm -rf "$work_dir" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT INT TERM
+on_signal() {
+  sig=$1
+  cleanup
+  trap - "$sig" EXIT
+  kill -"$sig" "$$"
+}
+trap cleanup EXIT
+trap 'on_signal INT' INT
+trap 'on_signal TERM' TERM
 
 api_key=${POSTHOG_CLI_API_KEY:-${POSTHOG_CLI_TOKEN:-}}
 project_id=${POSTHOG_CLI_PROJECT_ID:-${POSTHOG_CLI_ENV_ID:-}}
@@ -113,14 +121,34 @@ if [ -z "$cli_bin" ] || [ ! -f "$cli_bin" ] || ! chmod +x "$cli_bin"; then
 fi
 
 # Isolate env so unrelated deploy credentials (e.g. CLOUDFLARE_API_TOKEN) are never exposed to posthog-cli.
+# Enforce a bounded per-command timeout so a stalled PostHog network call can never exhaust the CI job timeout.
+cli_timeout=${POSTHOG_CLI_TIMEOUT:-120}
 run_posthog_cli() {
-  env -i \
-    PATH="$PATH" \
-    HOME="${HOME:-$work_dir}" \
-    POSTHOG_CLI_API_KEY="$api_key" \
-    POSTHOG_CLI_PROJECT_ID="$project_id" \
-    POSTHOG_CLI_HOST="$host" \
-    "$cli_bin" "$@"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$cli_timeout" env -i \
+      PATH="$PATH" \
+      HOME="${HOME:-$work_dir}" \
+      POSTHOG_CLI_API_KEY="$api_key" \
+      POSTHOG_CLI_PROJECT_ID="$project_id" \
+      POSTHOG_CLI_HOST="$host" \
+      "$cli_bin" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    gtimeout "$cli_timeout" env -i \
+      PATH="$PATH" \
+      HOME="${HOME:-$work_dir}" \
+      POSTHOG_CLI_API_KEY="$api_key" \
+      POSTHOG_CLI_PROJECT_ID="$project_id" \
+      POSTHOG_CLI_HOST="$host" \
+      "$cli_bin" "$@"
+  else
+    env -i \
+      PATH="$PATH" \
+      HOME="${HOME:-$work_dir}" \
+      POSTHOG_CLI_API_KEY="$api_key" \
+      POSTHOG_CLI_PROJECT_ID="$project_id" \
+      POSTHOG_CLI_HOST="$host" \
+      "$cli_bin" "$@"
+  fi
 }
 
 echo "Injecting PostHog chunk IDs in $assets_dir..."
