@@ -42,6 +42,19 @@ await insertTestTasks(writer.db, [
     request_payload: { prompt: 'policy', device_id: 'hm-dev' },
   },
   {
+    id: 'hm-gpt-direct-storage-quota',
+    provider: 'openai-compat',
+    model: 'gpt-image-1.5',
+    gpt_route: 'direct',
+    status: 'failed',
+    // 用户云端存储已满：用户侧原因，不算这条路由的系统失败，includePolicy 也不影响它。
+    error_type: 'storage_quota_exceeded',
+    submitted_at: now - 4 * minute,
+    started_at: now - 4 * minute + 800,
+    completed_at: now - 4 * minute + 5_000,
+    request_payload: { prompt: 'storage full', device_id: 'hm-dev' },
+  },
+  {
     id: 'hm-gpt-direct-retry-ok',
     provider: 'openai-compat',
     model: 'gpt-image-1.5',
