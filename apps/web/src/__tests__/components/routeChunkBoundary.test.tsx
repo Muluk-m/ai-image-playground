@@ -45,9 +45,10 @@ describe('RouteChunkBoundary', () => {
     expect(host.querySelector('button')).toBeNull()
   })
 
-  it('reveals a retry button when a lazy route stays pending past slowAfterMs', () => {
+  it('reveals a retry button when a lazy route stays pending past slowAfterMs and reports stall only while mounted', () => {
     vi.useFakeTimers()
     const onRetry = vi.fn()
+    const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
     try {
       act(() =>
         root.render(
@@ -55,6 +56,7 @@ describe('RouteChunkBoundary', () => {
             label: 'Opening page…',
             retryLabel: 'Reload',
             slowAfterMs: 6000,
+            stallAfterMs: 15000,
             onRetry,
           }),
         ),
@@ -65,9 +67,41 @@ describe('RouteChunkBoundary', () => {
       })
       const button = host.querySelector('button')
       expect(button?.textContent).toBe('Reload')
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(9000)
+      })
+      expect(reportSpy).toHaveBeenCalledWith('error', expect.any(Error), {
+        operation: 'route.chunk',
+        stage: 'slow',
+      })
       act(() => button?.click())
       expect(onRetry).toHaveBeenCalledOnce()
+
+      // Navigating away before stallAfterMs cancels the timer and does not report or reload.
+      reportSpy.mockClear()
+      act(() =>
+        root.render(
+          createElement(RouteLoading, {
+            label: 'Opening page…',
+            retryLabel: 'Reload',
+            slowAfterMs: 6000,
+            stallAfterMs: 15000,
+            onRetry,
+          }),
+        ),
+      )
+      act(() => {
+        vi.advanceTimersByTime(5000)
+        root.render(createElement('p', null, 'Back home'))
+      })
+      act(() => {
+        vi.advanceTimersByTime(20000)
+      })
+      expect(reportSpy).not.toHaveBeenCalled()
     } finally {
+      reportSpy.mockRestore()
       vi.useRealTimers()
     }
   })

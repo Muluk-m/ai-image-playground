@@ -5,6 +5,8 @@ import { Button } from './ui/button'
 
 /** 路由懒加载超过该时长仍未完成时展示手动刷新按钮，避免弱网卡连接时用户只能干等。 */
 export const ROUTE_LOADING_SLOW_MS = 6_000
+/** 路由懒加载持续卡在该占位页超过该时长时上报一次客户端卡顿日志，切走或加载完成即取消。 */
+export const ROUTE_LOADING_STALL_MS = 15_000
 
 interface RouteChunkBoundaryProps {
   children: ReactNode
@@ -96,11 +98,13 @@ export function RouteLoading({
   label,
   retryLabel,
   slowAfterMs = ROUTE_LOADING_SLOW_MS,
+  stallAfterMs = ROUTE_LOADING_STALL_MS,
   onRetry,
 }: {
   label: string
   retryLabel?: string
   slowAfterMs?: number
+  stallAfterMs?: number
   onRetry?: () => void
 }) {
   const [slow, setSlow] = useState(false)
@@ -111,6 +115,17 @@ export function RouteLoading({
     const timer = setTimeout(() => setSlow(true), slowAfterMs)
     return () => clearTimeout(timer)
   }, [retryLabel, slowAfterMs])
+
+  useEffect(() => {
+    if (!Number.isFinite(stallAfterMs) || stallAfterMs <= 0) return
+    const timer = setTimeout(() => {
+      reportClientError('error', new Error(`Route chunk load stalled after ${stallAfterMs}ms`), {
+        operation: 'route.chunk',
+        stage: 'slow',
+      })
+    }, stallAfterMs)
+    return () => clearTimeout(timer)
+  }, [stallAfterMs])
 
   return (
     <div className="flex min-h-[min(32rem,calc(100dvh-8rem))] items-center justify-center p-6">
