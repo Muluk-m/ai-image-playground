@@ -106,8 +106,8 @@ export function RouteLoading({
   const [slow, setSlow] = useState(false)
 
   useEffect(() => {
-    if (!retryLabel || !Number.isFinite(slowAfterMs) || slowAfterMs <= 0) return
     setSlow(false)
+    if (!retryLabel || !Number.isFinite(slowAfterMs) || slowAfterMs <= 0) return
     const timer = setTimeout(() => setSlow(true), slowAfterMs)
     return () => clearTimeout(timer)
   }, [retryLabel, slowAfterMs])

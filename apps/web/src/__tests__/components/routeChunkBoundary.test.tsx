@@ -3,6 +3,8 @@ import { act, Component, createElement, type JSX, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RouteChunkBoundary, { RouteLoading } from '../../components/RouteChunkBoundary'
+import * as chunkLoad from '../../lib/chunkLoad'
+import * as errorReporting from '../../lib/errorReporting'
 
 class ParentBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
@@ -192,5 +194,36 @@ describe('RouteChunkBoundary', () => {
     act(() => root.render(tree()))
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Page unavailable')
     expect(onChunkError).toHaveBeenCalledOnce()
+  })
+
+  it('reports chunk errors to client-errors and uses cache-busting reload by default', () => {
+    const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+    const reloadSpy = vi.spyOn(chunkLoad, 'reloadForChunkFailure').mockImplementation(() => {})
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    function BrokenPage(): JSX.Element {
+      throw new Error('Failed to fetch dynamically imported module: /assets/ToolboxPage-old.js')
+    }
+    try {
+      act(() =>
+        root.render(
+          createElement(RouteChunkBoundary, {
+            title: 'Page unavailable',
+            description: 'Try again',
+            retryLabel: 'Reload',
+            children: createElement(BrokenPage),
+          }),
+        ),
+      )
+      expect(reportSpy).toHaveBeenCalledWith('error', expect.any(Error), {
+        operation: 'route.chunk',
+        stage: 'boundary',
+      })
+      act(() => host.querySelector('button')?.click())
+      expect(reloadSpy).toHaveBeenCalledOnce()
+    } finally {
+      reportSpy.mockRestore()
+      reloadSpy.mockRestore()
+      consoleSpy.mockRestore()
+    }
   })
 })

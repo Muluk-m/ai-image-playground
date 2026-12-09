@@ -1,5 +1,10 @@
 import { type ComponentType, type LazyExoticComponent, lazy } from 'react'
-import { BUILD_META_NAME, PRELOAD_RELOAD_STORAGE_KEY, RELOAD_QUERY_PARAM } from '../boot/constants'
+import {
+  BUILD_META_NAME,
+  PRELOAD_RELOAD_STORAGE_KEY,
+  PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY,
+  RELOAD_QUERY_PARAM,
+} from '../boot/constants'
 import { reportClientError } from './errorReporting'
 
 /**
@@ -61,10 +66,11 @@ export function reloadOnceForChunkFailure(): boolean {
   return true
 }
 
-/** 用户手动点击重试：清空自动刷新预算并带时间戳重拉 HTML，绕过旧缓存或卡死的连接。 */
+/** 用户手动点击重试：清空自动刷新与资源恢复预算并带时间戳重拉 HTML，绕过旧缓存或卡死的连接。 */
 export function reloadForChunkFailure(): void {
   try {
     sessionStorage.removeItem(PRELOAD_RELOAD_STORAGE_KEY)
+    sessionStorage.removeItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY)
   } catch {
     // 隐私模式或禁用 storage 时直接继续刷新。
   }
@@ -72,7 +78,7 @@ export function reloadForChunkFailure(): void {
 }
 
 function withChunkTimeout<T>(load: () => Promise<T>, timeoutMs: number): Promise<T> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return load()
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.resolve().then(load)
   return new Promise<T>((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
@@ -80,20 +86,22 @@ function withChunkTimeout<T>(load: () => Promise<T>, timeoutMs: number): Promise
       settled = true
       reject(createChunkTimeoutError(timeoutMs))
     }, timeoutMs)
-    load().then(
-      (value) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error: unknown) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        reject(error)
-      },
-    )
+    Promise.resolve()
+      .then(load)
+      .then(
+        (value) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(value)
+        },
+        (error: unknown) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          reject(error)
+        },
+      )
   })
 }
 

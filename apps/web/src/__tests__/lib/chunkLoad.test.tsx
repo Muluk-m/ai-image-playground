@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   BUILD_META_NAME,
   PRELOAD_RELOAD_STORAGE_KEY,
+  PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY,
   RELOAD_QUERY_PARAM,
 } from '../../boot/constants'
 import {
@@ -185,12 +186,58 @@ it('hands a timed-out chunk import to the boundary once the reload budget is spe
   }
 })
 
-it('reloadForChunkFailure clears the auto-reload budget and navigates with a cache-busting param', () => {
+it('reloadForChunkFailure clears both reload budgets and navigates with a cache-busting param', () => {
   sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|build-a`)
+  sessionStorage.setItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY, String(Date.now()))
   reloadForChunkFailure()
   expect(sessionStorage.getItem(PRELOAD_RELOAD_STORAGE_KEY)).toBeNull()
+  expect(sessionStorage.getItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY)).toBeNull()
   expect(replace).toHaveBeenCalledTimes(1)
   const target = new URL(replace.mock.calls[0][0])
   expect(target.pathname).toBe('/workbench')
   expect(target.searchParams.has(RELOAD_QUERY_PARAM)).toBe(true)
+})
+
+it('reports non-timeout chunk failures with stage=failed and clears timer after normal load', async () => {
+  vi.useFakeTimers()
+  const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+  try {
+    const Ok = lazyWithReload(() => Promise.resolve({ default: () => <p>ok</p> }), {
+      timeoutMs: 500,
+    })
+    await act(async () => {
+      root.render(
+        <Boundary>
+          <Suspense fallback={<p>loading</p>}>
+            <Ok />
+          </Suspense>
+        </Boundary>,
+      )
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(host.textContent).toBe('ok')
+    expect(reportSpy).not.toHaveBeenCalled()
+
+    const Failed = lazyWithReload(() => Promise.reject(missing()), { timeoutMs: 500 })
+    await act(async () => {
+      root.render(
+        <Boundary>
+          <Suspense fallback={<p>loading</p>}>
+            <Failed />
+          </Suspense>
+        </Boundary>,
+      )
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(reportSpy).toHaveBeenCalledWith('error', expect.any(TypeError), {
+      operation: 'route.chunk',
+      stage: 'failed',
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })
