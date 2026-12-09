@@ -900,6 +900,174 @@
       }
     },
     {
+      "id": "gemini-nano-banana-3",
+      "vendor": "google",
+      "family": "gemini",
+      "media": "image",
+      "image": {
+        "operations": [
+          "generate",
+          "edit"
+        ],
+        "tiers": [
+          {
+            "id": "1K",
+            "pixels": {
+              "1:1": "1024x1024",
+              "3:4": "896x1200",
+              "9:16": "768x1376",
+              "4:3": "1200x896",
+              "16:9": "1376x768",
+              "2:3": "848x1264",
+              "3:2": "1264x848",
+              "21:9": "1584x672",
+              "4:5": "928x1152",
+              "5:4": "1152x928"
+            }
+          },
+          {
+            "id": "2K",
+            "pixels": {
+              "1:1": "2048x2048",
+              "3:4": "1792x2400",
+              "9:16": "1536x2752",
+              "4:3": "2400x1792",
+              "16:9": "2752x1536",
+              "2:3": "1696x2528",
+              "3:2": "2528x1696",
+              "21:9": "3168x1344",
+              "4:5": "1856x2304",
+              "5:4": "2304x1856"
+            }
+          },
+          {
+            "id": "4K",
+            "pixels": {
+              "1:1": "4096x4096",
+              "3:4": "3584x4800",
+              "9:16": "3072x5504",
+              "4:3": "4800x3584",
+              "16:9": "5504x3072",
+              "2:3": "3392x5056",
+              "3:2": "5056x3392",
+              "21:9": "6336x2688",
+              "4:5": "3712x4608",
+              "5:4": "4608x3712"
+            }
+          }
+        ],
+        "ratios": [
+          "1:1",
+          "3:4",
+          "9:16",
+          "4:3",
+          "16:9",
+          "2:3",
+          "3:2",
+          "21:9",
+          "4:5",
+          "5:4"
+        ],
+        "surfaces": {
+          "direct": {
+            "ratios": [
+              "1:1",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "3:2",
+              "2:3",
+              "4:5",
+              "5:4",
+              "21:9"
+            ],
+            "customSize": false
+          },
+          "agent": {
+            "ratios": [
+              "1:1",
+              "3:4",
+              "9:16",
+              "4:3",
+              "16:9"
+            ],
+            "customSize": false
+          }
+        },
+        "ratioVia": [
+          "param"
+        ],
+        "autoRatio": true,
+        "defaultTier": "1K",
+        "wire": {
+          "kind": "tier-token",
+          "param": "imageConfig.imageSize",
+          "tokens": {
+            "1K": "1K",
+            "2K": "2K",
+            "4K": "4K"
+          }
+        },
+        "count": {
+          "max": 10,
+          "singleTask": false
+        },
+        "references": {
+          "max": 14
+        },
+        "thinking": {
+          "levels": [
+            "minimal",
+            "high"
+          ]
+        },
+        "etaSeconds": {
+          "1K": 14,
+          "2K": 22,
+          "4K": 114
+        }
+      },
+      "pricing": {
+        "unit": "image",
+        "tierMultiplier": {
+          "1K": 1,
+          "2K": 1.5,
+          "4K": 3.4
+        }
+      },
+      "evidence": {
+        "tiers": {
+          "source": "docs",
+          "at": "2026-12-09",
+          "note": "Vertex global Nano Banana 3 支持原生 1K/2K 与 4K/8K 上采样；平台目录沿用 1K/2K/4K 档位，渠道当前开放 1K/2K"
+        },
+        "ratios": {
+          "source": "docs",
+          "at": "2026-12-09",
+          "note": "支持 GEMINI_ASPECT_RATIOS 全部 10 档，1:8/8:1 等长条比例不开放；直出界面 10 档，Agent 菜单 5 档"
+        },
+        "count": {
+          "source": "code",
+          "note": "与同家族 Vertex generateContent 一致，多张拆成多条任务"
+        },
+        "references": {
+          "source": "docs",
+          "at": "2026-12-09",
+          "note": "官方支持最多 14 张参考图"
+        },
+        "etaSeconds": {
+          "source": "code",
+          "note": "暂沿用同家族 Nano Banana 2.1 预估值，上线后按实测微调"
+        },
+        "pricing": {
+          "source": "docs",
+          "at": "2026-12-09",
+          "note": "Google 官方定价 1K $0.0336 / 2K $0.0504 (1.5x) / 4K $0.1130 (3.36x≈3.4x)，与 Nano Banana 2.1 同档"
+        }
+      }
+    },
+    {
       "id": "gemini-nano-banana-2.1",
       "vendor": "google",
       "family": "gemini",

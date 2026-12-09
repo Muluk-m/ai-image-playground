@@ -1038,7 +1038,7 @@ describe('shipped channels.json', () => {
     expect(result.warnings.find((w) => w.includes("channel 'vertex-images'"))).toContain(named)
   })
 
-  it('advertises the three Vertex image models last, so they never become the default', () => {
+  it('advertises the Vertex image models last, so they never become the default', () => {
     const result = parseChannelsConfig(shipped, (key) =>
       key === 'OPENAI_API_KEY' ? 'openai-key' : VERTEX_ENV[key],
     )
@@ -1051,6 +1051,7 @@ describe('shipped channels.json', () => {
       auth: { secretRef: 'VERTEX_API_KEY', secret: 'vertex-key' },
       // 10 月 22 日实测：限流按模型各算各的，每个模型连着只放过 2–3 条。
       modelMaxConcurrency: {
+        'gemini-nano-banana-3': 2,
         'gemini-nano-banana-2.1': 2,
         'gemini-3-pro-image': 2,
         'gemini-3.1-flash-lite-image': 2,
@@ -1059,10 +1060,19 @@ describe('shipped channels.json', () => {
     expect(vertex).not.toHaveProperty('maxConcurrency')
     expect(vertex.models).toEqual([
       {
+        id: 'gemini-nano-banana-3',
+        label: 'Nano Banana 3',
+        capabilities: ['generate', 'edit', 'size'],
+        badges: ['latest'],
+        tier: 'fast',
+        etaSeconds: 14,
+        logo: 'nano-banana',
+        imageSizes: ['1K', '2K'],
+      },
+      {
         id: 'gemini-nano-banana-2.1',
         label: 'Nano Banana 2.1',
         capabilities: ['generate', 'edit', 'size'],
-        badges: ['latest'],
         tier: 'fast',
         // 10 月 24 日实测：2.1 约 14 秒、Pro 约 24 秒（Lite 见下）。
         etaSeconds: 14,
@@ -1091,6 +1101,10 @@ describe('shipped channels.json', () => {
     expect(resolveQueueModel('image')).toEqual({
       provider: 'openai-compat',
       model: 'gpt-image-2.5-flare',
+    })
+    expect(resolveQueueModel('image', 'gemini-nano-banana-3')).toEqual({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
     })
     expect(resolveQueueModel('image', 'gemini-3-pro-image')).toEqual({
       provider: 'gemini',

@@ -51,6 +51,7 @@ const STATUS_LABEL: Record<GeminiDirectKeyStatus, string> = {
 }
 
 const MODEL_FRIENDLY_NAME: Record<string, string> = {
+  'gemini-nano-banana-3': 'Nano Banana 3',
   'gemini-nano-banana-2.1': 'Nano Banana 2.1',
   'gemini-3-pro-image': 'Nano Banana Pro',
   'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite',

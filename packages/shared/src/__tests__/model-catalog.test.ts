@@ -100,6 +100,11 @@ describe('model catalog config', () => {
   })
 
   it('records the decided tier pricing (1K base × official cost ratio)', () => {
+    expect(findCatalogModel('gemini-nano-banana-3')?.pricing.tierMultiplier).toEqual({
+      '1K': 1,
+      '2K': 1.5,
+      '4K': 3.4,
+    })
     expect(findCatalogModel('gemini-nano-banana-2.1')?.pricing.tierMultiplier).toEqual({
       '1K': 1,
       '2K': 1.5,
