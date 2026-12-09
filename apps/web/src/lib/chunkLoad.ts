@@ -1,5 +1,11 @@
 import { type ComponentType, type LazyExoticComponent, lazy } from 'react'
-import { BUILD_META_NAME, PRELOAD_RELOAD_STORAGE_KEY, RELOAD_QUERY_PARAM } from '../boot/constants'
+import {
+  BUILD_META_NAME,
+  PRELOAD_RELOAD_STORAGE_KEY,
+  PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY,
+  RELOAD_QUERY_PARAM,
+} from '../boot/constants'
+import { reportClientError } from './errorReporting'
 
 /**
  * 只认分片下载失败。Safari 的裸 `Load failed` 也用于普通 fetch，不能触发刷新。
@@ -15,6 +21,12 @@ export function isChunkFailure(error: unknown): boolean {
   return CHUNK_FAILURE.test(message)
 }
 
+function replaceWithCacheBust(): void {
+  const next = new URL(window.location.href)
+  next.searchParams.set(RELOAD_QUERY_PARAM, String(Date.now()))
+  window.location.replace(next.href)
+}
+
 /** 与启动守卫的 `retry()` 共用预算：同一份 HTML 构建只自动刷新一次，避免循环刷新。 */
 export function reloadOnceForChunkFailure(): boolean {
   if (navigator.onLine === false) return false
@@ -28,23 +40,38 @@ export function reloadOnceForChunkFailure(): boolean {
   } catch {
     return false
   }
-  const next = new URL(window.location.href)
-  next.searchParams.set(RELOAD_QUERY_PARAM, String(Date.now()))
-  window.location.replace(next.href)
+  replaceWithCacheBust()
   return true
 }
 
+/** 用户手动点击重试：清空自动刷新与资源恢复预算并带时间戳重拉 HTML，绕过旧缓存或卡死的连接。 */
+export function reloadForChunkFailure(): void {
+  try {
+    sessionStorage.removeItem(PRELOAD_RELOAD_STORAGE_KEY)
+    sessionStorage.removeItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY)
+  } catch {
+    // 隐私模式或禁用 storage 时直接继续刷新。
+  }
+  replaceWithCacheBust()
+}
+
 /**
- * 发版后旧标签请求的分片可能已不存在：刷新一次拿新 HTML。
- * 已发起刷新时挂起，不让错误先闪出来；预算用完则把错误交给错误边界。
+ * 发版后旧标签请求的分片可能已不存在：上报失败并刷新一次拿新 HTML。
+ * 不对原生 `import()` 做硬超时 reject（避免弱网慢加载被判死、或用户切走路由后后台定时器强刷整页）；
+ * 慢加载提示、手动无缓存刷新与卡顿上报统一挂在已挂载的 `RouteLoading` 生命周期内。
  */
 export function lazyWithReload<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {
   return lazy(() =>
-    load().catch((error: unknown) => {
-      if (isChunkFailure(error) && reloadOnceForChunkFailure()) return new Promise<never>(() => {})
-      throw error
-    }),
+    Promise.resolve()
+      .then(load)
+      .catch((error: unknown) => {
+        if (isChunkFailure(error)) {
+          reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
+          if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
+        }
+        throw error
+      }),
   )
 }
