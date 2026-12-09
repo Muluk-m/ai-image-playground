@@ -20,6 +20,7 @@ export const GEMINI_HOLD_TTL_MS = QUEUE_TIMEOUTS.UPSTREAM_HARD_TIMEOUT_MS + 15 *
  * Vertex / Gemini 图像模型每张图估算单价（micro-USD，1_000_000 = $1.00）。
  * 参考 Google Vertex AI Image 公开定价：
  * - Pro (gemini-3-pro-image): 1K/2K ~$0.134, 4K ~$0.240
+ * - Nano Banana 3 (gemini-nano-banana-3): 1K $0.0336, 2K $0.0504, 4K $0.1130
  * - Flash / Nano Banana 2.1: 1K ~$0.039, 2K ~$0.067, 4K ~$0.101
  * - Flash Lite: 1K ~$0.020, 2K ~$0.039, 4K ~$0.067
  */
@@ -27,6 +28,7 @@ const IMAGE_PRICE_MICRO_USD: Readonly<
   Record<string, Readonly<Record<'1K' | '2K' | '4K', number>>>
 > = {
   'gemini-3-pro-image': { '1K': 134_000, '2K': 134_000, '4K': 240_000 },
+  'gemini-nano-banana-3': { '1K': 33_600, '2K': 50_400, '4K': 113_000 },
   'gemini-nano-banana-2.1': { '1K': 39_000, '2K': 67_000, '4K': 101_000 },
   'gemini-3.1-flash-lite-image': { '1K': 20_000, '2K': 39_000, '4K': 67_000 },
 }
@@ -40,6 +42,7 @@ const DEFAULT_IMAGE_PRICE_MICRO_USD: Readonly<Record<'1K' | '2K' | '4K', number>
 /** 百万输入 token 单价（micro-USD / token = USD / 1M tokens）：用于叠加 prompt + 参考图输入估算。 */
 const INPUT_PRICE_PER_MILLION_USD: Readonly<Record<string, number>> = {
   'gemini-3-pro-image': 2,
+  'gemini-nano-banana-3': 1.5,
   'gemini-nano-banana-2.1': 0.5,
   'gemini-3.1-flash-lite-image': 0.25,
 }
