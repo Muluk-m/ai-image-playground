@@ -4,6 +4,16 @@ set -eu
 # Injects PostHog chunk IDs into built web JS bundles, uploads hidden .map files to PostHog,
 # and removes every .map file from dist before Cloudflare Pages deploys it.
 #
+# Inject rewrites the bytes of every JS file, and /assets/* is cached as immutable, so a file name
+# has to describe the final bytes. The work therefore happens on a copy of dist:
+#   1. inject chunk ids into the copy, outside the git checkout so no release id is embedded
+#      (a release id differs per release and would change every chunk's bytes every time);
+#   2. rename each injected chunk from the hash of its final content and rewrite every reference
+#      (scripts/stabilize-posthog-chunk-names.mjs), so unchanged chunks such as react-vendor keep
+#      their URL from one release to the next;
+#   3. swap the copy in for dist, then upload the maps from the copy.
+# Any failure before the swap leaves dist exactly as Vite built it.
+#
 # Non-blocking by design: an outage or misconfiguration in PostHog must never block a production
 # Pages rollout or rollback. Cleanup always runs on EXIT/INT/TERM so .map files can never leak.
 
@@ -13,12 +23,18 @@ if [ -z "$dist_dir" ] || [ ! -d "$dist_dir" ]; then
   exit 1
 fi
 
+script_dir=$(cd "$(dirname "$0")" && pwd)
+dist_dir=${dist_dir%/}
 work_dir=""
+stage_dir=""
+prev_dir=""
 cleanup() {
   find "$dist_dir" -type f -name '*.map' -delete 2>/dev/null || true
-  if [ -n "$work_dir" ] && [ -d "$work_dir" ]; then
-    rm -rf "$work_dir" 2>/dev/null || true
-  fi
+  for dir in "$work_dir" "$stage_dir" "$prev_dir"; do
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+      rm -rf "$dir" 2>/dev/null || true
+    fi
+  done
 }
 on_signal() {
   sig=$1
@@ -151,16 +167,52 @@ run_posthog_cli() {
   fi
 }
 
-echo "Injecting PostHog chunk IDs in $assets_dir..."
-if ! run_posthog_cli sourcemap inject --directory "$assets_dir"; then
+# Work on a copy next to dist (same filesystem, so the final swap is a rename).
+if ! stage_dir=$(mktemp -d "$dist_dir.posthog-stage.XXXXXX" 2>/dev/null) ||
+   ! cp -R "$dist_dir"/. "$stage_dir"/; then
+  echo "::warning::Failed to stage a copy of $dist_dir; continuing deploy without sourcemaps."
+  exit 0
+fi
+stage_dir=$(cd "$stage_dir" && pwd)
+stage_assets="$stage_dir/assets"
+
+# Run from the temp dir: inside the git checkout the CLI resolves a release from git and embeds its
+# id in every chunk, which would change every file on every release. Chunk ids alone are derived
+# from the chunk's own content, so they are the same for an unchanged chunk in every build.
+echo "Injecting PostHog chunk IDs in $stage_assets..."
+if ! (cd "$work_dir" && run_posthog_cli sourcemap inject --directory "$stage_assets"); then
   echo "::warning::posthog-cli sourcemap inject failed; continuing deploy without sourcemaps."
   exit 0
 fi
 
-echo "Uploading PostHog sourcemaps from $assets_dir (project $project_id)..."
-if ! run_posthog_cli sourcemap upload --directory "$assets_dir" --delete-after; then
-  echo "::warning::posthog-cli sourcemap upload failed; continuing deploy without sourcemaps."
+echo "Naming injected chunks by their final content..."
+if ! node "$script_dir/stabilize-posthog-chunk-names.mjs" "$stage_dir"; then
+  echo "::warning::Renaming injected chunks failed; continuing deploy without sourcemaps."
   exit 0
 fi
 
-echo "✓ Uploaded PostHog sourcemaps and removed local .map files."
+# From here the copy is the bundle to ship. Upload first (it deletes the maps it uploaded), then
+# make sure no map is left in the copy even if the upload failed.
+echo "Uploading PostHog sourcemaps from $stage_assets (project $project_id)..."
+uploaded=1
+if ! run_posthog_cli sourcemap upload --directory "$stage_assets" --delete-after; then
+  echo "::warning::posthog-cli sourcemap upload failed; continuing deploy without sourcemaps."
+  uploaded=0
+fi
+find "$stage_dir" -type f -name '*.map' -delete
+
+prev_dir="$dist_dir.posthog-prev.$$"
+if ! mv "$dist_dir" "$prev_dir"; then
+  echo "::warning::Could not swap in the renamed bundle; continuing deploy with the original bundle."
+  exit 0
+fi
+if ! mv "$stage_dir" "$dist_dir"; then
+  mv "$prev_dir" "$dist_dir"
+  echo "::warning::Could not swap in the renamed bundle; continuing deploy with the original bundle."
+  exit 0
+fi
+stage_dir=""
+
+if [ "$uploaded" = 1 ]; then
+  echo "✓ Uploaded PostHog sourcemaps and removed local .map files."
+fi
