@@ -387,7 +387,11 @@ jobs:
             echo "::error::Test API is not serving the checked release (got '$actual')"
             exit 1
           fi
-      - run: ./scripts/pages-release.sh test
+      - env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: '797563'
+          POSTHOG_CLI_HOST: https://us.posthog.com
+        run: ./scripts/pages-release.sh test
       - uses: ./.github/actions/pages-browser
         with:
           target: https://test.muvloom.online

@@ -55,6 +55,14 @@ function injectSwBuildVersion(): Plugin {
 }
 
 export default defineConfig(() => {
+  const enablePostHogSourcemaps = process.env.POSTHOG_SOURCEMAPS === 'true'
+  // posthog-cli sourcemap inject 会在打包后向 .js 末尾写入新的随机 chunkId。
+  // /assets/* 带 1 年 immutable 缓存且发布后会做逐字节校验，必须让本次构建产出全新 JS 文件名，
+  // 避免源码未变的 chunk（如 react-vendor）与线上旧 immutable 缓存发生同 URL 不同字节碰撞。
+  const jsFileName = enablePostHogSourcemaps
+    ? `assets/[name]-[hash]-${randomBytes(3).toString('hex')}.js`
+    : undefined
+
   return {
     plugins: [
       {
@@ -101,11 +109,15 @@ export default defineConfig(() => {
       // 构建产物的语法必须降到它们读得懂，否则主脚本解析失败，整页停在「工作台暂时无法打开」。
       // 运行时 API 的缺口由 `src/boot/polyfills.ts` 补。入口因此不能用顶层 await。
       target: BROWSER_TARGET,
+      // 仅在发布上传 PostHog Source Map 时产出 hidden sourcemap（不写 sourceMappingURL 注释），
+      // 上传完成后由 scripts/upload-posthog-sourcemaps.sh 删除所有 .map，防止源码映射发布到公开站点。
+      sourcemap: enablePostHogSourcemaps ? 'hidden' : false,
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'index.html'),
         },
         output: {
+          ...(jsFileName ? { entryFileNames: jsFileName, chunkFileNames: jsFileName } : {}),
           // 拆出第三方依赖，缓解 500KB chunk warning + 让缓存复用率更高（首屏 vendor
           // 大概率不变，业务代码改动只 bust 业务 chunk）。用函数形式才能匹配
           // deep imports（react/jsx-runtime、react-dom/client 等）。规则与循环守卫见 src/lib/buildChunks.ts。
