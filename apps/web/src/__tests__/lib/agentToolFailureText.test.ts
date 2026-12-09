@@ -16,6 +16,12 @@ describe('agentToolFailureText', () => {
     )
   })
 
+  it('tells the user their cloud storage is full instead of blaming the generation service', () => {
+    expect(agentToolFailureText('storage_full', 'generateImage')).toBe(
+      '云端存储空间已满，生成结果没能保存。请清理不需要的作品或素材后重试',
+    )
+  })
+
   it('keeps the generic copy for other tools', () => {
     expect(agentToolFailureText('invalid_params', 'editImage')).toBe('这次的参数不成立，没有提交')
     expect(agentToolFailureText('source_unavailable', 'fetchImage')).toBe(

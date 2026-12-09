@@ -479,21 +479,23 @@ async function executeTask(execution: TaskExecution): Promise<void> {
         : err instanceof GptImage26RouteUnavailableError
           ? // 不要用 model_unavailable：那个终态会把整个模型下架，静态图就再也不能走 sub2api。
             'upstream_error'
-          : isStorageError
-            ? 'object_storage_error'
-            : isUnknownResult
-              ? 'upstream_result_unknown'
-              : isContentPolicyRejection({
-                    status: upstreamFailure.status,
-                    message,
-                    payload: upstreamFailure.body,
-                  })
-                ? 'content_policy'
-                : isModelUnavailableRejection({ message, payload: upstreamFailure.body })
-                  ? 'model_unavailable'
-                  : upstreamFailure.status === 429
-                    ? 'rate_limited'
-                    : 'upstream_error'
+          : terminalArchiveMediaError && err.message === 'media_quota_exceeded'
+            ? 'storage_quota_exceeded'
+            : isStorageError
+              ? 'object_storage_error'
+              : isUnknownResult
+                ? 'upstream_result_unknown'
+                : isContentPolicyRejection({
+                      status: upstreamFailure.status,
+                      message,
+                      payload: upstreamFailure.body,
+                    })
+                  ? 'content_policy'
+                  : isModelUnavailableRejection({ message, payload: upstreamFailure.body })
+                    ? 'model_unavailable'
+                    : upstreamFailure.status === 429
+                      ? 'rate_limited'
+                      : 'upstream_error'
 
     const attemptJustFailed = task.attempt_count + 1
     if (

@@ -98,6 +98,15 @@ await insertTestTasks(writer.db, {
   submitted_at: now - 8 * minute,
   completed_at: now - 7 * minute,
 })
+// 用户云端存储已满：用户侧原因，不进「近 15 分钟系统失败」，但仍按自己的类型出现在异常分组里。
+await insertTestTasks(writer.db, {
+  ...base,
+  id: 'ops-storage-quota',
+  status: 'failed',
+  error_type: 'storage_quota_exceeded',
+  submitted_at: now - 6 * minute,
+  completed_at: now - 5 * minute,
+})
 await writer.db.insert(writer.schema.agent_conversations).values({
   id: 'ops-conversation',
   device_id: 'ops-device',
@@ -468,7 +477,7 @@ describe('GET /api/ops', () => {
       server_errors: 2,
       availability: 0.96,
       generation_completed: 1,
-      generation_failed: 1,
+      generation_failed: 2,
       agent_failed: 4,
     })
     const upstream = body.reliability.data.exceptions.find(
@@ -485,6 +494,12 @@ describe('GET /api/ops', () => {
           key: 'upstream_error',
           count: 1,
           example_task_id: 'ops-failed',
+        }),
+        expect.objectContaining({
+          source: 'generation',
+          key: 'storage_quota_exceeded',
+          count: 1,
+          example_task_id: 'ops-storage-quota',
         }),
       ]),
     )
