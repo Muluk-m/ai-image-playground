@@ -33,7 +33,12 @@ import { knownInactiveModels, refreshInactiveModels } from '../lib/model-availab
 import type { TaskUsage } from '../lib/private-overlay'
 import { MediaError } from '../lib/projectMedia'
 import { isAbortError } from '../lib/queueProvider'
-import { isRetryableError, planNextAttempt, shouldRetryEmptyResult } from '../lib/retry'
+import {
+  isRetryableError,
+  planNextAttempt,
+  shouldRetryEmptyResult,
+  vertexServerErrorRetryBefore,
+} from '../lib/retry'
 import { taskFailureLogLevel } from '../lib/task-failure-log'
 import { runInLinkedSpan } from '../lib/telemetry'
 import {
@@ -83,10 +88,24 @@ async function tryScheduleRetry(
   attemptJustFailed: number,
   retryable: boolean,
   errSummary: string,
+  retryBefore?: number,
 ): Promise<boolean> {
   if (!retryable || execution.task.reconciliation_required) return false
   const plan = planNextAttempt(attemptJustFailed)
   if (!plan.shouldRetry) return false
+  if (retryBefore !== undefined && plan.nextRetryAt >= retryBefore) {
+    log.info(
+      {
+        event: 'task.retry_window_elapsed',
+        taskId: execution.taskId,
+        attempt: attemptJustFailed,
+        nextRetryAt: plan.nextRetryAt,
+        retryBefore,
+      },
+      'Vertex server error: task retry would exceed the retry window',
+    )
+    return false
+  }
   if (!(await execution.requeue(attemptJustFailed, plan.nextRetryAt))) return false
 
   log.warn(
@@ -508,6 +527,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
           !pastFallbackCap() &&
           isRetryableError(err),
         message,
+        vertexServerErrorRetryBefore(err, task.submitted_at),
       ))
     ) {
       return
