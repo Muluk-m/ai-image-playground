@@ -8,7 +8,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 ## Agent 模型配置
 
-- 开始任务前，若 `~/.cursor/rules/pstack-models.mdc` 存在，必须完整读取，作为子 Agent 的角色模型与推理预算配置（Codex 会话也须显式读取）；它只约束已获准的子 Agent 调用，不改变主会话模型或委派权限。
+- 要委派子 Agent 时，若 `~/.cursor/rules/pstack-models.mdc` 存在，先读它，作为子 Agent 的角色模型与推理预算配置（Codex 会话也须显式读取）；它只约束已获准的子 Agent 调用，不改变主会话模型或委派权限。
 - 配置缺失时说明未加载；配置的模型不可用时说明限制，不擅自降级。
 
 ## 合并与发布（需 Nain 同意）
@@ -17,7 +17,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 - **生产发布由 Nain 决定。** 合并 `main` 不自动上线；Nain 说发布（或回滚）后，只用幂等入口 `scripts/release.sh [--include <sha>]` 触发或复用进行中的发布，不裸跑 `gh workflow run deploy.yml`，不绕过流水线。绕过流水线、手工改生产服务器或生产数据须 Nain 批准，审批表、上线核对与回滚见[发布手册](docs/agents/release.md)与[部署手册](docs/deploy/image-release.md)；发布后按手册冒烟，验收 API、登录和业务数据后才报告完成。
 - **生产默认只读。** 查生产问题能做和禁止做的操作见[生产只读排查](docs/agents/prod-readonly.md)；生产库不能自己查，写操作一律等 Nain 批准。
 - **前端发布**只用 `scripts/pages-release.sh muvloom|test|admin`，不要直接调底层 `scripts/pages-deploy.sh`（漏掉分支参数曾把未合并分支发到生产）。
-- **测试环境**：推 `test` 一律用 `scripts/test-sync.sh [工作分支...]`，不手工 `git push origin HEAD:test`，不在 `test` 上直接改代码，见[测试环境手册](docs/deploy/test-environment.md)。测试验收不代表获准上生产。
+- **测试环境**：用户要求时才同步到 `test` 并部署测试环境。推 `test` 一律用 `scripts/test-sync.sh [工作分支...]`，不手工 `git push origin HEAD:test`，不在 `test` 上直接改代码，见[测试环境手册](docs/deploy/test-environment.md)。测试验收不代表获准上生产。
 - **CLI 发布**按 [CLI 发布](docs/agents/cli-release.md)：版本号只有一个来源，发版须改齐清单里的几处；`cli-vX.Y.Z` 标签只打在已合并（经 Nain 同意）的提交上。
 - 不得强停在途执行器；迁移须兼容新旧版本。灵感库维护按[灵感库维护手册](docs/deploy/inspiration-maintenance.md)，灵感图只传 `cms-r2.deepclick.com`。灾备见 [R2 按需冷恢复](docs/deploy/cold-recovery.md)。
 
@@ -40,8 +40,9 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 - 提交前：`pnpm exec biome check --write . && pnpm lint`、`pnpm typecheck`、改动包的 `pnpm test`（Bun 数据库测试用 `--filter <路径片段>` 收窄，不要 `bun test <过滤词>` 一次跑多个文件）。任一项不过就不合并、不发布。
 - 存在 `~/.config/test-guard/constrained` 时，全量测试、构建或重任务交远端（`python3 scripts/cloud-test.py submit` 或 CI，见[云端测试](docs/agents/cloud-tests.md)），不要设 `CI` 绕过守卫；云端不可用不擅自回退本机。
 - **只 `git add` 明确改动的文件**（不要 `git add -A`，工作区常有 `.env.local`、`out.png`）；Conventional Commits，一件事一个 commit。
-- 开 PR 前：跑完上面的检查和改动涉及的构建，结果写进 PR「怎么测的」；界面改动附测试环境截图并对照 [apps/web/DESIGN.md](apps/web/DESIGN.md)；开一个不带对话上下文的子 Agent，只给 diff 和 [REVIEW.md](REVIEW.md) 复查，没做就在「怎么测的」写明，并等 `@codex review` 的结果。PR 按 [PR 模板](.github/pull_request_template.md) 写中文说明。
-- `PR rules`（Danger，`scripts/pr-rules.mjs`）不是必需检查，红了要么补齐，要么写明理由交 Nain 决定。作者与 Codex 最多来回 3 轮，3 轮后仍有严重问题就停下交给 Nain；每轮怎么处理的写进 PR「评审处理记录」。
+- 开 PR 前：跑完上面的检查和改动涉及的构建，结果写进 PR「怎么测的」；界面改动附测试环境截图并对照 [apps/web/DESIGN.md](apps/web/DESIGN.md)。PR 按 [PR 模板](.github/pull_request_template.md) 写中文说明。
+- 合并前的评审：CI 全绿，并处理完一次 AI 评审的有效意见。主评审用 `/review`（AI Code Review，目标为 `main` 的 PR 会自动跑），`@codex review` 按需再用。作者与评审最多来回 3 轮，3 轮后仍有严重问题就停下交给 Nain；每轮怎么处理的写进 PR「评审处理记录」。
+- `PR rules`（Danger，`scripts/pr-rules.mjs`）不是必需检查，红了要么补齐，要么写明理由交 Nain 决定。
 
 ## Review guidelines
 
@@ -65,4 +66,4 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 - 领域术语与架构决定：[CONTEXT.md](CONTEXT.md)、[GLOSSARY.md](GLOSSARY.md)、`docs/adr/`；生命周期用 `packages/shared/src/state-machine.ts` 的 `defineMachine`，新生命周期先补表和测试再改写入，见 [docs/state-machines/](docs/state-machines/README.md)。
 - 能力只能由 BFF 求值，前端读 `/api/capabilities`，不要把能力写回 `runtime-config.json`。
-- Issue 与 spec 在 GitHub Issues（[issue-tracker.md](docs/agents/issue-tracker.md)，标签见 [triage-labels.md](docs/agents/triage-labels.md)，领域文档约定见 [domain.md](docs/agents/domain.md)），路线图在 [docs/ROADMAP.md](docs/ROADMAP.md)。复杂改动走 ask-matt 流程（`/grill-with-docs` → `/to-spec` → `/to-tickets` → `/implement`），不用 openspec；本机没有这些命令时不要假装跑过。
+- Issue 与 spec 在 GitHub Issues（[issue-tracker.md](docs/agents/issue-tracker.md)，标签见 [triage-labels.md](docs/agents/triage-labels.md)，领域文档约定见 [domain.md](docs/agents/domain.md)），路线图在 [docs/ROADMAP.md](docs/ROADMAP.md)。复杂改动的完成标准：关键决策记进 `CONTEXT.md` 与 `docs/adr/`，跨会话的活写成带验收标准的 GitHub Issue（可借助本机 ask-matt 技能包）。不用 openspec。

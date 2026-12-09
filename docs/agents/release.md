@@ -10,7 +10,7 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 
 ## 谁拍板
 
-**合并须 Nain 同意**（2026-12-05 Nain 决定，取代 2026-11-24「检查齐了直接合并」的做法）：检查齐了只代表可以请 Nain 合并。合并不等于上线：生产发布按需手动，Nain 说发布后由 Agent 触发并跟进，**回滚也要 Nain 同意**（事故时是否例外待 Nain 决定），**上线后必须冒烟**（见「四、上线核对」）；冒烟不过就修复或按「五、回滚」开 revert PR 并立即通知 Nain，在汇报里说明。绕过流水线、直接动生产服务器或生产数据的手工操作同样要 Nain 批准，因为它们没有检查、也没有自动回滚。
+合并审批以根 [AGENTS.md「合并与发布」](../../AGENTS.md#合并与发布需-nain-同意) 为准（2026-12-05 Nain 决定，取代 2026-11-24「检查齐了直接合并」的做法）。合并不等于上线：生产发布按需手动，Nain 说发布后由 Agent 触发并跟进，**回滚也要 Nain 同意**（事故时是否例外待 Nain 决定），**上线后必须冒烟**（见「四、上线核对」）；冒烟不过就修复或按「五、回滚」开 revert PR 并立即通知 Nain，在汇报里说明。绕过流水线、直接动生产服务器或生产数据的手工操作同样要 Nain 批准，因为它们没有检查、也没有自动回滚。
 
 | 步骤 | 谁拍板 | 说明 |
 | --- | --- | --- |
@@ -24,17 +24,16 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 | 改生产配置与密钥（`prod.json` / Secrets Store / `legacy` 下的 `app.env`） | **需 Nain 批准** | `rendered` 下非密钥配置与能力开关改 `deploy/deployments/prod.json` 走 PR 发布，密钥经 `provision.ts secrets push` 写 Secrets Store；`legacy` 下手工改 `app.env` / `operator-config.json` 须先备份 |
 | 重启、重建、停止生产容器 | **需 Nain 批准** | 包括 `app-compose.sh up` |
 | 共享 segmenter 的 `up` / `rollback` / `detach` | **需 Nain 批准** | 全部部署共用一个实例 |
-| 推 `test` 分支发测试环境 | Agent | 测试环境独立，但调用真实供应商，花的是真钱 |
+| 推 `test` 分支发测试环境 | 用户要求时才做 | 测试环境独立，但调用真实供应商，花的是真钱 |
 
 ## 一、PR 与合并前检查
 
 1. 从最新 `origin/main` 拉工作分支，不在 `main`、`test` 上直接改。提交与 PR 标题按 AGENTS.md「提交、验证与评审」（Conventional Commits，描述用中文）。
 2. 按 AGENTS.md「提交、验证与评审」跑格式化、lint、typecheck 与测试；重任务交给云端或 CI。
 3. 开 PR，按 [PR 模板](../../.github/pull_request_template.md) 填写。改到关键流程要附证据（AGENTS.md「计费、支付与密钥」）；涉及成本要在「成本与影响」写清改了什么、对成本的影响（AGENTS.md「计费、支付与密钥」）。
-4. 合并前三项缺一不可：
+4. 合并前两项都要满足：
    - **CI 全绿**：`Web checks` 等 PR 上的检查都通过。main ruleset 要求经 PR squash 合并且 `Web checks` 为必需检查（2026-11-22 起）。`PR rules` 不是必需检查，红了要补齐或在 PR 里说明理由交 Nain 决定。
-   - **`/review`**：在 PR 评论 `/review` 触发 AI Code Review（`.github/workflows/ai-review.yml`，不阻断合并），处理其中的有效意见。
-   - **`@codex review`**：在 PR 评论 `@codex review`，处理有效意见。评论后 30 分钟仍没有回复就继续，并在 PR 里注明「Codex 30 分钟未回复」。
+   - **一次 AI 评审的有效意见处理完**：主评审是 `/review`（AI Code Review，`.github/workflows/ai-review.yml`，目标为 `main` 的 PR 会自动跑，不阻断合并）；`@codex review` 按需再用。轮次上限见 [REVIEW.md「评审轮次上限」](../../REVIEW.md#评审轮次上限)。
 5. 经 Nain 同意后用 squash merge 合并，合并说明用中文（见上表）；合并后跟进部署并冒烟。
 
 ## 二、测试环境（test 分支）
@@ -139,7 +138,7 @@ curl -fsS https://test.muvloom.online/version.json
 
 - 现象：用户看到了什么、从什么时候开始（时间写 UTC+8）、怎么发现的。
 - 影响：影响了哪些用户、页面、接口或数据，持续多久，有没有数据要修。
-- 哪一层本该拦住：自证（作者自测与子 Agent 复查）/ ocr / Codex / CI / 测试环境验收 / 发布核对，选一层或几层，说明为什么没拦住。
+- 哪一层本该拦住：自证（作者自测）/ ocr / Codex / CI / 测试环境验收 / 发布核对，选一层或几层，说明为什么没拦住。
 - 补在哪：为了下次拦住，改了哪份文档、哪条检查或哪个测试（附 PR 链接）；还没补的写清楚由谁什么时候补。
 ```
 

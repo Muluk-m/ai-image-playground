@@ -13,7 +13,6 @@
 <!--
 贴出实际跑过的命令和结果摘要（lint / typecheck / 测试 / 构建 / 云端测试），不要只写「已测试」。
 改了界面就附测试环境（test.muvloom.online）截图，并跑 `bun run scripts/check-design.ts`（已含在 `pnpm lint` 里）、对照 apps/web/DESIGN.md；关键流程的证据填在「关键流程证据」一节。
-没有做「不带上下文的子 Agent 复查」的，在这里写明「未做子 Agent 复查」，并且必须等 @codex review 的结果再合并。
 -->
 
 ## 风险等级
@@ -60,8 +59,8 @@ PR rules 检查命中成本路径时会打 cost-impact 标签，只写「不涉�
 ## 合并前
 
 - [ ] CI 全绿
-- [ ] 已评论 `/review`，并处理了 AI Code Review 的有效意见
-- [ ] 已评论 `@codex review` 并处理有效意见；30 分钟没有回复时在这里注明超时
+- [ ] 已处理主评审 `/review`（AI Code Review）的有效意见
+- [ ] 如另外用了 `@codex review`：已处理其有效意见
 - [ ] 若涉及成本、定价、额度或结算：已在「成本与影响」写清，并在描述里标明
 
 ## 评审处理记录
