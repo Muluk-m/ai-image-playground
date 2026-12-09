@@ -21,6 +21,6 @@ BFF 内部判断性约定（其余规则见根 [AGENTS.md](../../AGENTS.md) 与 
 格式、图标白名单、`meta.json` 隔离与验证一致性已由 `src/__tests__/lib/agent/shipped-skills.test.ts` 与 `apps/web/src/__tests__/features/agent/lib/agentSkillIcons.test.ts` 强制检查。只需注意测试查不到的两点：
 
 - 正文只能引用真实存在的工具名与参数，不得承诺本轮未提供的能力。
-- `.dockerignore` 是 allowlist：`!apps/bff/skills` 那行不在，镜像里就一条技能都没有且不报错；路径一律用 `import.meta.dir` 解析。
+- 技能目录路径一律用 `import.meta.dir` 解析（`.dockerignore` 的 `!apps/bff/skills` 由 `pnpm lint` 检查）。
 - `description` 必须写「何时用 / 不处理什么」（进系统提示词决定触发）；`meta.json` 的 `summary` 写给用户看「能做成什么」。
 - 技能条数增加会推高每轮预扣，若顶穿 `agent-billing.test.ts` 的 `unitMultiplier` 区间，如实调整并注明原因。`meta.json` 的 `verified` 只由回填工具写入（见 [skill-verification/README.md](./skill-verification/README.md)）。
