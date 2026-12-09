@@ -1,3 +1,4 @@
+import { USER_SIDE_TASK_FAILURES } from '@image-playground/shared'
 import { sql } from 'drizzle-orm'
 import {
   DEFAULT_HEALTH_RANGE,
@@ -137,7 +138,12 @@ async function queryHealthMonitor(
         gpt_route,
         bucket_at,
         COUNT(*) FILTER (WHERE status = 'completed') AS succeeded,
-        COUNT(*) FILTER (WHERE status = 'failed' AND error_type IS DISTINCT FROM 'content_policy') AS system_failed,
+        -- 用户侧失败（内容安全拒图、云端存储已满）不算系统失败：清单与告警、Ops 总览同一份。
+        -- 其中只有 content_policy 单列为 policy_blocked 并受 includePolicy 控制；存储已满既不算失败也不单列。
+        COUNT(*) FILTER (WHERE status = 'failed' AND COALESCE(error_type, '') NOT IN (${sql.join(
+          USER_SIDE_TASK_FAILURES.map((type) => sql`${type}`),
+          sql`, `,
+        )})) AS system_failed,
         COUNT(*) FILTER (WHERE status = 'failed' AND error_type = 'content_policy') AS policy_blocked,
         PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL) AS duration_p50_ms,
         PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE duration_ms IS NOT NULL) AS duration_p95_ms,
