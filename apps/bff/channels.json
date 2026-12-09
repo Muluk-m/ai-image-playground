@@ -257,10 +257,20 @@
       },
       "models": [
         {
+          "id": "gemini-nano-banana-3",
+          "label": "Nano Banana 3",
+          "capabilities": ["generate", "edit", "size"],
+          "badges": ["latest"],
+          "tier": "fast",
+          "etaSeconds": 14,
+          "imageSizes": ["1K", "2K"],
+          "maxConcurrency": 2,
+          "logo": "nano-banana"
+        },
+        {
           "id": "gemini-nano-banana-2.1",
           "label": "Nano Banana 2.1",
           "capabilities": ["generate", "edit", "size"],
-          "badges": ["latest"],
           "tier": "fast",
           "etaSeconds": 14,
           "imageSizes": ["1K", "2K"],
@@ -292,6 +302,7 @@
         "timeout": 600
       },
       "allowedPaths": [
+        "models/gemini-nano-banana-3:generateContent",
         "models/gemini-nano-banana-2.1:generateContent",
         "models/gemini-3-pro-image:generateContent",
         "models/gemini-3.1-flash-lite-image:generateContent"

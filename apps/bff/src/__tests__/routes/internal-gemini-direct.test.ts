@@ -380,6 +380,8 @@ describe('Gemini direct key pool & stats', () => {
     expect(usage).toEqual({ promptTokens: 1000, outputTokens: 700 })
     expect(estimateGeminiCostMicroUsd('gemini-3-pro-image', '2K', 1, usage)).toBe(134_000 + 2000)
     expect(estimateGeminiCostMicroUsd('gemini-3-pro-image', '2K', 0, usage)).toBe(2000)
+    expect(estimateGeminiCostMicroUsd('gemini-nano-banana-3', '1K', 1, usage)).toBe(34_000 + 1500)
+    expect(estimateGeminiCostMicroUsd('gemini-nano-banana-3', '2K', 2, null)).toBe(100_000)
     expect(estimateGeminiCostMicroUsd('gemini-nano-banana-2.1', '1K', 2, null)).toBe(78_000)
   })
 })

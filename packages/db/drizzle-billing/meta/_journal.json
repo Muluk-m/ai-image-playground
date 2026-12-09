@@ -183,6 +183,13 @@
       "when": 1792000000008,
       "tag": "0025_gpt_image_26_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1792000000009,
+      "tag": "0026_nano_banana_3_price",
+      "breakpoints": true
     }
   ]
 }
