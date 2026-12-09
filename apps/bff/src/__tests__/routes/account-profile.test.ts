@@ -26,7 +26,12 @@ process.env.OAUTH_GOOGLE_CLIENT_SECRET = 'google-secret-fixture'
 
 const { app } = await import('../../app')
 const { close: closeDb, db, schema } = await import('../../db/client')
-const { avatarObjectKey, legacyAvatarObjectKey } = await import('../../lib/account-profile')
+const {
+  avatarObjectKey,
+  legacyAvatarObjectKey,
+  migrateLegacyAvatars,
+  resetLegacyAvatarMigrationCursorForTesting,
+} = await import('../../lib/account-profile')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setOAuthFetchForTesting } = await import('../../lib/oauth')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
@@ -320,6 +325,84 @@ describe('account profile', () => {
     expect(reupload.status).toBe(200)
     expect(durable.objects.has(avatarObjectKey(me.user.id))).toBe(true)
     expect(storage.objects.has(legacyKey)).toBe(false)
+  })
+
+  it('migrates legacy avatars to durable without a re-upload, skipping expired ones', async () => {
+    resetLegacyAvatarMigrationCursorForTesting()
+    const ids: string[] = []
+    for (const name of ['legacy-a', 'legacy-expired', 'durable-already']) {
+      const session = await registerAccount(`${name}@example.com`)
+      const me = (await (await request('/api/auth/me', { session })).json()) as {
+        user: { id: string }
+      }
+      ids.push(me.user.id)
+    }
+    const [migratingId, expiredId, durableId] = ids as [string, string, string]
+    const legacyBytes = new Uint8Array([9, 8, 7, 6])
+    await storage.write(legacyAvatarObjectKey(migratingId), legacyBytes, 'image/webp')
+    for (const id of [migratingId, expiredId]) {
+      await db
+        .update(schema.users)
+        .set({ avatar_key: legacyAvatarObjectKey(id), updated_at: 1234 })
+        .where(eq(schema.users.id, id))
+    }
+    await durable.write(avatarObjectKey(durableId), new Uint8Array([1]), 'image/webp')
+    await db
+      .update(schema.users)
+      .set({ avatar_key: avatarObjectKey(durableId), updated_at: 1234 })
+      .where(eq(schema.users.id, durableId))
+
+    // 每批只取一个用户：读不到对象的那个不能把后面的用户卡住。
+    let migrated = 0
+    for (let sweep = 0; sweep < 4; sweep += 1) {
+      migrated += await migrateLegacyAvatars(undefined, 1)
+    }
+    expect(migrated).toBe(1)
+
+    const rows = await db
+      .select({
+        id: schema.users.id,
+        avatar_key: schema.users.avatar_key,
+        updated_at: schema.users.updated_at,
+      })
+      .from(schema.users)
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    expect(byId.get(migratingId)).toMatchObject({
+      avatar_key: avatarObjectKey(migratingId),
+      updated_at: 1234,
+    })
+    expect(durable.objects.get(avatarObjectKey(migratingId))?.bytes).toEqual(legacyBytes)
+    expect(storage.objects.has(legacyAvatarObjectKey(migratingId))).toBe(false)
+    expect(byId.get(expiredId)?.avatar_key).toBe(legacyAvatarObjectKey(expiredId))
+    expect(byId.get(durableId)?.avatar_key).toBe(avatarObjectKey(durableId))
+    expect(durable.objects.get(avatarObjectKey(durableId))?.bytes).toEqual(new Uint8Array([1]))
+
+    resetLegacyAvatarMigrationCursorForTesting()
+    expect(await migrateLegacyAvatars()).toBe(0)
+  })
+
+  it('does not overwrite a newer durable avatar when migrating a legacy key', async () => {
+    resetLegacyAvatarMigrationCursorForTesting()
+    const session = await registerAccount('legacy-race@example.com')
+    const me = (await (await request('/api/auth/me', { session })).json()) as {
+      user: { id: string }
+    }
+    await storage.write(legacyAvatarObjectKey(me.user.id), new Uint8Array([9, 9]), 'image/webp')
+    await durable.write(avatarObjectKey(me.user.id), new Uint8Array([5, 5, 5]), 'image/webp')
+    await db
+      .update(schema.users)
+      .set({ avatar_key: legacyAvatarObjectKey(me.user.id) })
+      .where(eq(schema.users.id, me.user.id))
+
+    expect(await migrateLegacyAvatars()).toBe(1)
+    expect(durable.objects.get(avatarObjectKey(me.user.id))?.bytes).toEqual(
+      new Uint8Array([5, 5, 5]),
+    )
+    const [row] = await db
+      .select({ avatar_key: schema.users.avatar_key })
+      .from(schema.users)
+      .where(eq(schema.users.id, me.user.id))
+    expect(row?.avatar_key).toBe(avatarObjectKey(me.user.id))
   })
 
   it('rejects the wrong type, a lying content type, and a file over 5MB', async () => {
