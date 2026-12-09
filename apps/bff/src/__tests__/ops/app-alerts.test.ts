@@ -121,6 +121,17 @@ await insertTestTasks(writer.db, [
     completed_at: now - 2 * hour,
   },
   {
+    id: 'storage-quota-rejection',
+    user_id: 'full-alert-account',
+    provider: 'openai-compat',
+    model: 'gpt-image-2',
+    status: 'failed',
+    error_type: 'storage_quota_exceeded',
+    request_payload: { prompt: 'x' },
+    submitted_at: now - minute,
+    completed_at: now - minute,
+  },
+  {
     id: 'policy-rejection',
     user_id: 'full-alert-account',
     provider: 'openai-compat',

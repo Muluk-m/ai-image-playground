@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { sqlSumIntegerFromDigitText } from '@image-playground/db'
-import { OPS_THRESHOLDS, QUEUE_TIMEOUTS } from '@image-playground/shared'
+import { OPS_THRESHOLDS, QUEUE_TIMEOUTS, USER_SIDE_TASK_FAILURES } from '@image-playground/shared'
 import { sql } from 'drizzle-orm'
 import {
   DEFAULT_OPS_RANGE,
@@ -376,7 +376,11 @@ async function readReliability(): Promise<OpsReliability> {
         SELECT
           COUNT(*) FILTER (WHERE status = 'completed' AND completed_at >= NOW() - INTERVAL '24 hours') AS day_completed,
           COUNT(*) FILTER (WHERE status = 'failed' AND completed_at >= NOW() - INTERVAL '24 hours') AS day_failed,
-          COUNT(*) FILTER (WHERE status = 'failed' AND error_type IS DISTINCT FROM 'content_policy'
+          COUNT(*) FILTER (WHERE status = 'failed'
+            AND COALESCE(error_type, '') NOT IN (${sql.join(
+              USER_SIDE_TASK_FAILURES.map((type) => sql`${type}`),
+              sql`, `,
+            )})
             AND completed_at >= NOW() - INTERVAL '15 minutes') AS recent_system_failed,
           COUNT(*) FILTER (WHERE status = 'completed') AS week_completed,
           COUNT(*) FILTER (WHERE status = 'failed') AS week_failed

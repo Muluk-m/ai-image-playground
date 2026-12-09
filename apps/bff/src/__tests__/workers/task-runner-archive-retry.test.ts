@@ -157,7 +157,7 @@ describe('durable archive retry budget', () => {
     expect(row?.completedAt).not.toBeNull()
   })
 
-  it('fails fast with a clear message on deterministic media_quota_exceeded instead of retrying for an hour', async () => {
+  it('fails fast as storage_quota_exceeded (user side, not a storage fault) on deterministic media_quota_exceeded instead of retrying for an hour', async () => {
     const sharp = (await import('sharp')).default
     const png = new Uint8Array(
       await sharp({ create: { width: 8, height: 8, channels: 3, background: '#112233' } })
@@ -222,7 +222,7 @@ describe('durable archive retry budget', () => {
       const row = await readTask('archive-quota-full')
       expect(row).toMatchObject({
         status: 'failed',
-        errorType: 'object_storage_error',
+        errorType: 'storage_quota_exceeded',
         attempt: 0,
         invocations: 0,
         archivePayload: checkpoint,

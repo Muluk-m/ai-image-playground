@@ -10,6 +10,7 @@ import {
   type OpsRestoreDrill,
   redactLogText,
   type UpstreamStat,
+  USER_SIDE_TASK_FAILURES,
 } from '@image-playground/shared'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { config } from '../config'
@@ -317,7 +318,10 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
             SELECT t.id, t.model, t.error_type, t.upstream_status, t.completed_at
             FROM tasks t
             WHERE t.kind = 'queue' AND t.status = 'failed'
-              AND t.error_type IS DISTINCT FROM 'content_policy'
+              AND COALESCE(t.error_type, '') NOT IN (${sql.join(
+                USER_SIDE_TASK_FAILURES.map((type) => sql`${type}`),
+                sql`, `,
+              )})
               AND t.completed_at >= NOW() - INTERVAL '15 minutes'
               -- 用提交时间收窄到近 7 天（走 idx_tasks_submitted_at），不必为告警再加索引和迁移。
               -- 任务从提交到结束远短于 7 天（上游硬超时 15 分钟、结果确认 30 分钟就告警），不会漏算。

@@ -77,6 +77,8 @@ export function agentToolFailureText(
       return t('agentTool.insufficient_credits')
     case 'quota_exceeded':
       return t('agentTool.quota_exceeded')
+    case 'storage_full':
+      return t('agentTool.storage_full')
     case 'authentication_required':
       return t('agentTool.authentication_required')
     case 'invalid_params':

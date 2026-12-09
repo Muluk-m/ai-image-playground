@@ -128,6 +128,7 @@ const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-
 const { hashCliSecret } = await import('../../lib/cli/auth')
 // These modules must load after the test database, environment and billing overlay are installed.
 const { runTask } = await import('../../workers/task-runner')
+const { workerSettles } = await import('../helpers/taskWorker')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
 const { _resetDirectBudgetCacheForTesting } = await import('../../lib/upstream/gpt-budget')
 
@@ -1697,6 +1698,28 @@ describe('CLI GPT image pricing', () => {
     expect(requests.every((url) => new URL(url).hostname === 'api.openai.com')).toBe(true)
     const [task] = await selectTestTasks(db).where(eq(schema.tasks.id, jobId))
     expect(task).toMatchObject({ error_type: 'plan_required', next_retry_at: null })
+  })
+
+  it('tells a CLI user a full cloud storage is why the job failed, with its own error code', async () => {
+    const user = await createUser('cli-storage-full')
+    const { access_token } = await connect(user)
+    const created = await call('POST', '/v1/image-jobs', {
+      body: imageJob(),
+      headers: bearer(access_token),
+    })
+    expect(created.status).toBe(200)
+    const jobId = created.json.data.job.job_id as string
+    expect(
+      await workerSettles(jobId, { status: 'failed', errorType: 'storage_quota_exceeded' }),
+    ).toBe(true)
+
+    const job = await call('GET', `/v1/jobs/${jobId}`, { headers: bearer(access_token) })
+    expect(job.json.data).toMatchObject({
+      status: 'failed',
+      terminal: true,
+      error: { code: 'storage_quota_exceeded' },
+    })
+    expect(job.json.data.error.message).toContain('cloud storage is full')
   })
 
   it('rejects a zero budget and leaves the denied idempotency key reusable', async () => {
