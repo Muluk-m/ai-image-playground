@@ -20,6 +20,7 @@ import {
 import { BUILD_META_NAME } from '../boot/constants'
 import { accountScope } from './authScope'
 import { getDeviceId } from './deviceId'
+import { capturePostHogException } from './posthog'
 import { isTraceId, recentFailedTraceId } from './traceContext'
 
 /** 一次页面会话最多报这么多条，出错循环的页面不该一直往外发。 */
@@ -175,6 +176,32 @@ function currentRelease(): string | undefined {
   return meta?.content.slice(0, 12) || undefined
 }
 
+/**
+ * PostHog 上报只保留有限的结构化分类字段，不透传 `causes` 原文或组件栈，
+ * 避免上游错误消息里的凭据或内部细节流向第三方。
+ */
+const POSTHOG_SAFE_CONTEXT_KEYS = [
+  'operation',
+  'stage',
+  'errorName',
+  'errorCode',
+  'status',
+  'incidentId',
+] as const
+
+function sanitizePostHogErrorContext(
+  context: Record<string, unknown> | undefined,
+): Record<string, string | number> | undefined {
+  if (!context) return undefined
+  const safe: Record<string, string | number> = {}
+  for (const key of POSTHOG_SAFE_CONTEXT_KEYS) {
+    const value = context[key]
+    if (typeof value === 'string' && value) safe[key] = value.slice(0, 120)
+    else if (typeof value === 'number' && Number.isFinite(value)) safe[key] = value
+  }
+  return Object.keys(safe).length > 0 ? safe : undefined
+}
+
 /** query 里可能带一次性凭据（OAuth 回跳的 code 等），不上报。 */
 function currentUrl(): string {
   return `${location.origin}${location.pathname}${location.hash}`
@@ -197,15 +224,31 @@ export function reportClientError(
   repeats.set(key, seen + 1)
   accepted += 1
   if (error instanceof Error) reportedErrors.add(error)
+  const release = currentRelease()
+  const traceId = reportTraceId(error)
+  const safeName = clip(described.name, CLIENT_ERROR_LIMITS.name)
+  const safeMessage = clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error'
+  const safeStack = clip(described.stack, CLIENT_ERROR_LIMITS.stack)
   pending.push({
     kind,
-    name: clip(described.name, CLIENT_ERROR_LIMITS.name),
-    message: clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error',
-    stack: clip(described.stack, CLIENT_ERROR_LIMITS.stack),
+    name: safeName,
+    message: safeMessage,
+    stack: safeStack,
     url: clip(currentUrl(), CLIENT_ERROR_LIMITS.url),
-    release: currentRelease(),
-    traceId: reportTraceId(error),
+    release,
+    traceId,
     context: diagnosticContext,
+  })
+  // 与 BFF 上报共用同一套脱敏与截断边界：非 Error 对象（如带凭据的 rejection）不直接透传原对象。
+  const sanitizedError = new Error(safeMessage)
+  if (safeName) sanitizedError.name = safeName
+  sanitizedError.stack = safeStack
+  const posthogContext = sanitizePostHogErrorContext(diagnosticContext)
+  capturePostHogException(sanitizedError, {
+    error_kind: kind,
+    ...(traceId ? { trace_id: traceId } : {}),
+    ...(release ? { release } : {}),
+    ...(posthogContext ? { error_context: posthogContext } : {}),
   })
   scheduleFlush()
   return true

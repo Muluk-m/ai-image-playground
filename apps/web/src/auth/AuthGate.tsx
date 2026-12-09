@@ -25,6 +25,7 @@ import { clearScopedClientStorage } from '../lib/clearScopedStorage'
 import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { recoverStorageUser } from '../lib/localRecovery'
 import { usePathname } from '../lib/pathname'
+import { identifyPostHogUser, resetPostHogUser } from '../lib/posthog'
 import { getRuntimeConfig } from '../lib/runtimeConfig'
 import { adoptAnonymousStorage } from '../lib/storageAdoption'
 import { AuthContextProvider } from './AuthContext'
@@ -181,6 +182,7 @@ export function AuthGate() {
           if (cancelled) return
           if (pendingSend) setLoginReason('gated-action')
           noteBrowserSession(null)
+          resetPostHogUser({ onlyIfIdentified: true })
           setUser(null)
           signalBootStage('workspace')
           setPhase('ready')
@@ -242,6 +244,7 @@ export function AuthGate() {
     if (!accountsLoginEnabled) return
     const expired = () => {
       noteBrowserSession(null)
+      resetPostHogUser()
       setSignedIn(false)
       setUser(null)
       setSessionExpired(true)
@@ -258,6 +261,15 @@ export function AuthGate() {
     setLoginReason('gated-action')
   }, [phase, user, sessionExpired, loginReason, pathname])
 
+  useEffect(() => {
+    if (!user) return
+    identifyPostHogUser({
+      id: user.id,
+      username: user.username,
+      nickname: user.nickname,
+    })
+  }, [user])
+
   const logout = useCallback(async (clearLocalData: boolean) => {
     let signedOut = false
     try {
@@ -273,6 +285,7 @@ export function AuthGate() {
     } finally {
       if (signedOut) {
         noteBrowserSession(null)
+        resetPostHogUser()
         // A reload is required here because several account-scoped stores are
         // module singletons. Keep the exact workspace URL while asking the next
         // boot to open the dialog; this prevents the old account's in-memory

@@ -509,6 +509,26 @@ const BASE_SETTINGS: SettingDef[] = [
 
   // 运维。
   {
+    env: 'POSTHOG_API_KEY',
+    services: ['bff'],
+    doc: 'PostHog 前端 Project API Key（公开写令牌）',
+    value: (c) => c.deployment.analytics?.posthog?.apiKey,
+  },
+  {
+    env: 'POSTHOG_HOST',
+    services: ['bff'],
+    doc: 'PostHog 上报地址（默认 https://us.i.posthog.com）',
+    value: (c) =>
+      c.deployment.analytics?.posthog?.apiHost ??
+      (c.deployment.analytics?.posthog ? 'https://us.i.posthog.com' : undefined),
+  },
+  {
+    env: 'POSTHOG_ENVIRONMENT',
+    services: ['bff'],
+    doc: 'PostHog 环境标识（prod / test）',
+    value: (c) => (c.deployment.analytics?.posthog ? c.deployment.name : undefined),
+  },
+  {
     env: 'OPS_DEPLOYMENT_NAME',
     services: [...APP, 'admin', 'host-collector'],
     doc: '告警与看板里的部署名',
