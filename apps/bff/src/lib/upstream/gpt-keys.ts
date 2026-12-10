@@ -23,6 +23,7 @@ import {
   envDirectKeys,
   FingerprintSecretMissingError,
   fingerprintMacSource,
+  maskApiKeyPreview,
   noteDirectSizeDeliverable,
   scrubSecrets,
 } from './gpt-key-config'
@@ -399,6 +400,8 @@ export async function buildDirectKeyPanel(
       ordinal: key.ordinal,
       fingerprint: key.fingerprint,
       label: key.label,
+      key_preview: key.keyPreview ?? maskApiKeyPreview(key.secret),
+      note: key.note ?? '',
       enabled: key.enabled,
       source: key.id ? ('admin' as const) : ('env' as const),
       status: statusOf(key, row, spent, cap, now),
@@ -463,6 +466,7 @@ export async function disabledDirectKeys(): Promise<
   const adminRows = await db
     .select({
       fingerprint: schema.gpt_direct_admin_keys.fingerprint,
+      note: schema.gpt_direct_admin_keys.note,
       enabled: schema.gpt_direct_admin_keys.enabled,
       reason: schema.gpt_direct_key_state.disabled_reason,
     })
@@ -472,11 +476,12 @@ export async function disabledDirectKeys(): Promise<
       eq(schema.gpt_direct_key_state.fingerprint, schema.gpt_direct_admin_keys.fingerprint),
     )
   if (adminRows.length > 0) {
-    return adminRows.flatMap((row) =>
-      row.enabled && (row.reason === 'quota' || row.reason === 'invalid')
-        ? [{ fingerprint: row.fingerprint, label: row.fingerprint, reason: row.reason }]
-        : [],
-    )
+    return adminRows.flatMap((row) => {
+      if (!row.enabled || (row.reason !== 'quota' && row.reason !== 'invalid')) return []
+      const note = row.note?.trim()
+      const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
+      return [{ fingerprint: row.fingerprint, label, reason: row.reason }]
+    })
   }
   // 后台无记录才退回环境变量；解析失败必须抛错，不能被误读为已恢复。
   const labels = new Map(envDirectKeys().map((key) => [key.fingerprint, key.label]))

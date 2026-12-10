@@ -20,8 +20,13 @@ delete process.env.OPENAI_ADMIN_KEY
 const { app } = await import('../../app')
 const { db, schema } = await import('../../db/client')
 const { close } = await import('../../db/client')
-const { configuredDirectKeys, fingerprintOf, gptDirectSizeEnabled, resetAdminDirectKeySnapshot } =
-  await import('../../lib/upstream/gpt-key-config')
+const {
+  configuredDirectKeys,
+  fingerprintOf,
+  gptDirectSizeEnabled,
+  maskApiKeyPreview,
+  resetAdminDirectKeySnapshot,
+} = await import('../../lib/upstream/gpt-key-config')
 const { refreshGptDirectKeys } = await import('../../lib/upstream/gpt-direct-admin')
 const { selectDirectKey } = await import('../../lib/upstream/gpt-keys')
 
@@ -106,6 +111,8 @@ describe('admin direct keys', () => {
     expect(createdBody.source).toBe('admin')
     expect(createdBody.keys).toHaveLength(1)
     expect(createdBody.keys[0].label.endsWith('dddd')).toBe(true)
+    expect(createdBody.keys[0].key_preview).toBe('sk-a…dddd')
+    expect(createdBody.keys[0].note).toBe('')
     expect(createdBody.keys[0].budget_micro_usd).toBe(40_000_000)
     expect(createdBody.keys[0].enabled).toBe(true)
     const id = createdBody.keys[0].id as string
@@ -119,8 +126,14 @@ describe('admin direct keys', () => {
     expect(gptDirectSizeEnabled()).toBe(true)
 
     const second = await (
-      await request('/internal/admin/gpt-direct/keys', 'POST', { apiKey: OTHER, budgetUsd: 80 })
+      await request('/internal/admin/gpt-direct/keys', 'POST', {
+        apiKey: OTHER,
+        budgetUsd: 80,
+        note: '  备用号 2  ',
+      })
     ).json()
+    expect(second.keys[1].note).toBe('备用号 2')
+    expect(second.keys[1].key_preview).toBe('sk-a…eeee')
     const ids = second.keys.map((key: { id: string }) => key.id)
     const reordered = await (
       await request('/internal/admin/gpt-direct/keys/order', 'POST', {
@@ -135,11 +148,25 @@ describe('admin direct keys', () => {
     expect(JSON.stringify(reordered)).not.toContain(OTHER)
 
     const repriced = await (
-      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { budgetUsd: 90 })
+      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', {
+        budgetUsd: 90,
+        note: '主号',
+      })
     ).json()
     expect(repriced.keys.find((key: { id: string }) => key.id === id).budget_micro_usd).toBe(
       90_000_000,
     )
+    expect(repriced.keys.find((key: { id: string }) => key.id === id).note).toBe('主号')
+    const tooLongNote = await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', {
+      note: 'a'.repeat(65),
+    })
+    expect(tooLongNote.status).toBe(400)
+    expect((await tooLongNote.json()).error).toBe('invalid_note')
+
+    const clearedNote = await (
+      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { note: '   ' })
+    ).json()
+    expect(clearedNote.keys.find((key: { id: string }) => key.id === id).note).toBe('')
     const disabled = await (
       await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { enabled: false })
     ).json()
@@ -159,6 +186,7 @@ describe('admin direct keys', () => {
       'gpt_direct_key.reorder',
       'gpt_direct_key.update',
       'gpt_direct_key.update',
+      'gpt_direct_key.update',
     ])
     expect(JSON.stringify(audits)).not.toContain(SECRET)
     expect(JSON.stringify(audits)).not.toContain(OTHER)
@@ -168,5 +196,12 @@ describe('admin direct keys', () => {
     await refreshGptDirectKeys()
     expect(configuredDirectKeys()[0]?.fingerprint).toBe(envFingerprint)
     expect(gptDirectSizeEnabled()).toBe(true)
+  })
+
+  it('masks api key previews safely across lengths', () => {
+    expect(maskApiKeyPreview('sk-proj-1234567890abcdef1234')).toBe('sk-proj-1234…1234')
+    expect(maskApiKeyPreview('sk-admin-direct-dddd')).toBe('sk-a…dddd')
+    expect(maskApiKeyPreview('12345678')).toBe('…5678')
+    expect(maskApiKeyPreview('short')).toBe('****')
   })
 })

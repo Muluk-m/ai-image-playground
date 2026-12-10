@@ -22,7 +22,7 @@ import {
   geminiDirectKeySecrets,
 } from './gemini-key-config'
 import { fingerprintMacSource } from './gpt-direct-availability'
-import { FingerprintSecretMissingError, scrubSecrets } from './gpt-key-config'
+import { FingerprintSecretMissingError, maskApiKeyPreview, scrubSecrets } from './gpt-key-config'
 
 /**
  * Gemini 直连（Vertex / Nano Banana）密钥池的跨 worker 运行状态与统计面板查询。
@@ -446,6 +446,8 @@ export async function buildGeminiDirectKeyPanel(
       ordinal: key.ordinal,
       fingerprint: key.fingerprint,
       label: key.label,
+      key_preview: key.keyPreview ?? maskApiKeyPreview(key.secret),
+      note: key.note ?? '',
       enabled: key.enabled,
       source: key.id ? ('admin' as const) : ('env' as const),
       status: statusOf(key, row, spent, cap, now),

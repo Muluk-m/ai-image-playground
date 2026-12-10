@@ -38,11 +38,18 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
       await createGeminiDirectKey({
         apiKey: body.apiKey,
         budgetUsd: body.budgetUsd,
+        note: body.note,
         operatorId: request.headers.get('x-admin-operator'),
       })
       return geminiDirectPanel(7)
     },
-    { body: t.Object({ apiKey: t.String(), budgetUsd: t.Numeric() }) },
+    {
+      body: t.Object({
+        apiKey: t.String(),
+        budgetUsd: t.Numeric(),
+        note: t.Optional(t.String()),
+      }),
+    },
   )
   .post(
     '/keys/order',
@@ -63,6 +70,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
         id: params.id,
         ...(body.budgetUsd !== undefined ? { budgetUsd: body.budgetUsd } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
         operatorId: request.headers.get('x-admin-operator'),
       })
       return geminiDirectPanel(7)
@@ -71,6 +79,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
       body: t.Object({
         budgetUsd: t.Optional(t.Numeric()),
         enabled: t.Optional(t.Boolean()),
+        note: t.Optional(t.String()),
       }),
     },
   )

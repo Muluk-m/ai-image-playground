@@ -17,7 +17,7 @@ import {
   setAdminGeminiDirectKeySnapshot,
 } from './gemini-key-config'
 import { fingerprintMacSource } from './gpt-direct-availability'
-import { FingerprintSecretMissingError } from './gpt-key-config'
+import { FingerprintSecretMissingError, maskApiKeyPreview } from './gpt-key-config'
 
 /**
  * 后台 Gemini 直连密钥池的加密存储、刷新与 CRUD。
@@ -39,6 +39,24 @@ function assertBudgetUsd(value: unknown): number {
     throw new UpstreamSecretError('invalid_budget', 400, '月预算必须是正整数')
   }
   return value
+}
+
+const MAX_DIRECT_KEY_NOTE_LENGTH = 64
+
+function assertDirectKeyNote(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') {
+    throw new UpstreamSecretError('invalid_note', 400, '备注必须是文本')
+  }
+  const trimmed = value.trim()
+  if (trimmed.length > MAX_DIRECT_KEY_NOTE_LENGTH) {
+    throw new UpstreamSecretError(
+      'invalid_note',
+      400,
+      `备注不能超过 ${MAX_DIRECT_KEY_NOTE_LENGTH} 个字`,
+    )
+  }
+  return trimmed
 }
 
 function sealedRow(row: { nonce: string; tag: string; ciphertext: string }) {
@@ -183,6 +201,8 @@ async function refreshGeminiDirectKeysOnce(ticket: number): Promise<void> {
         budgetUsd: row.budget_usd,
         enabled: row.enabled,
         ...fingerprint,
+        keyPreview: maskApiKeyPreview(secret),
+        note: row.note,
       })
     }
     if (ignored > 0) {
@@ -260,10 +280,12 @@ async function nextMonotonicRevision(tx: DbTx): Promise<number> {
 export async function createGeminiDirectKey(input: {
   apiKey: unknown
   budgetUsd: unknown
+  note?: unknown
   operatorId: string | null
 }): Promise<void> {
   const secret = assertSecretMaterial(input.apiKey)
   const budgetUsd = assertBudgetUsd(input.budgetUsd)
+  const note = assertDirectKeyNote(input.note)
   let fingerprint: ReturnType<typeof geminiFingerprintOf>
   try {
     fingerprint = geminiFingerprintOf(secret)
@@ -290,6 +312,7 @@ export async function createGeminiDirectKey(input: {
         id,
         ordinal,
         fingerprint: fingerprint.fingerprint,
+        note,
         budget_usd: budgetUsd,
         enabled: true,
         ...sealed,
@@ -305,6 +328,7 @@ export async function createGeminiDirectKey(input: {
             fingerprint: fingerprint.label,
             ordinal,
             budget_usd: budgetUsd,
+            ...(note ? { note } : {}),
           },
           now,
         ),
@@ -323,15 +347,17 @@ export async function updateGeminiDirectKey(input: {
   id: string
   budgetUsd?: unknown
   enabled?: unknown
+  note?: unknown
   operatorId: string | null
 }): Promise<void> {
-  if (input.budgetUsd === undefined && input.enabled === undefined) {
+  if (input.budgetUsd === undefined && input.enabled === undefined && input.note === undefined) {
     throw new UpstreamSecretError('invalid_budget', 400, '没有要改的内容')
   }
   const budgetUsd = input.budgetUsd === undefined ? undefined : assertBudgetUsd(input.budgetUsd)
   if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
     throw new UpstreamSecretError('invalid_budget', 400, '启用状态无效')
   }
+  const note = input.note === undefined ? undefined : assertDirectKeyNote(input.note)
   const [row] = await db
     .select()
     .from(schema.gemini_direct_admin_keys)
@@ -346,6 +372,7 @@ export async function updateGeminiDirectKey(input: {
       .set({
         ...(budgetUsd !== undefined ? { budget_usd: budgetUsd } : {}),
         ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
+        ...(note !== undefined ? { note } : {}),
         updated_at: now,
         updated_by: operatorId,
       })
@@ -361,6 +388,7 @@ export async function updateGeminiDirectKey(input: {
           fingerprint: row.fingerprint,
           ...(budgetUsd !== undefined ? { budget_usd: budgetUsd } : {}),
           ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
+          ...(note !== undefined ? { note } : {}),
         },
         now,
       ),
