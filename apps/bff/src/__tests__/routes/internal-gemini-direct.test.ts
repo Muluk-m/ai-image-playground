@@ -353,9 +353,23 @@ describe('Gemini direct key pool & stats', () => {
     const r1 = await request('/internal/admin/gemini-direct/keys', 'POST', {
       apiKey: 'AIzaSy-rev-key-1-aaaaaaaaaaaaaa',
       budgetUsd: 50,
+      note: 'Vertex 主号',
     })
     expect(r1.status).toBe(200)
     const v1 = (await r1.json()) as GeminiDirectAdminView
+    expect(v1.keys[0]?.key_preview).toBe('AIzaSy-rev-k…aaaa')
+    expect(v1.keys[0]?.note).toBe('Vertex 主号')
+
+    const noteUpdated = await request(
+      `/internal/admin/gemini-direct/keys/${v1.keys[0]?.id}`,
+      'PATCH',
+      {
+        note: 'Vertex 备号',
+      },
+    )
+    expect(noteUpdated.status).toBe(200)
+    const v1Updated = (await noteUpdated.json()) as GeminiDirectAdminView
+    expect(v1Updated.keys[0]?.note).toBe('Vertex 备号')
 
     const r2 = await request('/internal/admin/gemini-direct/keys', 'POST', {
       apiKey: 'AIzaSy-rev-key-2-bbbbbbbbbbbbbb',

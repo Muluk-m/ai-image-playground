@@ -136,4 +136,40 @@ describe('GptDirectPanel', () => {
     resolveUpdate?.(view)
     await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument())
   })
+
+  it('displays key_preview with fingerprint and supports creating and updating key note', async () => {
+    const viewWithPreview: GptDirectAdminView = {
+      ...view,
+      keys: [
+        {
+          ...view.keys[0]!,
+          key_preview: 'sk-proj-ab12…6789',
+          note: '公司主号',
+        },
+      ],
+    }
+    state.create.mockResolvedValue(viewWithPreview)
+    state.update.mockResolvedValue(viewWithPreview)
+    render(<GptDirectPanel view={viewWithPreview} />)
+
+    expect(screen.getByText('sk-proj-ab12…6789')).toBeInTheDocument()
+    expect(screen.getByText('abcd1234')).toBeInTheDocument()
+
+    const noteInput = screen.getByLabelText('密钥 sk-proj-ab12…6789 备注')
+    expect(noteInput).toHaveValue('公司主号')
+    fireEvent.change(noteInput, { target: { value: '  新主号  ' } })
+    fireEvent.keyDown(noteInput, { key: 'Enter' })
+    await waitFor(() => expect(state.update).toHaveBeenCalledWith('key-1', { note: '新主号' }))
+
+    fireEvent.change(screen.getByLabelText('新密钥'), { target: { value: 'sk-proj-new-0000' } })
+    fireEvent.change(screen.getByLabelText('新密钥备注'), { target: { value: '备用号 1' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    await waitFor(() =>
+      expect(state.create).toHaveBeenCalledWith({
+        apiKey: 'sk-proj-new-0000',
+        budgetUsd: 200,
+        note: '备用号 1',
+      }),
+    )
+  })
 })

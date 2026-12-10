@@ -106,6 +106,8 @@ describe('admin direct keys', () => {
     expect(createdBody.source).toBe('admin')
     expect(createdBody.keys).toHaveLength(1)
     expect(createdBody.keys[0].label.endsWith('dddd')).toBe(true)
+    expect(createdBody.keys[0].key_preview).toBe(`${SECRET.slice(0, 12)}…dddd`)
+    expect(createdBody.keys[0].note).toBe('')
     expect(createdBody.keys[0].budget_micro_usd).toBe(40_000_000)
     expect(createdBody.keys[0].enabled).toBe(true)
     const id = createdBody.keys[0].id as string
@@ -119,8 +121,14 @@ describe('admin direct keys', () => {
     expect(gptDirectSizeEnabled()).toBe(true)
 
     const second = await (
-      await request('/internal/admin/gpt-direct/keys', 'POST', { apiKey: OTHER, budgetUsd: 80 })
+      await request('/internal/admin/gpt-direct/keys', 'POST', {
+        apiKey: OTHER,
+        budgetUsd: 80,
+        note: '  备用号 2  ',
+      })
     ).json()
+    expect(second.keys[1].note).toBe('备用号 2')
+    expect(second.keys[1].key_preview).toBe(`${OTHER.slice(0, 12)}…eeee`)
     const ids = second.keys.map((key: { id: string }) => key.id)
     const reordered = await (
       await request('/internal/admin/gpt-direct/keys/order', 'POST', {
@@ -135,11 +143,15 @@ describe('admin direct keys', () => {
     expect(JSON.stringify(reordered)).not.toContain(OTHER)
 
     const repriced = await (
-      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { budgetUsd: 90 })
+      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', {
+        budgetUsd: 90,
+        note: '主号',
+      })
     ).json()
     expect(repriced.keys.find((key: { id: string }) => key.id === id).budget_micro_usd).toBe(
       90_000_000,
     )
+    expect(repriced.keys.find((key: { id: string }) => key.id === id).note).toBe('主号')
     const disabled = await (
       await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { enabled: false })
     ).json()

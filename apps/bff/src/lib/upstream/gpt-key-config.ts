@@ -39,6 +39,19 @@ export interface DirectKey {
   readonly fingerprint: string
   /** `指纹…末4位`，可以写进日志。 */
   readonly label: string
+  /** 脱敏后的密钥前后缀（如 `sk-proj-ab12…cAwA`），便于后台对照上游控制台。 */
+  readonly keyPreview?: string
+  /** 运营自定义备注。 */
+  readonly note?: string
+}
+
+/** 生成用于后台对照的脱敏前后缀：长密钥保留前 12 位 + 末 4 位，短密钥按长度收缩。 */
+export function maskApiKeyPreview(secret: string): string {
+  const trimmed = secret.trim()
+  if (trimmed.length >= 24) return `${trimmed.slice(0, 12)}…${trimmed.slice(-4)}`
+  if (trimmed.length >= 12) return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`
+  const tail = trimmed.length >= 4 ? trimmed.slice(-4) : trimmed
+  return `…${tail}`
 }
 
 /** 刷新后的快照。`admin === null` 表示后台没有记录，退回环境变量。 */
@@ -144,6 +157,8 @@ export function parseDirectKeyList(rawKeys: string, rawBudgets: string): DirectK
       budgetUsd,
       enabled: true,
       ...fingerprintOf(secret),
+      keyPreview: maskApiKeyPreview(secret),
+      note: '',
     }
   })
   const seen = new Set<string>()
@@ -200,6 +215,8 @@ function legacySingleKey(secret: string): DirectKey {
     enabled: true,
     fingerprint: 'legacy',
     label: `legacy…${tail}`,
+    keyPreview: maskApiKeyPreview(secret),
+    note: '',
   }
 }
 
@@ -217,6 +234,8 @@ export function envDirectKeys(): DirectKey[] {
       budgetUsd: monthlyBudgetUsd(),
       enabled: true,
       ...fingerprintOf(single),
+      keyPreview: maskApiKeyPreview(single),
+      note: '',
     },
   ]
 }

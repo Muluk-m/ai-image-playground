@@ -74,6 +74,7 @@ function failureMessage(cause: unknown): string {
   }
   if (body?.error === 'invalid_secret') return '密钥无效'
   if (body?.error === 'invalid_budget') return body.message || '月预算无效'
+  if (body?.error === 'invalid_note') return body.message || '备注无效'
   if (body?.error === 'duplicate_key') return '这把密钥已经在列表里'
   if (body?.error === 'fingerprint_secret_missing') return body.message || '未配置指纹密钥'
   if (body?.error === 'stale_revision') return '顺序已变化'
@@ -89,6 +90,7 @@ export function GeminiDirectPanel({
 }) {
   const client = useQueryClient()
   const [draftKey, setDraftKey] = useState('')
+  const [draftNote, setDraftNote] = useState('')
   const [draftBudget, setDraftBudget] = useState('200')
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -101,7 +103,10 @@ export function GeminiDirectPanel({
     setError(null)
     try {
       await task()
-      if (id === 'create') setDraftKey('')
+      if (id === 'create') {
+        setDraftKey('')
+        setDraftNote('')
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: geminiDirectQueryKey }),
         client.invalidateQueries({ queryKey: modelsQueryKey }),
@@ -222,8 +227,13 @@ export function GeminiDirectPanel({
                   return
                 }
                 setError(null)
+                const note = draftNote.trim()
                 void run('create', () =>
-                  createGeminiDirectKey({ apiKey: draftKey.trim(), budgetUsd }),
+                  createGeminiDirectKey({
+                    apiKey: draftKey.trim(),
+                    budgetUsd,
+                    ...(note ? { note } : {}),
+                  }),
                 )
               }}
             >
@@ -238,6 +248,17 @@ export function GeminiDirectPanel({
                 aria-label="新 Gemini 密钥"
                 className="h-8 max-w-xs flex-1 bg-background text-xs"
                 onChange={(event) => setDraftKey(event.target.value)}
+              />
+              <Input
+                type="text"
+                name="gemini-direct-note"
+                autoComplete="off"
+                maxLength={64}
+                value={draftNote}
+                placeholder="备注（可选，如：主号）"
+                aria-label="新 Gemini 密钥备注"
+                className="h-8 w-44 bg-background text-xs"
+                onChange={(event) => setDraftNote(event.target.value)}
               />
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-muted-foreground">月预算 $</span>
@@ -268,7 +289,7 @@ export function GeminiDirectPanel({
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-24 pl-4">优先级</TableHead>
-                    <TableHead>安全指纹</TableHead>
+                    <TableHead>密钥 / 备注</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead className="pr-6 text-right">本月估算</TableHead>
                     <TableHead className="text-right">近 {view.days} 天调用 / 429</TableHead>
@@ -315,6 +336,12 @@ export function GeminiDirectPanel({
                           }
                           void run(`toggle-${key.id}`, () =>
                             updateGeminiDirectKey(key.id as string, { enabled: true }),
+                          )
+                        }}
+                        onNote={(note) => {
+                          if (!key.id) return
+                          void run(`note-${key.id}`, () =>
+                            updateGeminiDirectKey(key.id as string, { note }),
                           )
                         }}
                         onBudget={(budgetUsd) => {
@@ -515,8 +542,13 @@ export function GeminiDirectPanel({
             <DialogHeader>
               <DialogTitle>停用 Gemini 直连密钥</DialogTitle>
               <DialogDescription>
-                确认停用 <code className="font-mono">{disableTarget?.label}</code>？
-                停用后该密钥将不再参与直连调度，剩余流量会切到其他可用密钥或回退通道。
+                确认停用{' '}
+                <code className="font-mono">
+                  {disableTarget?.note
+                    ? `${disableTarget.note} (${disableTarget.key_preview || disableTarget.label})`
+                    : disableTarget?.key_preview || disableTarget?.label}
+                </code>
+                ？停用后该密钥将不再参与直连调度，剩余流量会切到其他可用密钥或回退通道。
               </DialogDescription>
             </DialogHeader>
             {error ? (
@@ -589,8 +621,13 @@ export function GeminiDirectPanel({
             <DialogHeader>
               <DialogTitle>删除 Gemini 直连密钥</DialogTitle>
               <DialogDescription>
-                确认从后台密钥池删除 <code className="font-mono">{deleteTarget?.label}</code>？
-                删除后如密钥池为空将回退到部署环境变量。
+                确认从后台密钥池删除{' '}
+                <code className="font-mono">
+                  {deleteTarget?.note
+                    ? `${deleteTarget.note} (${deleteTarget.key_preview || deleteTarget.label})`
+                    : deleteTarget?.key_preview || deleteTarget?.label}
+                </code>
+                ？删除后如密钥池为空将回退到部署环境变量。
               </DialogDescription>
             </DialogHeader>
             {error ? (
@@ -655,6 +692,7 @@ function GeminiKeyRow({
   last,
   onMove,
   onToggle,
+  onNote,
   onBudget,
   onDelete,
   onRestore,
@@ -666,14 +704,19 @@ function GeminiKeyRow({
   last: boolean
   onMove: (direction: -1 | 1) => void
   onToggle: () => void
+  onNote: (note: string) => void
   onBudget: (budgetUsd: number) => void
   onDelete: () => void
   onRestore: () => void
 }) {
   const [budget, setBudget] = useState(String(row.budget_usd))
+  const [note, setNote] = useState(row.note ?? '')
   useEffect(() => {
     setBudget(String(row.budget_usd))
   }, [row.budget_usd])
+  useEffect(() => {
+    setNote(row.note ?? '')
+  }, [row.note])
 
   const admin = row.source === 'admin' && row.id !== null
   const keyRatio =
@@ -685,6 +728,10 @@ function GeminiKeyRow({
   const budgetChanged = parsedBudget !== row.budget_usd
   const canSaveBudget = writable && pending === null && budgetChanged && budgetValid
   const savingBudget = row.id !== null && pending === `budget-${row.id}`
+  const trimmedNote = note.trim()
+  const noteChanged = trimmedNote !== (row.note ?? '')
+  const canSaveNote = writable && pending === null && noteChanged
+  const savingNote = row.id !== null && pending === `note-${row.id}`
 
   return (
     <TableRow>
@@ -717,7 +764,47 @@ function GeminiKeyRow({
           ) : null}
         </div>
       </TableCell>
-      <TableCell className="py-2.5 font-mono text-xs">{row.label}</TableCell>
+      <TableCell className="min-w-[200px] py-2.5 text-xs">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="font-mono text-foreground">{row.key_preview || row.label}</span>
+          {row.key_preview ? (
+            <span className="font-mono text-[11px] text-muted-foreground">{row.fingerprint}</span>
+          ) : null}
+        </div>
+        {admin ? (
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <Input
+              type="text"
+              maxLength={64}
+              value={note}
+              placeholder="添加备注…"
+              aria-label={`密钥 ${row.key_preview || row.label} 备注`}
+              disabled={!writable || pending !== null}
+              className="h-7 w-40 bg-background text-xs"
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && canSaveNote) {
+                  event.preventDefault()
+                  onNote(trimmedNote)
+                }
+              }}
+            />
+            {noteChanged || savingNote ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canSaveNote}
+                onClick={() => onNote(trimmedNote)}
+              >
+                {savingNote ? '保存中' : '保存'}
+              </Button>
+            ) : null}
+          </div>
+        ) : row.note ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{row.note}</p>
+        ) : null}
+      </TableCell>
       <TableCell className="py-2.5">
         <KeyStatus status={row.status} />
       </TableCell>

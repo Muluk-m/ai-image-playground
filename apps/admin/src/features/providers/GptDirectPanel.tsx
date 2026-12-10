@@ -60,6 +60,7 @@ function failureMessage(cause: unknown): string {
   }
   if (body?.error === 'invalid_secret') return '密钥无效'
   if (body?.error === 'invalid_budget') return body.message || '月预算无效'
+  if (body?.error === 'invalid_note') return body.message || '备注无效'
   if (body?.error === 'duplicate_key') return '这把密钥已经在列表里'
   if (body?.error === 'fingerprint_secret_missing') return body.message || '未配置指纹密钥'
   if (body?.error === 'stale_revision') return '顺序已变化'
@@ -75,6 +76,7 @@ export function GptDirectPanel({
 }) {
   const client = useQueryClient()
   const [draftKey, setDraftKey] = useState('')
+  const [draftNote, setDraftNote] = useState('')
   const [draftBudget, setDraftBudget] = useState('200')
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -87,7 +89,10 @@ export function GptDirectPanel({
     setError(null)
     try {
       await task()
-      if (id === 'create') setDraftKey('')
+      if (id === 'create') {
+        setDraftKey('')
+        setDraftNote('')
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: gptDirectQueryKey }),
         client.invalidateQueries({ queryKey: modelsQueryKey }),
@@ -200,7 +205,14 @@ export function GptDirectPanel({
                 return
               }
               setError(null)
-              void run('create', () => createGptDirectKey({ apiKey: draftKey.trim(), budgetUsd }))
+              const note = draftNote.trim()
+              void run('create', () =>
+                createGptDirectKey({
+                  apiKey: draftKey.trim(),
+                  budgetUsd,
+                  ...(note ? { note } : {}),
+                }),
+              )
             }}
           >
             <Input
@@ -214,6 +226,17 @@ export function GptDirectPanel({
               aria-label="新密钥"
               className="h-8 max-w-xs flex-1 bg-background text-xs"
               onChange={(event) => setDraftKey(event.target.value)}
+            />
+            <Input
+              type="text"
+              name="gpt-direct-note"
+              autoComplete="off"
+              maxLength={64}
+              value={draftNote}
+              placeholder="备注（可选，如：主号）"
+              aria-label="新密钥备注"
+              className="h-8 w-44 bg-background text-xs"
+              onChange={(event) => setDraftNote(event.target.value)}
             />
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-muted-foreground">月预算 $</span>
@@ -244,7 +267,7 @@ export function GptDirectPanel({
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-24 pl-4">优先级</TableHead>
-                  <TableHead>安全指纹</TableHead>
+                  <TableHead>密钥 / 备注</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead className="pr-6 text-right">本月消耗</TableHead>
                   <TableHead>月预算（$）</TableHead>
@@ -283,11 +306,21 @@ export function GptDirectPanel({
                         if (!key.id) return
                         if (key.enabled) {
                           setError(null)
-                          setDisableTarget({ id: key.id, label: key.label || key.fingerprint })
+                          const display = key.key_preview || key.label || key.fingerprint
+                          setDisableTarget({
+                            id: key.id,
+                            label: key.note ? `${key.note} (${display})` : display,
+                          })
                           return
                         }
                         void run(`toggle-${key.id}`, () =>
                           updateGptDirectKey(key.id as string, { enabled: true }),
+                        )
+                      }}
+                      onNote={(note) => {
+                        if (!key.id) return
+                        void run(`note-${key.id}`, () =>
+                          updateGptDirectKey(key.id as string, { note }),
                         )
                       }}
                       onBudget={(budgetUsd) => {
@@ -299,7 +332,11 @@ export function GptDirectPanel({
                       onDelete={() => {
                         if (!key.id) return
                         setError(null)
-                        setDeleteTarget({ id: key.id, label: key.label || key.fingerprint })
+                        const display = key.key_preview || key.label || key.fingerprint
+                        setDeleteTarget({
+                          id: key.id,
+                          label: key.note ? `${key.note} (${display})` : display,
+                        })
                       }}
                       onRestore={() => {
                         void run(`restore-${key.fingerprint}`, () =>
@@ -577,6 +614,7 @@ function KeyRow({
   last,
   onMove,
   onToggle,
+  onNote,
   onBudget,
   onDelete,
   onRestore,
@@ -588,14 +626,19 @@ function KeyRow({
   last: boolean
   onMove: (direction: -1 | 1) => void
   onToggle: () => void
+  onNote: (note: string) => void
   onBudget: (budgetUsd: number) => void
   onDelete: () => void
   onRestore: () => void
 }) {
   const [budget, setBudget] = useState(String(row.budget_usd))
+  const [note, setNote] = useState(row.note ?? '')
   useEffect(() => {
     setBudget(String(row.budget_usd))
   }, [row.budget_usd])
+  useEffect(() => {
+    setNote(row.note ?? '')
+  }, [row.note])
   const admin = row.source === 'admin' && row.id !== null
   const keyRatio =
     row.budget_micro_usd > 0
@@ -606,6 +649,10 @@ function KeyRow({
   const budgetChanged = parsedBudget !== row.budget_usd
   const canSaveBudget = writable && pending === null && budgetChanged && budgetValid
   const savingBudget = row.id !== null && pending === `budget-${row.id}`
+  const trimmedNote = note.trim()
+  const noteChanged = trimmedNote !== (row.note ?? '')
+  const canSaveNote = writable && pending === null && noteChanged
+  const savingNote = row.id !== null && pending === `note-${row.id}`
 
   return (
     <TableRow>
@@ -638,7 +685,47 @@ function KeyRow({
           ) : null}
         </div>
       </TableCell>
-      <TableCell className="py-2.5 font-mono text-xs">{row.label}</TableCell>
+      <TableCell className="min-w-[200px] py-2.5 text-xs">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="font-mono text-foreground">{row.key_preview || row.label}</span>
+          {row.key_preview ? (
+            <span className="font-mono text-[11px] text-muted-foreground">{row.fingerprint}</span>
+          ) : null}
+        </div>
+        {admin ? (
+          <div className="mt-1.5 flex items-center gap-1.5">
+            <Input
+              type="text"
+              maxLength={64}
+              value={note}
+              placeholder="添加备注…"
+              aria-label={`密钥 ${row.key_preview || row.label} 备注`}
+              disabled={!writable || pending !== null}
+              className="h-7 w-40 bg-background text-xs"
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && canSaveNote) {
+                  event.preventDefault()
+                  onNote(trimmedNote)
+                }
+              }}
+            />
+            {noteChanged || savingNote ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={!canSaveNote}
+                onClick={() => onNote(trimmedNote)}
+              >
+                {savingNote ? '保存中' : '保存'}
+              </Button>
+            ) : null}
+          </div>
+        ) : row.note ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{row.note}</p>
+        ) : null}
+      </TableCell>
       <TableCell className="py-2.5">
         <KeyStatus status={row.status} />
       </TableCell>
