@@ -20,8 +20,13 @@ delete process.env.OPENAI_ADMIN_KEY
 const { app } = await import('../../app')
 const { db, schema } = await import('../../db/client')
 const { close } = await import('../../db/client')
-const { configuredDirectKeys, fingerprintOf, gptDirectSizeEnabled, resetAdminDirectKeySnapshot } =
-  await import('../../lib/upstream/gpt-key-config')
+const {
+  configuredDirectKeys,
+  fingerprintOf,
+  gptDirectSizeEnabled,
+  maskApiKeyPreview,
+  resetAdminDirectKeySnapshot,
+} = await import('../../lib/upstream/gpt-key-config')
 const { refreshGptDirectKeys } = await import('../../lib/upstream/gpt-direct-admin')
 const { selectDirectKey } = await import('../../lib/upstream/gpt-keys')
 
@@ -106,7 +111,7 @@ describe('admin direct keys', () => {
     expect(createdBody.source).toBe('admin')
     expect(createdBody.keys).toHaveLength(1)
     expect(createdBody.keys[0].label.endsWith('dddd')).toBe(true)
-    expect(createdBody.keys[0].key_preview).toBe(`${SECRET.slice(0, 12)}…dddd`)
+    expect(createdBody.keys[0].key_preview).toBe('sk-a…dddd')
     expect(createdBody.keys[0].note).toBe('')
     expect(createdBody.keys[0].budget_micro_usd).toBe(40_000_000)
     expect(createdBody.keys[0].enabled).toBe(true)
@@ -128,7 +133,7 @@ describe('admin direct keys', () => {
       })
     ).json()
     expect(second.keys[1].note).toBe('备用号 2')
-    expect(second.keys[1].key_preview).toBe(`${OTHER.slice(0, 12)}…eeee`)
+    expect(second.keys[1].key_preview).toBe('sk-a…eeee')
     const ids = second.keys.map((key: { id: string }) => key.id)
     const reordered = await (
       await request('/internal/admin/gpt-direct/keys/order', 'POST', {
@@ -191,5 +196,12 @@ describe('admin direct keys', () => {
     await refreshGptDirectKeys()
     expect(configuredDirectKeys()[0]?.fingerprint).toBe(envFingerprint)
     expect(gptDirectSizeEnabled()).toBe(true)
+  })
+
+  it('masks api key previews safely across lengths', () => {
+    expect(maskApiKeyPreview('sk-proj-1234567890abcdef1234')).toBe('sk-proj-1234…1234')
+    expect(maskApiKeyPreview('sk-admin-direct-dddd')).toBe('sk-a…dddd')
+    expect(maskApiKeyPreview('12345678')).toBe('…5678')
+    expect(maskApiKeyPreview('short')).toBe('****')
   })
 })
