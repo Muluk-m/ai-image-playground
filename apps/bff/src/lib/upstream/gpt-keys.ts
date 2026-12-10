@@ -476,17 +476,10 @@ export async function disabledDirectKeys(): Promise<
       eq(schema.gpt_direct_key_state.fingerprint, schema.gpt_direct_admin_keys.fingerprint),
     )
   if (adminRows.length > 0) {
-    const previews = new Map(
-      (adminDirectKeys() ?? []).map((key) => [
-        key.fingerprint,
-        key.keyPreview ?? maskApiKeyPreview(key.secret),
-      ]),
-    )
     return adminRows.flatMap((row) => {
       if (!row.enabled || (row.reason !== 'quota' && row.reason !== 'invalid')) return []
-      const preview = previews.get(row.fingerprint) ?? row.fingerprint
       const note = row.note?.trim()
-      const label = note ? `${note} (${preview})` : preview
+      const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
       return [{ fingerprint: row.fingerprint, label, reason: row.reason }]
     })
   }

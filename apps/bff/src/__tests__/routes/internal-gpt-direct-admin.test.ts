@@ -152,6 +152,16 @@ describe('admin direct keys', () => {
       90_000_000,
     )
     expect(repriced.keys.find((key: { id: string }) => key.id === id).note).toBe('主号')
+    const tooLongNote = await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', {
+      note: 'a'.repeat(65),
+    })
+    expect(tooLongNote.status).toBe(400)
+    expect((await tooLongNote.json()).error).toBe('invalid_note')
+
+    const clearedNote = await (
+      await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { note: '   ' })
+    ).json()
+    expect(clearedNote.keys.find((key: { id: string }) => key.id === id).note).toBe('')
     const disabled = await (
       await request(`/internal/admin/gpt-direct/keys/${id}`, 'PATCH', { enabled: false })
     ).json()
@@ -169,6 +179,7 @@ describe('admin direct keys', () => {
       'gpt_direct_key.create',
       'gpt_direct_key.delete',
       'gpt_direct_key.reorder',
+      'gpt_direct_key.update',
       'gpt_direct_key.update',
       'gpt_direct_key.update',
     ])

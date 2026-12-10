@@ -50,8 +50,8 @@ export function maskApiKeyPreview(secret: string): string {
   const trimmed = secret.trim()
   if (trimmed.length >= 24) return `${trimmed.slice(0, 12)}…${trimmed.slice(-4)}`
   if (trimmed.length >= 12) return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`
-  const tail = trimmed.length >= 4 ? trimmed.slice(-4) : trimmed
-  return `…${tail}`
+  if (trimmed.length >= 8) return `…${trimmed.slice(-4)}`
+  return '****'
 }
 
 /** 刷新后的快照。`admin === null` 表示后台没有记录，退回环境变量。 */

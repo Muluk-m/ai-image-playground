@@ -783,7 +783,7 @@ function GeminiKeyRow({
               className="h-7 w-40 bg-background text-xs"
               onChange={(event) => setNote(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && canSaveNote) {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && canSaveNote) {
                   event.preventDefault()
                   onNote(trimmedNote)
                 }
