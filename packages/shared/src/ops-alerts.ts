@@ -85,6 +85,8 @@ export interface AlertObservation {
   /** 当前被停用的直连密钥。没开直连时不给；开了但没有停用的给空数组，好发恢复。 */
   gptDirectKeys?: {
     disabled: ReadonlyArray<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>
+    /** 池里当前仍启用且未停用的备用密钥数；> 0 时单把停用只通知一次、不周期重复告警。 */
+    usableCount?: number
   }
   /**
    * 连续若干轮取不到读数的块，由调用方按轮次累计。
@@ -200,6 +202,8 @@ export interface AgentPatternGroupState extends RuleState {
 
 export interface GptKeyAlertState extends RuleState {
   label: string
+  /** 上一轮评估时池里是否还有可用备用密钥；从 true 降为 false 时立刻升级告警。 */
+  hadBackup?: boolean
 }
 
 export type AlertState = Partial<Record<Exclude<AlertRule, 'api'>, RuleState>> & {
@@ -234,6 +238,8 @@ interface Reading {
   recovered?: boolean
   /** 越线后要持续多久才算数。 */
   sustainMs: number
+  /** 未恢复时的重复提醒间隔；null 表示首次触发后不再周期重复提醒，缺省用 REMIND_AFTER_MS。 */
+  remindAfterMs?: number | null
   firingText: string
   resolvedText: string
 }
@@ -647,9 +653,13 @@ function stepRule(
     }
   }
   const breachedSince = prior.breachedSince ?? now
+  const remindAfterMs =
+    reading.remindAfterMs === undefined ? REMIND_AFTER_MS : reading.remindAfterMs
   const due =
     now - breachedSince >= reading.sustainMs &&
-    (!prior.firing || prior.lastSentAt === null || now - prior.lastSentAt >= REMIND_AFTER_MS)
+    (!prior.firing ||
+      prior.lastSentAt === null ||
+      (remindAfterMs !== null && now - prior.lastSentAt >= remindAfterMs))
   return {
     state: {
       breachedSince,
@@ -792,35 +802,43 @@ function evaluateApi(
 }
 
 function evaluateGptKeys(
-  disabled: ReadonlyArray<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>,
+  input: NonNullable<AlertObservation['gptDirectKeys']>,
   previous: Record<string, GptKeyAlertState> | undefined,
   now: number,
 ): { state: Record<string, GptKeyAlertState>; messages: AlertMessage[] } {
   const reasonText = (reason: 'quota' | 'invalid') => (reason === 'quota' ? '额度耗尽' : '密钥失效')
-  const active = new Map(disabled.map((key) => [key.fingerprint, key]))
+  const usableCount = input.usableCount ?? 0
+  const hasBackup = usableCount > 0
+  const active = new Map(input.disabled.map((key) => [key.fingerprint, key]))
   const state: Record<string, GptKeyAlertState> = {}
   const messages: AlertMessage[] = []
   for (const fingerprint of new Set([...Object.keys(previous ?? {}), ...active.keys()])) {
     const key = active.get(fingerprint) ?? null
     const prior = previous?.[fingerprint]
     const label = key?.label ?? prior?.label ?? fingerprint
+    const escalated =
+      key !== null && prior?.firing === true && prior.hadBackup === true && !hasBackup
+    const firingText = key
+      ? hasBackup
+        ? `OpenAI 直连密钥 ${label} 已自动停用（${reasonText(key.reason)}），已切换至备用密钥（剩余 ${usableCount} 把可用），不再重复提醒`
+        : `OpenAI 直连密钥 ${label} 已停用（${reasonText(key.reason)}）\n直连池已无可用密钥，当前退回 sub2api`
+      : ''
     const stepped = stepRule(
       'gpt-key',
       {
         breached: key !== null,
         recovered: key === null,
         sustainMs: 0,
-        firingText: key
-          ? `OpenAI 直连密钥 ${label} 已停用（${reasonText(key.reason)}）\n本单已改用下一把；全部不可用时才退回 sub2api`
-          : '',
+        remindAfterMs: hasBackup ? null : REMIND_AFTER_MS,
+        firingText,
         resolvedText: `告警已解除：OpenAI 直连密钥 ${label}`,
       },
-      prior,
+      escalated && prior ? { ...prior, lastSentAt: null } : prior,
       now,
     )
     messages.push(...stepped.messages)
     if (stepped.state.firing || stepped.state.breachedSince !== null) {
-      state[fingerprint] = { ...stepped.state, label }
+      state[fingerprint] = { ...stepped.state, label, hadBackup: hasBackup }
     }
   }
   return { state, messages }
@@ -856,7 +874,7 @@ export function evaluateAlerts(
   }
 
   if (observation.gptDirectKeys) {
-    const keys = evaluateGptKeys(observation.gptDirectKeys.disabled, state.gptKeys, now)
+    const keys = evaluateGptKeys(observation.gptDirectKeys, state.gptKeys, now)
     next.gptKeys = keys.state
     messages.push(...keys.messages)
   }
