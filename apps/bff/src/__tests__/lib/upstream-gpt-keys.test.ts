@@ -463,6 +463,32 @@ describe('key failover', () => {
       ],
       usableCount: 1,
     })
+
+    // 备号冷却中时不计为可用备用
+    const now = Date.now()
+    await db.insert(schema.gpt_direct_key_state).values({
+      fingerprint: secondaryId.fingerprint,
+      cooldown_until: now + 60_000,
+      updated_at: now,
+    })
+    expect((await directKeyAlertSnapshot(now)).usableCount).toBe(0)
+
+    // 冷却结束后但月预算已用满时同样不计为可用备用
+    await db
+      .update(schema.gpt_direct_key_state)
+      .set({ cooldown_until: null, updated_at: now })
+      .where(eq(schema.gpt_direct_key_state.fingerprint, secondaryId.fingerprint))
+    await db.insert(schema.gpt_direct_usage).values({
+      id: 'usage-budget-full',
+      task_id: null,
+      key_fingerprint: secondaryId.fingerprint,
+      model: 'gpt-image-1.5',
+      images: 1,
+      cost_micro_usd: 100_000_000,
+      created_at: now,
+    })
+    _resetDirectBudgetCacheForTesting()
+    expect((await directKeyAlertSnapshot(now)).usableCount).toBe(0)
   })
 
   it('does not bill a key that never left the queue after the previous key was rejected', async () => {

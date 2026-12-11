@@ -427,7 +427,12 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
       )
     : undefined
   const gptDirectKeys = config.gptDirect.enabled
-    ? await attempt('gptDirectKeys', async () => directKeyAlertSnapshot(), missed, attempted)
+    ? await attempt(
+        'gptDirectKeys',
+        async () => directKeyAlertSnapshot(options.now),
+        missed,
+        attempted,
+      )
     : undefined
   return {
     queue,

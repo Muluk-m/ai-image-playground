@@ -465,13 +465,16 @@ export interface DirectKeyAlertSnapshot {
 }
 
 /** 告警轮询以数据库后台清单为准，不受各 worker 的配置刷新时序影响。 */
-export async function directKeyAlertSnapshot(): Promise<DirectKeyAlertSnapshot> {
+export async function directKeyAlertSnapshot(now = Date.now()): Promise<DirectKeyAlertSnapshot> {
   const adminRows = await db
     .select({
+      ordinal: schema.gpt_direct_admin_keys.ordinal,
       fingerprint: schema.gpt_direct_admin_keys.fingerprint,
       note: schema.gpt_direct_admin_keys.note,
+      budgetUsd: schema.gpt_direct_admin_keys.budget_usd,
       enabled: schema.gpt_direct_admin_keys.enabled,
       reason: schema.gpt_direct_key_state.disabled_reason,
+      cooldownUntil: schema.gpt_direct_key_state.cooldown_until,
     })
     .from(schema.gpt_direct_admin_keys)
     .leftJoin(
@@ -487,7 +490,11 @@ export async function directKeyAlertSnapshot(): Promise<DirectKeyAlertSnapshot> 
         const note = row.note?.trim()
         const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
         disabled.push({ fingerprint: row.fingerprint, label, reason: row.reason })
-      } else {
+        continue
+      }
+      if (row.cooldownUntil !== null && row.cooldownUntil > now) continue
+      const spent = await directKeySpent(row.fingerprint, row.ordinal === 1, now)
+      if (spent < keyBudgetCapMicroUsd(row.budgetUsd)) {
         usableCount += 1
       }
     }
@@ -500,21 +507,29 @@ export async function directKeyAlertSnapshot(): Promise<DirectKeyAlertSnapshot> 
     .select({
       fingerprint: schema.gpt_direct_key_state.fingerprint,
       disabled_reason: schema.gpt_direct_key_state.disabled_reason,
+      cooldown_until: schema.gpt_direct_key_state.cooldown_until,
     })
     .from(schema.gpt_direct_key_state)
   const disabled: DirectKeyAlertSnapshot['disabled'] = []
-  const disabledFingerprints = new Set<string>()
+  const stateByFingerprint = new Map(rows.map((row) => [row.fingerprint, row]))
   for (const row of rows) {
     const label = labels.get(row.fingerprint)
     if (!label) continue
     if (row.disabled_reason === 'quota' || row.disabled_reason === 'invalid') {
       disabled.push({ fingerprint: row.fingerprint, label, reason: row.disabled_reason })
-      disabledFingerprints.add(row.fingerprint)
     }
   }
-  const usableCount = envKeys.filter(
-    (key) => key.enabled && !disabledFingerprints.has(key.fingerprint),
-  ).length
+  let usableCount = 0
+  for (const key of envKeys) {
+    if (!key.enabled) continue
+    const state = stateByFingerprint.get(key.fingerprint)
+    if (state?.disabled_reason === 'quota' || state?.disabled_reason === 'invalid') continue
+    if (state?.cooldown_until && state.cooldown_until > now) continue
+    const spent = await directKeySpent(key.fingerprint, key.ordinal === 1, now)
+    if (spent < keyBudgetCapMicroUsd(key.budgetUsd)) {
+      usableCount += 1
+    }
+  }
   return { disabled, usableCount }
 }
 
