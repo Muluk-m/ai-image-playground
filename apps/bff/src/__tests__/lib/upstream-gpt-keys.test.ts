@@ -28,9 +28,12 @@ delete process.env.OPENAI_ADMIN_KEY
 const { callUpstream, setUpstreamFetchForTesting } = await import('../../lib/upstream')
 const { budgetMonthStart } = await import('../../lib/upstream/gpt-budget')
 const { _resetDirectBudgetCacheForTesting } = await import('../../lib/upstream/gpt-budget')
-const { _setDirectKeyAlertForTesting, disabledDirectKeys, restoreDirectKey } = await import(
-  '../../lib/upstream/gpt-keys'
-)
+const {
+  _setDirectKeyAlertForTesting,
+  directKeyAlertSnapshot,
+  disabledDirectKeys,
+  restoreDirectKey,
+} = await import('../../lib/upstream/gpt-keys')
 const { directKeyPanel } = await import('../../lib/upstream/gpt-direct-panel')
 const { refreshGptDirectKeys } = await import('../../lib/upstream/gpt-direct-admin')
 const {
@@ -397,6 +400,69 @@ describe('key failover', () => {
       updated_at: Date.now(),
     })
     expect(await disabledDirectKeys()).toEqual([{ ...secondaryId, reason: 'invalid' }])
+    expect(await directKeyAlertSnapshot()).toEqual({
+      disabled: [{ ...secondaryId, reason: 'invalid' }],
+      usableCount: 1,
+    })
+  })
+
+  it('counts remaining enabled non-disabled admin keys as usable backups in alert snapshot', async () => {
+    await db.insert(schema.gpt_direct_key_state).values({
+      fingerprint: primaryId.fingerprint,
+      disabled_reason: 'quota',
+      updated_at: Date.now(),
+    })
+    await db.insert(schema.gpt_direct_admin_keys).values([
+      {
+        id: 'admin-key-1',
+        ordinal: 1,
+        fingerprint: primaryId.fingerprint,
+        note: '主号',
+        budget_usd: 100,
+        enabled: true,
+        nonce: 'test-nonce-1',
+        tag: 'test-tag-1',
+        ciphertext: 'test-ciphertext-1',
+        updated_at: Date.now(),
+        updated_by: 'test',
+      },
+      {
+        id: 'admin-key-2',
+        ordinal: 2,
+        fingerprint: secondaryId.fingerprint,
+        note: '备号',
+        budget_usd: 100,
+        enabled: true,
+        nonce: 'test-nonce-2',
+        tag: 'test-tag-2',
+        ciphertext: 'test-ciphertext-2',
+        updated_at: Date.now(),
+        updated_by: 'test',
+      },
+      {
+        id: 'admin-key-3',
+        ordinal: 3,
+        fingerprint: 'deadbeef',
+        note: '手动停用',
+        budget_usd: 100,
+        enabled: false,
+        nonce: 'test-nonce-3',
+        tag: 'test-tag-3',
+        ciphertext: 'test-ciphertext-3',
+        updated_at: Date.now(),
+        updated_by: 'test',
+      },
+    ])
+    expect(await directKeyAlertSnapshot()).toEqual({
+      disabled: [
+        {
+          fingerprint: primaryId.fingerprint,
+          label: `主号 (${primaryId.fingerprint})`,
+          reason: 'quota',
+        },
+      ],
+      usableCount: 1,
+    })
   })
 
   it('does not bill a key that never left the queue after the previous key was rejected', async () => {

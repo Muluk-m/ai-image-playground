@@ -459,10 +459,13 @@ export async function buildDirectKeyPanel(
   }
 }
 
+export interface DirectKeyAlertSnapshot {
+  disabled: Array<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>
+  usableCount: number
+}
+
 /** 告警轮询以数据库后台清单为准，不受各 worker 的配置刷新时序影响。 */
-export async function disabledDirectKeys(): Promise<
-  Array<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>
-> {
+export async function directKeyAlertSnapshot(): Promise<DirectKeyAlertSnapshot> {
   const adminRows = await db
     .select({
       fingerprint: schema.gpt_direct_admin_keys.fingerprint,
@@ -476,26 +479,46 @@ export async function disabledDirectKeys(): Promise<
       eq(schema.gpt_direct_key_state.fingerprint, schema.gpt_direct_admin_keys.fingerprint),
     )
   if (adminRows.length > 0) {
-    return adminRows.flatMap((row) => {
-      if (!row.enabled || (row.reason !== 'quota' && row.reason !== 'invalid')) return []
-      const note = row.note?.trim()
-      const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
-      return [{ fingerprint: row.fingerprint, label, reason: row.reason }]
-    })
+    const disabled: DirectKeyAlertSnapshot['disabled'] = []
+    let usableCount = 0
+    for (const row of adminRows) {
+      if (!row.enabled) continue
+      if (row.reason === 'quota' || row.reason === 'invalid') {
+        const note = row.note?.trim()
+        const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
+        disabled.push({ fingerprint: row.fingerprint, label, reason: row.reason })
+      } else {
+        usableCount += 1
+      }
+    }
+    return { disabled, usableCount }
   }
   // 后台无记录才退回环境变量；解析失败必须抛错，不能被误读为已恢复。
-  const labels = new Map(envDirectKeys().map((key) => [key.fingerprint, key.label]))
+  const envKeys = envDirectKeys()
+  const labels = new Map(envKeys.map((key) => [key.fingerprint, key.label]))
   const rows = await db
     .select({
       fingerprint: schema.gpt_direct_key_state.fingerprint,
       disabled_reason: schema.gpt_direct_key_state.disabled_reason,
     })
     .from(schema.gpt_direct_key_state)
-  return rows.flatMap((row) => {
+  const disabled: DirectKeyAlertSnapshot['disabled'] = []
+  const disabledFingerprints = new Set<string>()
+  for (const row of rows) {
     const label = labels.get(row.fingerprint)
-    if (!label) return []
-    return row.disabled_reason === 'quota' || row.disabled_reason === 'invalid'
-      ? [{ fingerprint: row.fingerprint, label, reason: row.disabled_reason }]
-      : []
-  })
+    if (!label) continue
+    if (row.disabled_reason === 'quota' || row.disabled_reason === 'invalid') {
+      disabled.push({ fingerprint: row.fingerprint, label, reason: row.disabled_reason })
+      disabledFingerprints.add(row.fingerprint)
+    }
+  }
+  const usableCount = envKeys.filter(
+    (key) => key.enabled && !disabledFingerprints.has(key.fingerprint),
+  ).length
+  return { disabled, usableCount }
+}
+
+/** 兼容旧调用方：返回当前被停用的直连密钥列表。 */
+export async function disabledDirectKeys(): Promise<DirectKeyAlertSnapshot['disabled']> {
+  return (await directKeyAlertSnapshot()).disabled
 }

@@ -21,7 +21,7 @@ import {
 } from '../lib/ops-backups'
 import { OpsStorageError } from '../lib/ops-storage-error'
 import { directBudgetCapMicroUsd, directSpentThisMonth } from '../lib/upstream/gpt-budget'
-import { disabledDirectKeys } from '../lib/upstream/gpt-keys'
+import { directKeyAlertSnapshot } from '../lib/upstream/gpt-keys'
 import { selectRunnableTasks } from '../workers/runnable-tasks'
 import type { AlertSender } from './alert-sender'
 import { createBackupWatch, createThrottledRead, isBackupWatchDeferred } from './backup-watch'
@@ -427,12 +427,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
       )
     : undefined
   const gptDirectKeys = config.gptDirect.enabled
-    ? await attempt(
-        'gptDirectKeys',
-        async () => ({ disabled: await disabledDirectKeys() }),
-        missed,
-        attempted,
-      )
+    ? await attempt('gptDirectKeys', async () => directKeyAlertSnapshot(), missed, attempted)
     : undefined
   return {
     queue,
