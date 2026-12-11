@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 
 import { ClientErrorTrendChart } from '@/components/ClientErrorTrendChart'
@@ -8,6 +9,7 @@ import { EmptyState, ErrorState, Page, PendingState } from '@/components/Page'
 import { RangeToggle } from '@/components/RangeToggle'
 import { ShortId } from '@/components/ShortId'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import {
@@ -73,6 +75,17 @@ function title(group: Pick<ClientErrorGroup, 'kind' | 'name' | 'message'>): stri
   return group.name ? `${group.name}: ${group.message}` : group.message
 }
 
+function safePostHogProjectUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '')
+  } catch {
+    return undefined
+  }
+}
+
 function ClientErrorsPage() {
   const [range, setRangeSearch] = useRangeSearch()
   const [selectedFingerprint, setSelectedFingerprint] = useState<string | undefined>()
@@ -82,6 +95,7 @@ function ClientErrorsPage() {
     setRangeSearch(next)
   }
   const query = useClientErrors(range)
+  const posthogProjectUrl = safePostHogProjectUrl(query.data?.posthog_project_url)
   // 只记指纹，分组从当前数据里取：列表刷新、切时间窗后抽屉里的数字跟着走；
   // 新窗口里没有这一组就收起抽屉。
   const selected = query.data?.groups.find((group) => group.fingerprint === selectedFingerprint)
@@ -90,7 +104,35 @@ function ClientErrorsPage() {
     <Page
       crumbs={[{ label: '前端错误' }]}
       description="浏览器上报的启动失败与运行期异常，包含本地与自动化上报，按指纹聚合，保留 30 天；每分钟刷新"
-      actions={<RangeToggle value={range} onChange={setRange} />}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          {posthogProjectUrl ? (
+            <>
+              <Button variant="outline" size="sm" asChild>
+                <a
+                  href={`${posthogProjectUrl}/error_tracking`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  PostHog 错误
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <a
+                  href={`${posthogProjectUrl}/replay/home`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  PostHog 回放
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </a>
+              </Button>
+            </>
+          ) : null}
+          <RangeToggle value={range} onChange={setRange} />
+        </div>
+      }
     >
       {query.isPending ? (
         <PendingState label="正在汇总前端错误" />
@@ -209,14 +251,24 @@ function ClientErrorsPage() {
               {selected ? title(selected) : ''}
             </SheetTitle>
           </SheetHeader>
-          {selected ? <GroupDetail group={selected} range={range} /> : null}
+          {selected ? (
+            <GroupDetail group={selected} range={range} posthogProjectUrl={posthogProjectUrl} />
+          ) : null}
         </SheetContent>
       </Sheet>
     </Page>
   )
 }
 
-function GroupDetail({ group, range }: { group: ClientErrorGroup; range: Range }) {
+function GroupDetail({
+  group,
+  range,
+  posthogProjectUrl,
+}: {
+  group: ClientErrorGroup
+  range: Range
+  posthogProjectUrl?: string
+}) {
   const query = useClientErrorEvents(group.fingerprint, range)
   return (
     <div className="space-y-4">
@@ -236,7 +288,7 @@ function GroupDetail({ group, range }: { group: ClientErrorGroup; range: Range }
             最近 {query.data.events.length} 次上报（最多 50 次）；来源标记不代表已排除故障
           </p>
           {query.data.events.map((event) => (
-            <EventCard key={event.id} event={event} />
+            <EventCard key={event.id} event={event} posthogProjectUrl={posthogProjectUrl} />
           ))}
         </div>
       )}
@@ -244,7 +296,13 @@ function GroupDetail({ group, range }: { group: ClientErrorGroup; range: Range }
   )
 }
 
-function EventCard({ event }: { event: ClientErrorEvent }) {
+function EventCard({
+  event,
+  posthogProjectUrl,
+}: {
+  event: ClientErrorEvent
+  posthogProjectUrl?: string
+}) {
   const context = event.context && Object.keys(event.context).length > 0 ? event.context : null
   return (
     <div className="space-y-2 rounded-md border p-3 text-xs">
@@ -274,6 +332,30 @@ function EventCard({ event }: { event: ClientErrorEvent }) {
           >
             用户 <ShortId value={event.user_id} />
           </Link>
+        ) : null}
+        {posthogProjectUrl && event.kind !== 'boot' ? (
+          <a
+            href={`${posthogProjectUrl}/error_tracking?${new URLSearchParams({
+              searchQuery: Array.from(event.message).slice(0, 120).join(''),
+            }).toString()}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+          >
+            PostHog 错误
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        ) : null}
+        {posthogProjectUrl && event.kind !== 'boot' && event.user_id ? (
+          <a
+            href={`${posthogProjectUrl}/person/${encodeURIComponent(event.user_id)}#activeTab=sessionRecordings`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+          >
+            PostHog 回放
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
         ) : null}
       </div>
       {event.kind !== 'boot' ? (

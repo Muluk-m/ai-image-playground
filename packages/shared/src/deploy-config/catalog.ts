@@ -529,6 +529,17 @@ const BASE_SETTINGS: SettingDef[] = [
     value: (c) => (c.deployment.analytics?.posthog ? c.deployment.name : undefined),
   },
   {
+    env: 'POSTHOG_PROJECT_URL',
+    services: ['admin'],
+    doc: 'PostHog 项目控制台地址（用于 Admin 前端错误页直达 Error Tracking / Session Replay）',
+    value: (c) => {
+      const ph = c.deployment.analytics?.posthog
+      if (!ph?.projectId) return undefined
+      const uiHost = (ph.uiHost ?? 'https://us.posthog.com').replace(/\/+$/, '')
+      return `${uiHost}/project/${ph.projectId}`
+    },
+  },
+  {
     env: 'OPS_DEPLOYMENT_NAME',
     services: [...APP, 'admin', 'host-collector'],
     doc: '告警与看板里的部署名',

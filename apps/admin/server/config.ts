@@ -65,6 +65,18 @@ export const config = {
   opsDeploymentsLog: env('OPS_DEPLOYMENTS_LOG', ''),
   /** 这套部署在部署日志里的名字：paid（生产）或 test。 */
   opsDeploymentName: env('OPS_DEPLOYMENT_NAME', ''),
+  /** PostHog 项目控制台根地址（如 https://us.posthog.com/project/797563），未配置时前端错误页不显示跳转入口。 */
+  get posthogProjectUrl(): string {
+    const raw = env('POSTHOG_PROJECT_URL', '').replace(/\/+$/, '')
+    if (!raw) return ''
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return ''
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '')
+    } catch {
+      return ''
+    }
+  },
 }
 export interface ResolvedAdminCapabilities {
   readonly accountsLogin: boolean
