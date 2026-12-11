@@ -324,6 +324,15 @@
               "type": "string",
               "pattern": "^https?://[^/\\s]+$",
               "description": "不带路径和结尾斜杠的 origin"
+            },
+            "projectId": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            "uiHost": {
+              "type": "string",
+              "pattern": "^https?://[^/\\s]+$",
+              "description": "不带路径和结尾斜杠的 origin"
             }
           },
           "additionalProperties": false

@@ -9,6 +9,7 @@ import type {
   ClientErrorsResult,
   Range,
 } from '../../contracts'
+import { config } from '../config'
 import { getDbHandle } from './db'
 import { volumeBucketUnit } from './queries'
 
@@ -138,9 +139,11 @@ export async function getClientErrors(range: Range): Promise<ClientErrorsResult>
     trend(range),
   ])
   const summary = (summaryRows as unknown as Row[])[0] ?? {}
+  const posthogProjectUrl = config.posthogProjectUrl
   return {
     range,
     bucket_unit: volumeBucketUnit(range),
+    ...(posthogProjectUrl ? { posthog_project_url: posthogProjectUrl } : {}),
     summary: {
       events: Number(summary.events ?? 0),
       devices: Number(summary.devices ?? 0),
