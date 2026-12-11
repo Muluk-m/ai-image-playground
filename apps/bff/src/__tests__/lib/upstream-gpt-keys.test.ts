@@ -485,6 +485,7 @@ describe('key failover', () => {
       model: 'gpt-image-1.5',
       images: 1,
       cost_micro_usd: 100_000_000,
+      estimated: false,
       created_at: now,
     })
     _resetDirectBudgetCacheForTesting()
