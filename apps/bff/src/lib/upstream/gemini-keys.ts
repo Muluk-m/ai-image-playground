@@ -64,7 +64,7 @@ export class GeminiDirectPoolReadError extends Error {
   }
 }
 
-export type GeminiKeyFailure = 'quota' | 'invalid' | 'cooldown'
+export type GeminiKeyFailure = 'quota' | 'invalid' | 'cooldown' | 'permission'
 
 function errorText(error: unknown): { status?: number; code: string; message: string } {
   const statusValue = (error as { upstreamStatus?: unknown } | null)?.upstreamStatus
@@ -87,11 +87,12 @@ function errorText(error: unknown): { status?: number; code: string; message: st
 /** 判定这把 Gemini/Vertex key 是否应停用或冷却让位。参数错（400）、5xx、内容审核不在这里。 */
 export function classifyGeminiKeyFailure(error: unknown): GeminiKeyFailure | null {
   const { status, code, message } = errorText(error)
+  // 403 可能仅限某个项目或模型，即使错误文案提到 API key 或结算也不能全局停用。
+  if (status === 403) return 'permission'
   const blob = `${code} ${message}`.toLowerCase()
   if (
     status === 401 ||
-    /api_key_invalid|api key not valid|invalid api key|unauthenticated/.test(blob) ||
-    (status === 403 && /permission_denied|api key|forbidden|credentials/.test(blob))
+    /api_key_invalid|api key not valid|invalid api key|unauthenticated/.test(blob)
   ) {
     return 'invalid'
   }
@@ -241,22 +242,22 @@ async function writeKeyState(
     })
 }
 
-export async function markGeminiKeyDisabled(
+export async function recordGeminiKeyRejection(
   key: GeminiDirectKey,
-  reason: 'quota' | 'invalid',
+  reason: 'quota' | 'invalid' | 'permission',
   error: unknown,
 ): Promise<void> {
   try {
+    const detail = publicError(error)
     await writeKeyState(key.fingerprint, {
-      disabled_reason: reason,
-      cooldown_until: null,
-      last_error: publicError(error),
+      ...(reason === 'permission' ? {} : { disabled_reason: reason, cooldown_until: null }),
+      last_error: reason === 'permission' ? `403 项目、权限或结算配置异常 · ${detail}` : detail,
       last_error_at: Date.now(),
     })
   } catch (err) {
     log.warn(
-      { event: 'gemini.direct_key_disable_failed', err, fingerprint: key.label },
-      'failed to persist gemini key disable',
+      { event: 'gemini.direct_key_rejection_write_failed', err, fingerprint: key.fingerprint },
+      'failed to persist gemini key rejection',
     )
   }
 }
@@ -448,6 +449,7 @@ export async function buildGeminiDirectKeyPanel(
       label: key.label,
       key_preview: key.keyPreview ?? maskApiKeyPreview(key.secret),
       note: key.note ?? '',
+      project_id: key.projectId ?? null,
       enabled: key.enabled,
       source: key.id ? ('admin' as const) : ('env' as const),
       status: statusOf(key, row, spent, cap, now),
