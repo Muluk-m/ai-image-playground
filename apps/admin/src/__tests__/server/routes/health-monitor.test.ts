@@ -15,6 +15,10 @@ const [clock] =
   await writer.client`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000) AS now_ms`
 const now = Number(clock.now_ms)
 const minute = 60_000
+// 健康监控按 UTC epoch 对齐分桶，6h 范围每桶 5 分钟（24h 为 15 分钟、7d 为 2 小时，都是 5 分钟的整数倍）。
+// 取当前 5 分钟桶的中点作为「刚刚结束」的时间：距两侧桶边界都有 2.5 分钟，
+// 不会像 now - N 分钟那样在桶开头的几分钟里掉进上一个桶，也不会因插入到查询之间的耗时跨到下一个桶。
+const currentBucketMiddle = Math.floor(now / (5 * minute)) * 5 * minute + 2.5 * minute
 
 await insertTestTasks(writer.db, [
   {
@@ -87,8 +91,8 @@ await writer.db.insert(writer.schema.agent_model_calls).values([
     status: 'completed',
     http_dispatch_count: 1,
     ttft_ms: 1_650,
-    started_at: now - 3 * minute,
-    finished_at: now - 3 * minute + 5_200,
+    started_at: currentBucketMiddle - 5_200,
+    finished_at: currentBucketMiddle,
   },
   {
     id: 'hm-call-rejected',
@@ -114,7 +118,7 @@ await writer.db.insert(writer.schema.agent_model_calls).values([
     status: 'failed',
     http_dispatch_count: 1,
     started_at: now - 25 * minute,
-    finished_at: now - minute,
+    finished_at: currentBucketMiddle,
   },
 ])
 
