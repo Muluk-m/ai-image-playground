@@ -13,7 +13,6 @@
 <!--
 贴出实际跑过的命令和结果摘要（lint / typecheck / 测试 / 构建 / 云端测试），不要只写「已测试」。
 改了界面就附测试环境（test.muvloom.online）截图，并跑 `bun run scripts/check-design.ts`（已含在 `pnpm lint` 里）、对照 apps/web/DESIGN.md；关键流程的证据填在「关键流程证据」一节。
-没有做「不带上下文的子 Agent 复查」的，在这里写明「未做子 Agent 复查」，并且必须等 @codex review 的结果再合并。
 -->
 
 ## 风险等级
@@ -30,14 +29,14 @@
 
 <!--
 写清楚出问题时怎么撤：revert 这个 PR 就行，还是要回滚镜像、前端版本或配置；
-有迁移的写明回滚 SQL 和兼容性；带 `DROP TABLE` / `DROP COLUMN` / `TRUNCATE` 等不可逆删数据的迁移必须写明：关联 Issue/ADR 的留存期与「最早可发布时间」（已到期/无日期限制，如等前置停止读写版本稳定后的时间点，供生产发布前核对）、历史数据留存或回填零差异核验，以及可恢复备份确认（AGENTS.md「部署与灾备」、docs/agents/release.md）；
+有迁移的写明回滚 SQL 和兼容性；带 `DROP TABLE` / `DROP COLUMN` / `TRUNCATE` 等不可逆删数据的迁移必须写明：关联 Issue/ADR 的留存期与「最早可发布时间」（已到期/无日期限制，如等前置停止读写版本稳定后的时间点，供生产发布前核对）、历史数据留存或回填零差异核验，以及可恢复备份确认（AGENTS.md「数据库迁移」、docs/agents/release.md）；
 改了 app.env 或 operator-config 的写明恢复方式。
 步骤参考 docs/agents/release.md「五、回滚」。
 -->
 
 ## 关键流程证据
 
-改到注册/登录、支付/计费、出图/出视频（生成）流程时必须附证据，规则见 AGENTS.md「关键流程证据」。
+改到注册/登录、支付/计费、出图/出视频（生成）流程时必须附证据，规则见 AGENTS.md「计费、支付与密钥」。
 
 - [ ] 本 PR 不涉及上述关键流程（改到关键路径但流程行为不变时，勾这项并在下面写一句理由）
 - [ ] 已附测试账号在测试环境（test.muvloom.online）走通该流程的截图或录屏，并写明账号类型、环境和提交
@@ -60,8 +59,8 @@ PR rules 检查命中成本路径时会打 cost-impact 标签，只写「不涉�
 ## 合并前
 
 - [ ] CI 全绿
-- [ ] 已评论 `/review`，并处理了 AI Code Review 的有效意见
-- [ ] 已评论 `@codex review` 并处理有效意见；30 分钟没有回复时在这里注明超时
+- [ ] 已处理主评审 `/review`（AI Code Review）的有效意见
+- [ ] 如另外用了 `@codex review`：已处理其有效意见
 - [ ] 若涉及成本、定价、额度或结算：已在「成本与影响」写清，并在描述里标明
 
 ## 评审处理记录
