@@ -135,4 +135,44 @@ describe('GeminiDirectPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
     await waitFor(() => expect(state.remove).toHaveBeenCalledWith('gkey-1'))
   })
+
+  it('displays key_preview and supports creating and updating key note', async () => {
+    const viewWithNote: GeminiDirectAdminView = {
+      ...view,
+      keys: [
+        {
+          ...view.keys[0]!,
+          key_preview: 'AIzaSyAbCdEf…6789',
+          note: 'Vertex 主号',
+        },
+      ],
+    }
+    state.create.mockResolvedValue(viewWithNote)
+    state.update.mockResolvedValue(viewWithNote)
+    render(<GeminiDirectPanel view={viewWithNote} />)
+
+    expect(screen.getByText('AIzaSyAbCdEf…6789')).toBeInTheDocument()
+    const noteInput = screen.getByLabelText('密钥 AIzaSyAbCdEf…6789 备注')
+    expect(noteInput).toHaveValue('Vertex 主号')
+    fireEvent.change(noteInput, { target: { value: 'Vertex 备用' } })
+    fireEvent.keyDown(noteInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect(state.update).toHaveBeenCalledWith('gkey-1', { note: 'Vertex 备用' }),
+    )
+
+    fireEvent.change(screen.getByLabelText('新 Gemini 密钥'), {
+      target: { value: 'AIzaSy-new-key-0000' },
+    })
+    fireEvent.change(screen.getByLabelText('新 Gemini 密钥备注'), {
+      target: { value: 'Vertex 新号' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    await waitFor(() =>
+      expect(state.create).toHaveBeenCalledWith({
+        apiKey: 'AIzaSy-new-key-0000',
+        budgetUsd: 200,
+        note: 'Vertex 新号',
+      }),
+    )
+  })
 })

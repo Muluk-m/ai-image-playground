@@ -23,6 +23,7 @@ import {
   envDirectKeys,
   FingerprintSecretMissingError,
   fingerprintMacSource,
+  maskApiKeyPreview,
   noteDirectSizeDeliverable,
   scrubSecrets,
 } from './gpt-key-config'
@@ -399,6 +400,8 @@ export async function buildDirectKeyPanel(
       ordinal: key.ordinal,
       fingerprint: key.fingerprint,
       label: key.label,
+      key_preview: key.keyPreview ?? maskApiKeyPreview(key.secret),
+      note: key.note ?? '',
       enabled: key.enabled,
       source: key.id ? ('admin' as const) : ('env' as const),
       status: statusOf(key, row, spent, cap, now),
@@ -456,15 +459,22 @@ export async function buildDirectKeyPanel(
   }
 }
 
+export interface DirectKeyAlertSnapshot {
+  disabled: Array<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>
+  usableCount: number
+}
+
 /** 告警轮询以数据库后台清单为准，不受各 worker 的配置刷新时序影响。 */
-export async function disabledDirectKeys(): Promise<
-  Array<{ fingerprint: string; label: string; reason: 'quota' | 'invalid' }>
-> {
+export async function directKeyAlertSnapshot(now = Date.now()): Promise<DirectKeyAlertSnapshot> {
   const adminRows = await db
     .select({
+      ordinal: schema.gpt_direct_admin_keys.ordinal,
       fingerprint: schema.gpt_direct_admin_keys.fingerprint,
+      note: schema.gpt_direct_admin_keys.note,
+      budgetUsd: schema.gpt_direct_admin_keys.budget_usd,
       enabled: schema.gpt_direct_admin_keys.enabled,
       reason: schema.gpt_direct_key_state.disabled_reason,
+      cooldownUntil: schema.gpt_direct_key_state.cooldown_until,
     })
     .from(schema.gpt_direct_admin_keys)
     .leftJoin(
@@ -472,25 +482,58 @@ export async function disabledDirectKeys(): Promise<
       eq(schema.gpt_direct_key_state.fingerprint, schema.gpt_direct_admin_keys.fingerprint),
     )
   if (adminRows.length > 0) {
-    return adminRows.flatMap((row) =>
-      row.enabled && (row.reason === 'quota' || row.reason === 'invalid')
-        ? [{ fingerprint: row.fingerprint, label: row.fingerprint, reason: row.reason }]
-        : [],
-    )
+    const disabled: DirectKeyAlertSnapshot['disabled'] = []
+    let usableCount = 0
+    for (const row of adminRows) {
+      if (!row.enabled) continue
+      if (row.reason === 'quota' || row.reason === 'invalid') {
+        const note = row.note?.trim()
+        const label = note ? `${note} (${row.fingerprint})` : row.fingerprint
+        disabled.push({ fingerprint: row.fingerprint, label, reason: row.reason })
+        continue
+      }
+      if (row.cooldownUntil !== null && row.cooldownUntil > now) continue
+      const spent = await directKeySpent(row.fingerprint, row.ordinal === 1, now)
+      if (spent < keyBudgetCapMicroUsd(row.budgetUsd)) {
+        usableCount += 1
+      }
+    }
+    return { disabled, usableCount }
   }
   // 后台无记录才退回环境变量；解析失败必须抛错，不能被误读为已恢复。
-  const labels = new Map(envDirectKeys().map((key) => [key.fingerprint, key.label]))
+  const envKeys = envDirectKeys()
+  const labels = new Map(envKeys.map((key) => [key.fingerprint, key.label]))
   const rows = await db
     .select({
       fingerprint: schema.gpt_direct_key_state.fingerprint,
       disabled_reason: schema.gpt_direct_key_state.disabled_reason,
+      cooldown_until: schema.gpt_direct_key_state.cooldown_until,
     })
     .from(schema.gpt_direct_key_state)
-  return rows.flatMap((row) => {
+  const disabled: DirectKeyAlertSnapshot['disabled'] = []
+  const stateByFingerprint = new Map(rows.map((row) => [row.fingerprint, row]))
+  for (const row of rows) {
     const label = labels.get(row.fingerprint)
-    if (!label) return []
-    return row.disabled_reason === 'quota' || row.disabled_reason === 'invalid'
-      ? [{ fingerprint: row.fingerprint, label, reason: row.disabled_reason }]
-      : []
-  })
+    if (!label) continue
+    if (row.disabled_reason === 'quota' || row.disabled_reason === 'invalid') {
+      disabled.push({ fingerprint: row.fingerprint, label, reason: row.disabled_reason })
+    }
+  }
+  let usableCount = 0
+  for (const key of envKeys) {
+    if (!key.enabled) continue
+    const state = stateByFingerprint.get(key.fingerprint)
+    if (state?.disabled_reason === 'quota' || state?.disabled_reason === 'invalid') continue
+    if (state?.cooldown_until && state.cooldown_until > now) continue
+    const spent = await directKeySpent(key.fingerprint, key.ordinal === 1, now)
+    if (spent < keyBudgetCapMicroUsd(key.budgetUsd)) {
+      usableCount += 1
+    }
+  }
+  return { disabled, usableCount }
+}
+
+/** 兼容旧调用方：返回当前被停用的直连密钥列表。 */
+export async function disabledDirectKeys(): Promise<DirectKeyAlertSnapshot['disabled']> {
+  return (await directKeyAlertSnapshot()).disabled
 }

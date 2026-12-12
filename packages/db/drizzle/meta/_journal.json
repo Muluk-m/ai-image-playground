@@ -806,6 +806,13 @@
       "when": 1796600000000,
       "tag": "0116_canvas_projects_recycled_restore_until_index",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1796700000000,
+      "tag": "0117_direct_keys_note",
+      "breakpoints": true
     }
   ]
 }

@@ -562,6 +562,8 @@ export interface ClientErrorsResult {
   trend: ClientErrorTrendBucket[]
   /** 按次数从多到少，最多 100 组。 */
   groups: ClientErrorGroup[]
+  /** 配置了 PostHog 项目时返回控制台根地址（如 https://us.posthog.com/project/797563）。 */
+  posthog_project_url?: string
 }
 
 export interface ClientErrorEvent {

@@ -55,11 +55,14 @@ export function useGptDirect(days: 7 | 30, enabled = true) {
   })
 }
 
-export function createGptDirectKey(body: { apiKey: string; budgetUsd: number }) {
+export function createGptDirectKey(body: { apiKey: string; budgetUsd: number; note?: string }) {
   return apiClient.post<GptDirectAdminView>('/api/gpt-direct/keys', body)
 }
 
-export function updateGptDirectKey(id: string, body: { budgetUsd?: number; enabled?: boolean }) {
+export function updateGptDirectKey(
+  id: string,
+  body: { budgetUsd?: number; enabled?: boolean; note?: string },
+) {
   return apiClient.patch<GptDirectAdminView>(`/api/gpt-direct/keys/${id}`, body)
 }
 
@@ -85,11 +88,14 @@ export function useGeminiDirect(days: 7 | 30, enabled = true) {
   })
 }
 
-export function createGeminiDirectKey(body: { apiKey: string; budgetUsd: number }) {
+export function createGeminiDirectKey(body: { apiKey: string; budgetUsd: number; note?: string }) {
   return apiClient.post<GeminiDirectAdminView>('/api/gemini-direct/keys', body)
 }
 
-export function updateGeminiDirectKey(id: string, body: { budgetUsd?: number; enabled?: boolean }) {
+export function updateGeminiDirectKey(
+  id: string,
+  body: { budgetUsd?: number; enabled?: boolean; note?: string },
+) {
   return apiClient.patch<GeminiDirectAdminView>(`/api/gemini-direct/keys/${id}`, body)
 }
 

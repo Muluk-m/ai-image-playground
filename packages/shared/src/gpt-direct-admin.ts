@@ -7,6 +7,10 @@ export interface GptDirectKeyView {
   ordinal: number
   fingerprint: string
   label: string
+  /** 脱敏后的密钥前后缀（如 `sk-proj-ab12…cAwA`），便于与上游控制台对照。 */
+  key_preview?: string
+  /** 运营自定义备注（如「主号」「备用号 1」）。环境变量密钥为空字符串。 */
+  note?: string
   enabled: boolean
   source: 'admin' | 'env'
   status: GptDirectKeyStatus

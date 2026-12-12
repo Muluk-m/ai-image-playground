@@ -2,7 +2,7 @@ import { scryptSync } from 'node:crypto'
 import { log } from '../logger'
 import { runtimeSecret } from '../upstream-secret-cache'
 import { fingerprintMacSource } from './gpt-direct-availability'
-import { FingerprintSecretMissingError, scrubSecrets } from './gpt-key-config'
+import { FingerprintSecretMissingError, maskApiKeyPreview, scrubSecrets } from './gpt-key-config'
 
 /**
  * Gemini 直连（Vertex / Nano Banana）密钥清单与进程内快照。
@@ -17,6 +17,8 @@ export interface GeminiDirectKey {
   readonly enabled: boolean
   readonly fingerprint: string
   readonly label: string
+  readonly keyPreview?: string
+  readonly note?: string
 }
 
 let adminSnapshot: GeminiDirectKey[] | null = null
@@ -104,6 +106,8 @@ function legacySingleKey(secret: string): GeminiDirectKey {
     enabled: true,
     fingerprint: 'legacy',
     label: `legacy…${tail}`,
+    keyPreview: maskApiKeyPreview(secret),
+    note: '',
   }
 }
 
@@ -130,6 +134,8 @@ export function parseGeminiDirectKeyList(rawKeys: string, rawBudgets: string): G
       budgetUsd,
       enabled: true,
       ...geminiFingerprintOf(secret),
+      keyPreview: maskApiKeyPreview(secret),
+      note: '',
     }
   })
   const seen = new Set<string>()
@@ -156,6 +162,8 @@ export function envGeminiDirectKeys(): GeminiDirectKey[] {
       budgetUsd: monthlyBudgetUsd(),
       enabled: true,
       ...geminiFingerprintOf(single),
+      keyPreview: maskApiKeyPreview(single),
+      note: '',
     },
   ]
 }

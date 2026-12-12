@@ -1193,4 +1193,105 @@ describe('直连密钥停用', () => {
       expect.stringContaining('bbbb2222…bbbb'),
     ])
   })
+
+  it('does not repeat hourly alerts while a backup key is still usable, and resumes repeating once none remain', () => {
+    const hour = 60 * minute
+    const first = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [{ fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' }],
+          usableCount: 1,
+        },
+      },
+      {},
+      T0,
+    )
+    expect(first.messages.map((message) => `${message.kind}:${message.rule}`)).toEqual([
+      'firing:gpt-key',
+    ])
+    expect(first.messages[0]?.text).toContain('剩余 1 把可用')
+    expect(first.messages[0]?.text).toContain('不再重复提醒')
+
+    const afterOneHour = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [{ fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' }],
+          usableCount: 1,
+        },
+      },
+      first.state,
+      T0 + hour,
+    )
+    expect(afterOneHour.messages).toEqual([])
+
+    const afterDay = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [{ fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' }],
+          usableCount: 1,
+        },
+      },
+      afterOneHour.state,
+      T0 + 24 * hour,
+    )
+    expect(afterDay.messages).toEqual([])
+
+    const exhausted = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [
+            { fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' },
+            { fingerprint: 'bbbb2222', label: '备号 (bbbb2222)', reason: 'quota' },
+          ],
+          usableCount: 0,
+        },
+      },
+      afterDay.state,
+      T0 + 24 * hour + minute,
+    )
+    expect(exhausted.messages.some((message) => message.text.includes('直连池已无可用密钥'))).toBe(
+      true,
+    )
+
+    const repeated = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [
+            { fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' },
+            { fingerprint: 'bbbb2222', label: '备号 (bbbb2222)', reason: 'quota' },
+          ],
+          usableCount: 0,
+        },
+      },
+      exhausted.state,
+      T0 + 25 * hour + minute,
+    )
+    expect(repeated.messages.length).toBeGreaterThan(0)
+  })
+
+  it('escalates immediately if the last backup key disappears within an hour', () => {
+    const first = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [{ fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' }],
+          usableCount: 1,
+        },
+      },
+      {},
+      T0,
+    )
+    expect(first.messages).toHaveLength(1)
+    const escalated = evaluateAlerts(
+      {
+        gptDirectKeys: {
+          disabled: [{ fingerprint: 'aaaa1111', label: '主号 (aaaa1111)', reason: 'quota' }],
+          usableCount: 0,
+        },
+      },
+      first.state,
+      T0 + 10 * minute,
+    )
+    expect(escalated.messages).toHaveLength(1)
+    expect(escalated.messages[0]?.text).toContain('直连池已无可用密钥')
+  })
 })

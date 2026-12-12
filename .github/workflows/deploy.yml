@@ -310,6 +310,9 @@ jobs:
         env:
           PAGES_SMOKE_OUTPUT_DIR: ${{ runner.temp }}/pages-muvloom-build
           APP_RELEASE: ${{ needs.release.outputs.version }}
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: '797563'
+          POSTHOG_CLI_HOST: https://us.posthog.com
         run: ./scripts/pages-release.sh "$EDITION"
       - name: Keep the downloaded Chromium packages for the cache
         run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -n {} "$RUNNER_TEMP/pages-browser-debs"/ \; 2>/dev/null || true

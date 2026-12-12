@@ -33,6 +33,7 @@ export const internalGptDirectRoutes = new Elysia({ prefix: '/internal/admin/gpt
         await createGptDirectKey({
           apiKey: body.apiKey,
           budgetUsd: body.budgetUsd,
+          note: body.note,
           operatorId: request.headers.get('x-admin-operator'),
         })
         return directKeyPanel(7)
@@ -40,7 +41,13 @@ export const internalGptDirectRoutes = new Elysia({ prefix: '/internal/admin/gpt
         return reject(error, status)
       }
     },
-    { body: t.Object({ apiKey: t.String(), budgetUsd: t.Numeric() }) },
+    {
+      body: t.Object({
+        apiKey: t.String(),
+        budgetUsd: t.Numeric(),
+        note: t.Optional(t.String()),
+      }),
+    },
   )
   .post(
     '/keys/order',
@@ -66,6 +73,7 @@ export const internalGptDirectRoutes = new Elysia({ prefix: '/internal/admin/gpt
           id: params.id,
           ...(body.budgetUsd !== undefined ? { budgetUsd: body.budgetUsd } : {}),
           ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+          ...(body.note !== undefined ? { note: body.note } : {}),
           operatorId: request.headers.get('x-admin-operator'),
         })
         return directKeyPanel(7)
@@ -77,6 +85,7 @@ export const internalGptDirectRoutes = new Elysia({ prefix: '/internal/admin/gpt
       body: t.Object({
         budgetUsd: t.Optional(t.Numeric()),
         enabled: t.Optional(t.Boolean()),
+        note: t.Optional(t.String()),
       }),
     },
   )

@@ -99,9 +99,15 @@ if [ "$app" = web ] && [ -f "$repo_root/cli-go/go.mod" ]; then
   }
   sh "$repo_root/scripts/build-cli-web-bins.sh"
 fi
-pnpm --filter "@image-playground/$app" build:static-host
-
 dist_dir="$repo_root/apps/$app/dist"
+posthog_key=${POSTHOG_CLI_API_KEY:-${POSTHOG_CLI_TOKEN:-}}
+posthog_project=${POSTHOG_CLI_PROJECT_ID:-${POSTHOG_CLI_ENV_ID:-}}
+if [ "$app" = web ] && [ -n "$posthog_key" ] && [ -n "$posthog_project" ]; then
+  POSTHOG_SOURCEMAPS=true pnpm --filter "@image-playground/$app" build:static-host
+  sh "$repo_root/scripts/upload-posthog-sourcemaps.sh" "$dist_dir"
+else
+  POSTHOG_SOURCEMAPS=false pnpm --filter "@image-playground/$app" build:static-host
+fi
 if [ -n "${EXTRA_ASSETS_DIR:-}" ]; then
   mkdir -p "$dist_dir/op"
   cp -R "$EXTRA_ASSETS_DIR"/. "$dist_dir/op/"
@@ -135,6 +141,11 @@ fi
 if [ "$app" = web ]; then
   # Run the exact final dist before any upload; a failed smoke leaves the current site intact.
   sh "$repo_root/scripts/pages-browser-smoke.sh" --dist "$dist_dir"
+fi
+
+if find "$dist_dir" -type f -name '*.map' | grep -q .; then
+  echo "Refusing to deploy $dist_dir: unexpected .map files remain in bundle." >&2
+  exit 1
 fi
 
 cd "$repo_root/apps/$app"

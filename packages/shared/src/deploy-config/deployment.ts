@@ -155,6 +155,10 @@ export const DeploymentSchema = Type.Object(
                 apiKey: Type.String({ minLength: 1 }),
                 /** 上报地址；默认直连 https://us.i.posthog.com，后续可切独立反代。 */
                 apiHost: Type.Optional(Origin),
+                /** PostHog 项目 ID（数字），用于 Admin 前端错误页生成直达控制台链接。 */
+                projectId: Type.Optional(Type.String({ pattern: '^[0-9]+$' })),
+                /** PostHog 控制台域名；默认 https://us.posthog.com。 */
+                uiHost: Type.Optional(Origin),
               },
               { additionalProperties: false },
             ),
@@ -235,6 +239,8 @@ export function deploymentProblems(raw: unknown): string[] {
     ...raw.api.aliases.map((alias): [string, string] => ['/api/aliases', alias]),
     ['/admin/frontend', raw.admin.frontend],
     ['/admin/api', raw.admin.api],
+    ['/analytics/posthog/apiHost', raw.analytics?.posthog?.apiHost],
+    ['/analytics/posthog/uiHost', raw.analytics?.posthog?.uiHost],
     ...Object.entries(raw.web.origins).map(([origin, entry]): [string, string | undefined] => [
       `/web/origins/${origin}/api`,
       entry.api,
