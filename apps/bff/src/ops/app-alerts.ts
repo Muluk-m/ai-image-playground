@@ -448,7 +448,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
     ...(upstream ? { upstream } : {}),
     ...(gptDirectBudget ? { gptDirectBudget } : {}),
     ...(gptDirectKeys ? { gptDirectKeys } : {}),
-    exhaustedGeminiModels: geminiPoolFailures(),
+    exhaustedGeminiModels: geminiPoolFailures(failures?.generation_disabled),
   }
 }
 

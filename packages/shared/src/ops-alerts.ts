@@ -212,6 +212,8 @@ export type AlertState = Partial<Record<Exclude<AlertRule, 'api'>, RuleState>> &
   api?: ApiRuleState
   agentPatterns?: Record<string, AgentPatternGroupState>
   generationWatch?: Record<string, GenerationWatchEntry>
+  /** 同一密钥池对不同模型的权限可能不同，按模型独立提醒、解除。 */
+  geminiPools?: ReadonlyMap<string, RuleState>
   /** 每把直连密钥各自的停用告警，不能共用一条 gpt-key。 */
   gptKeys?: Record<string, GptKeyAlertState>
   /**
@@ -440,16 +442,6 @@ function readings(
         ? `可用内存只剩 ${percent(available)}（${gb(host.mem_available_bytes)}），快要耗尽，机器随时可能卡死（立即告警线 ${percent(OPS_THRESHOLDS.MEMORY_CRITICAL_RATIO)}）`
         : `可用内存只剩 ${percent(available)}（${gb(host.mem_available_bytes)}），已持续 ${span(OPS_THRESHOLDS.MEMORY_SUSTAIN_MS)}以上（告警线 ${percent(OPS_THRESHOLDS.MEMORY_AVAILABLE_RATIO)}）`,
       resolvedText: `已恢复：可用内存 ${percent(available)}`,
-    }
-  }
-
-  const exhausted = observation.exhaustedGeminiModels
-  if (exhausted) {
-    out['gemini-pool'] = {
-      breached: exhausted.length > 0,
-      sustainMs: 0,
-      firingText: `Gemini 直连密钥池无可用密钥（${exhausted.join('、')}），请检查项目权限、结算、限流和月预算`,
-      resolvedText: 'Gemini 直连密钥池已恢复出图',
     }
   }
 
@@ -892,6 +884,30 @@ export function evaluateAlerts(
   }
 
   const failures = observation.failures
+  const exhausted = observation.exhaustedGeminiModels
+  if (exhausted && (exhausted.length || state.geminiPools?.size)) {
+    const active = new Set(exhausted)
+    const pools = new Map<string, RuleState>()
+    for (const model of new Set([...(state.geminiPools?.keys() ?? []), ...active])) {
+      const stepped = stepRule(
+        'gemini-pool',
+        {
+          breached: active.has(model),
+          sustainMs: 0,
+          firingText: `Gemini 直连密钥池无可用密钥（${model}），请检查项目权限、结算、限流和月预算`,
+          resolvedText: failures?.generation_disabled?.includes(model)
+            ? `告警已解除：Gemini 直连模型 ${model} 已手动下架`
+            : `Gemini 直连模型 ${model} 已恢复出图`,
+        },
+        state.geminiPools?.get(model),
+        now,
+      )
+      messages.push(...stepped.messages)
+      if (stepped.state.firing) pools.set(model, stepped.state)
+    }
+    next.geminiPools = pools
+  }
+
   // 只在生成告警越线或在报时维护名单；平时零星失败不进名单。
   const watching = failures && (state.generation?.firing || generationBreached(failures))
   const watch = watching ? stepGenerationWatch(failures, state.generationWatch) : {}

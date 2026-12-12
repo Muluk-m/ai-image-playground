@@ -21,7 +21,11 @@ export function reportGeminiPoolAvailability(model: string, available: boolean):
   kickAppAlerts()
 }
 
-export function geminiPoolFailures(): string[] {
+export function geminiPoolFailures(disabled?: readonly string[]): string[] {
+  // 手动下架结束本次故障。重新上架后只有新的耗尽事件才能再次触发。
+  if (disabled && exhaustedGeminiModels.size) {
+    for (const model of disabled) exhaustedGeminiModels.delete(model)
+  }
   return [...exhaustedGeminiModels]
 }
 

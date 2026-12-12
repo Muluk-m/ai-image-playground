@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { createDb } from '@image-playground/db'
 import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing'
-import { type AlertMessage, OPS_THRESHOLDS } from '@image-playground/shared'
+import { type AlertMessage, evaluateAlerts, OPS_THRESHOLDS } from '@image-playground/shared'
 import { eq, inArray } from 'drizzle-orm'
 import { OpsStorageError } from '../../lib/ops-storage-error'
+import { reportGeminiPoolAvailability } from '../../ops/alert-kick'
 
 const databaseUrl = await resetTestDatabase('bff_app_alerts')
 process.env.DATABASE_URL = databaseUrl
@@ -368,6 +369,40 @@ describe('observeApp', () => {
       size: 1,
     })
     for (latest of [null, 0, undefined]) expect(await read(now)).toBeNull()
+  })
+
+  it('keeps auto-paused Gemini alerts but retires manual delistings even after relisting', async () => {
+    const table = writer.schema.model_availability
+    const model = 'gemini-nano-banana-3'
+    await writer.db.insert(table).values({
+      model,
+      active: false,
+      pause_reason: 'upstream_unavailable',
+      paused_at: now,
+      updated_at: now,
+    })
+    try {
+      reportGeminiPoolAvailability(model, false)
+      const fired = evaluateAlerts(await observeApp({ now }), {}, now)
+      expect(fired.messages.some((m) => m.rule === 'gemini-pool' && m.kind === 'firing')).toBe(true)
+      await writer.db
+        .update(table)
+        .set({ pause_reason: null, paused_at: null })
+        .where(eq(table.model, model))
+      const cleared = evaluateAlerts(await observeApp({ now }), fired.state, now + minute)
+      expect(cleared.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([
+        expect.objectContaining({
+          kind: 'resolved',
+          text: expect.stringMatching(/gemini-nano-banana-3.*手动下架/),
+        }),
+      ])
+      await writer.db.update(table).set({ active: true }).where(eq(table.model, model))
+      const relisted = evaluateAlerts(await observeApp({ now }), cleared.state, now + 2 * hour)
+      expect(relisted.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([])
+    } finally {
+      reportGeminiPoolAvailability(model, true)
+      await writer.db.delete(table).where(eq(table.model, model))
+    }
   })
 
   it('marks a failing model paused only when it was auto-paused for upstream unavailability', async () => {
