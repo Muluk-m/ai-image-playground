@@ -26,6 +26,7 @@ export type AlertRule =
   | 'reconciling'
   | 'gpt-budget'
   | 'gpt-key'
+  | 'gemini-pool'
   | 'operator-config'
   /** 每日网络可达性检查：站点在某家运营商不可达（见 network-reachability.ts，不经 evaluateAlerts）。 */
   | 'reachability'
@@ -41,6 +42,7 @@ export type AlertRule =
  * 没有 worker 的心跳：发应用告警的就是 worker，它挂了这条也发不出来。
  */
 export interface AlertObservation {
+  exhaustedGeminiModels?: readonly string[]
   host?: HostSample
   queue?: { oldest_queued_wait_ms: number | null }
   backup?: { latest_modified_at: number | null }
@@ -438,6 +440,16 @@ function readings(
         ? `可用内存只剩 ${percent(available)}（${gb(host.mem_available_bytes)}），快要耗尽，机器随时可能卡死（立即告警线 ${percent(OPS_THRESHOLDS.MEMORY_CRITICAL_RATIO)}）`
         : `可用内存只剩 ${percent(available)}（${gb(host.mem_available_bytes)}），已持续 ${span(OPS_THRESHOLDS.MEMORY_SUSTAIN_MS)}以上（告警线 ${percent(OPS_THRESHOLDS.MEMORY_AVAILABLE_RATIO)}）`,
       resolvedText: `已恢复：可用内存 ${percent(available)}`,
+    }
+  }
+
+  const exhausted = observation.exhaustedGeminiModels
+  if (exhausted) {
+    out['gemini-pool'] = {
+      breached: exhausted.length > 0,
+      sustainMs: 0,
+      firingText: `Gemini 直连密钥池无可用密钥（${exhausted.join('、')}），请检查项目权限、结算、限流和月预算`,
+      resolvedText: 'Gemini 直连密钥池已恢复出图',
     }
   }
 

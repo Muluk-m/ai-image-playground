@@ -236,6 +236,7 @@ export const gemini_direct_admin_keys = pgTable(
     id: text('id').primaryKey(),
     ordinal: integer('ordinal').notNull(),
     fingerprint: text('fingerprint').notNull(),
+    project_id: text('project_id'),
     note: text('note').notNull().default(''),
     budget_usd: integer('budget_usd').notNull(),
     enabled: boolean('enabled').notNull().default(true),

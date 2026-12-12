@@ -88,13 +88,18 @@ export function useGeminiDirect(days: 7 | 30, enabled = true) {
   })
 }
 
-export function createGeminiDirectKey(body: { apiKey: string; budgetUsd: number; note?: string }) {
+export function createGeminiDirectKey(body: {
+  apiKey: string
+  budgetUsd: number
+  note?: string
+  projectId?: string
+}) {
   return apiClient.post<GeminiDirectAdminView>('/api/gemini-direct/keys', body)
 }
 
 export function updateGeminiDirectKey(
   id: string,
-  body: { budgetUsd?: number; enabled?: boolean; note?: string },
+  body: { budgetUsd?: number; enabled?: boolean; note?: string; projectId?: string },
 ) {
   return apiClient.patch<GeminiDirectAdminView>(`/api/gemini-direct/keys/${id}`, body)
 }

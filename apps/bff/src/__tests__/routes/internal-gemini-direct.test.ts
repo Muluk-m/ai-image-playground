@@ -1,6 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { resetTestDatabase } from '@image-playground/db/testing'
 import type { GeminiDirectAdminView } from '@image-playground/shared'
+import {
+  geminiPoolFailures,
+  registerAppAlertScan,
+  reportGeminiPoolAvailability,
+} from '../../ops/alert-kick'
 
 const KEY_A = 'AIzaSy-test-gemini-key-aaaa'
 const KEY_B = 'AIzaSy-test-gemini-key-bbbb'
@@ -49,10 +54,17 @@ const vertexChannel: InternalChannel = {
   baseUrl: 'https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/google',
   auth: { type: 'bearer', secretRef: 'VERTEX_API_KEY', secret: '' },
   allowedPaths: [
+    'models/gemini-nano-banana-3:generateContent',
     'models/gemini-nano-banana-2.1:generateContent',
     'models/gemini-3-pro-image:generateContent',
   ],
   models: [
+    {
+      id: 'gemini-nano-banana-3',
+      label: 'Nano Banana 3',
+      capabilities: ['generate', 'edit', 'size'],
+      imageSizes: ['1K', '2K'],
+    },
     {
       id: 'gemini-nano-banana-2.1',
       label: 'Nano Banana 2.1',
@@ -107,6 +119,8 @@ function okVertexResponse() {
 }
 
 beforeEach(async () => {
+  registerAppAlertScan()
+  for (const model of geminiPoolFailures()) reportGeminiPoolAvailability(model, true)
   setUpstreamFetchForTesting(undefined)
   setVertexRateLimitBackoffForTesting([1])
   resetAdminGeminiDirectKeySnapshot()
@@ -201,6 +215,124 @@ describe('Gemini direct key pool & stats', () => {
     expect(deleted.status).toBe(200)
     const afterDelete = (await deleted.json()) as GeminiDirectAdminView
     expect(afterDelete.keys.map((k) => k.id)).toEqual([idB])
+  })
+
+  it('routes each attempt to its own project and keeps a 403 key eligible for later requests', async () => {
+    const path = '/internal/admin/gemini-direct/keys'
+    const created = await request(path, 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: ' other-project ',
+    })
+    const first = ((await created.json()) as GeminiDirectAdminView).keys[0]!
+    expect(first.project_id).toBe('other-project')
+    await request(path, 'POST', { apiKey: KEY_B, budgetUsd: 100 })
+    const edit = `${path}/${first.id}`
+    expect((await request(edit, 'PATCH', { projectId: '../wrong?key=bad' })).status).toBe(400)
+    const calls: Array<[string, string | null]> = []
+    setUpstreamFetchForTesting(async (url, init) => {
+      const key = new Headers(init?.headers as HeadersInit).get('x-goog-api-key')
+      calls.push([String(url), key])
+      if (calls.length === 1) {
+        return Response.json(
+          {
+            error: { status: 'PERMISSION_DENIED', message: 'aiplatform.endpoints.predict denied' },
+          },
+          { status: 403 },
+        )
+      }
+      return okVertexResponse()
+    })
+    const generate = () =>
+      callUpstream({
+        provider: 'gemini',
+        model: 'gemini-nano-banana-3',
+        request: { prompt: 'leaf', image_size: '1K', n: 1 },
+      })
+    await generate()
+    const panel = (await (
+      await request('/internal/admin/gemini-direct')
+    ).json()) as GeminiDirectAdminView
+    expect(panel.keys[0]).toMatchObject({ status: 'available', disabled_reason: null, requests: 1 })
+    expect(panel.keys[0]?.last_error).toContain('403')
+    expect(panel.keys[0]?.last_error).toContain('aiplatform.endpoints.predict')
+    expect(panel.keys[1]?.images).toBe(1)
+    expect(geminiPoolFailures()).toEqual([])
+    expect((await request(edit, 'PATCH', { projectId: '123456789012' })).status).toBe(200)
+    await generate()
+    expect((await request(edit, 'PATCH', { projectId: '' })).status).toBe(200)
+    await generate()
+    const endpoint = (project: string) =>
+      `https://aiplatform.googleapis.com/v1/projects/${project}/locations/global/publishers/google/models/gemini-nano-banana-3:generateContent`
+    expect(calls).toEqual([
+      [endpoint('other-project'), KEY_A],
+      [endpoint('p'), KEY_B],
+      [endpoint('123456789012'), KEY_A],
+      [endpoint('p'), KEY_A],
+    ])
+    expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
+  })
+
+  it('alerts on an exhausted pool, distinguishes 403 from 401 and recovers after a successful image', async () => {
+    await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 100 })
+    let status = 403
+    const scans: string[][] = []
+    registerAppAlertScan(async () => {
+      scans.push(geminiPoolFailures())
+    })
+    setUpstreamFetchForTesting(async () =>
+      status === 200
+        ? okVertexResponse()
+        : Response.json(
+            {
+              error: { message: status === 403 ? 'API key: billing disabled' : 'Unauthenticated' },
+            },
+            { status },
+          ),
+    )
+    const model = 'gemini-nano-banana-3'
+    const generate = () => callUpstream({ provider: 'gemini', model, request: { prompt: 'leaf' } })
+    await expect(generate()).rejects.toBeInstanceOf(GeminiDirectKeysExhaustedError)
+    const [permission] = await db.select().from(schema.gemini_direct_key_state)
+    expect(permission?.disabled_reason).toBeNull()
+    expect(permission?.last_error).toContain('billing disabled')
+    expect(scans).toEqual([[model]])
+    status = 200
+    await generate()
+    expect(scans).toEqual([[model], []])
+    status = 401
+    await expect(generate()).rejects.toBeInstanceOf(GeminiDirectKeysExhaustedError)
+    const [invalid] = await db.select().from(schema.gemini_direct_key_state)
+    expect(invalid?.disabled_reason).toBe('invalid')
+    expect(scans).toEqual([[model], [], [model]])
+  })
+
+  it('uses the selected project on a projectless endpoint and on rate limit model fallback', async () => {
+    _setChannelsForTesting([
+      { ...vertexChannel, baseUrl: 'https://aiplatform.googleapis.com/v1/publishers/google' },
+    ])
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: 'image-project',
+    })
+    const paths: string[] = []
+    setUpstreamFetchForTesting(async (url) => {
+      const path = new URL(String(url)).pathname
+      paths.push(path)
+      return path.includes('banana-3:')
+        ? Response.json({ error: { message: 'rate limit' } }, { status: 429 })
+        : okVertexResponse()
+    })
+    await callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'leaf' },
+      rateLimitFallbackModel: 'gemini-3-pro-image',
+    })
+    const root = '/v1/projects/image-project/locations/global/publishers/google/models/'
+    expect(paths[0]).toBe(`${root}gemini-nano-banana-3:generateContent`)
+    expect(paths.at(-1)).toBe(`${root}gemini-3-pro-image:generateContent`)
   })
 
   it('switches immediately to the next key on 429 cooldown and aggregates key/day/model stats', async () => {
@@ -309,6 +441,7 @@ describe('Gemini direct key pool & stats', () => {
       caught = err
     }
     expect(fetchCalls).toBe(0)
+    expect(geminiPoolFailures()).toEqual(['gemini-3-pro-image'])
     expect(caught).toBeInstanceOf(GeminiDirectKeysExhaustedError)
     if (!(caught instanceof GeminiDirectKeysExhaustedError)) {
       throw new Error('expected GeminiDirectKeysExhaustedError')

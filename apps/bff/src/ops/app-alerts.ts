@@ -23,6 +23,7 @@ import { OpsStorageError } from '../lib/ops-storage-error'
 import { directBudgetCapMicroUsd, directSpentThisMonth } from '../lib/upstream/gpt-budget'
 import { directKeyAlertSnapshot } from '../lib/upstream/gpt-keys'
 import { selectRunnableTasks } from '../workers/runnable-tasks'
+import { geminiPoolFailures } from './alert-kick'
 import type { AlertSender } from './alert-sender'
 import { createBackupWatch, createThrottledRead, isBackupWatchDeferred } from './backup-watch'
 
@@ -447,6 +448,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
     ...(upstream ? { upstream } : {}),
     ...(gptDirectBudget ? { gptDirectBudget } : {}),
     ...(gptDirectKeys ? { gptDirectKeys } : {}),
+    exhaustedGeminiModels: geminiPoolFailures(),
   }
 }
 

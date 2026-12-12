@@ -19,6 +19,7 @@ export interface GeminiDirectKey {
   readonly label: string
   readonly keyPreview?: string
   readonly note?: string
+  readonly projectId?: string | null
 }
 
 let adminSnapshot: GeminiDirectKey[] | null = null

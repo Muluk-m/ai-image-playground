@@ -35,6 +35,18 @@ function run(steps: Array<[number, AlertObservation]>): string[][] {
 }
 
 describe('阈值两侧', () => {
+  it('Gemini 无可用密钥时立即告警，重复观察去重，出图后解除', () => {
+    const exhausted = { exhaustedGeminiModels: ['gemini-nano-banana-3'] }
+    expect(
+      run([
+        [T0, exhausted],
+        [T0 + minute, exhausted],
+        [T0 + 2 * minute, {}],
+        [T0 + 3 * minute, { exhaustedGeminiModels: [] }],
+      ]),
+    ).toEqual([['firing:gemini-pool'], [], [], ['resolved:gemini-pool']])
+  })
+
   it.each([
     ['磁盘 84% 不报', { host: host(8) }, []],
     ['磁盘 85% 报', { host: host(7.5) }, ['firing:disk']],
