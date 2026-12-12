@@ -201,8 +201,12 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+      - uses: ./.github/actions/deploy-cloudflared
       - name: Ship the muvloom release to the VPS and roll it out
         env:
+          TUNNEL_SERVICE_HOSTNAME: ${{ vars.DEPLOY_ACCESS_HOST }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.DEPLOY_ACCESS_ID_PROD }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.DEPLOY_ACCESS_SECRET_PROD }}
           RELEASE_ID: ${{ steps.build.outputs.release_id }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}

@@ -298,8 +298,12 @@ jobs:
         with:
           name: test-release-${{ github.run_id }}
           path: ${{ runner.temp }}/${{ needs.images.outputs.release_id }}
+      - uses: ./.github/actions/deploy-cloudflared
       - name: Ship the release to the VPS and roll it out
         env:
+          TUNNEL_SERVICE_HOSTNAME: ${{ vars.DEPLOY_ACCESS_HOST }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.DEPLOY_ACCESS_ID_TEST }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.DEPLOY_ACCESS_SECRET_TEST }}
           RELEASE_ID: ${{ needs.images.outputs.release_id }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY_TEST }}
           VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}

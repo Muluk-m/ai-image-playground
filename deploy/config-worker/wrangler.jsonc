@@ -345,6 +345,11 @@
       "secret_name": "TEST__UPSTREAM_OPENAI_API_KEY"
     },
     {
+      "binding": "TEST__UPSTREAM_SECRETS_MASTER_KEY",
+      "store_id": "a34a57f2860e4ee5b22f7d7c2cdac70a",
+      "secret_name": "TEST__UPSTREAM_SECRETS_MASTER_KEY"
+    },
+    {
       "binding": "TEST__VERTEX_API_KEY",
       "store_id": "a34a57f2860e4ee5b22f7d7c2cdac70a",
       "secret_name": "TEST__VERTEX_API_KEY"
