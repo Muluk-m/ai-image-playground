@@ -28,6 +28,11 @@ release_id=$(basename -- "$release_dir")
 wait_limit=${DEPLOY_LOCK_WAIT_SECONDS:-900}
 retry_every=${DEPLOY_LOCK_RETRY_SECONDS:-30}
 ssh_bin=${AIP_SHIP_SSH:-ssh}
+if [[ -z ${AIP_SHIP_SSH:-} ]]; then
+  : "${TUNNEL_SERVICE_HOSTNAME:?Missing deployment Access hostname}"
+  : "${TUNNEL_SERVICE_TOKEN_ID:?Missing deployment Access client ID}"
+  : "${TUNNEL_SERVICE_TOKEN_SECRET:?Missing deployment Access client secret}"
+fi
 stderr_copy=$(mktemp)
 trap 'rm -f "$stderr_copy"' EXIT
 
@@ -38,6 +43,7 @@ while :; do
   set +e
   tar -C "$release_dir" -czf - . |
     "$ssh_bin" -i "${VPS_KEY_FILE:-}" -o IdentitiesOnly=yes -o BatchMode=yes \
+      -o 'ProxyCommand=cloudflared access ssh' -o ConnectTimeout=30 \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="${VPS_KNOWN_HOSTS_FILE:-}" \
       -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
       "${VPS_SSH_USER:-}@${VPS_SSH_HOST:-}" "deploy $release_id $target $run_id" 2>&1 |
