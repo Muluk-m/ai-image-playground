@@ -820,6 +820,13 @@
       "when": 1797077298000,
       "tag": "0118_gemini_direct_project",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1797093881000,
+      "tag": "0119_gemini_pool_exhausted",
+      "breakpoints": true
     }
   ]
 }

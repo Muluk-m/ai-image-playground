@@ -4,7 +4,6 @@ import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing
 import { type AlertMessage, evaluateAlerts, OPS_THRESHOLDS } from '@image-playground/shared'
 import { eq, inArray } from 'drizzle-orm'
 import { OpsStorageError } from '../../lib/ops-storage-error'
-import { reportGeminiPoolAvailability } from '../../ops/alert-kick'
 
 const databaseUrl = await resetTestDatabase('bff_app_alerts')
 process.env.DATABASE_URL = databaseUrl
@@ -15,6 +14,9 @@ const { createAppAlerting, latestObsLogReader, observeApp, upstreamStatsReader }
 )
 const { log } = await import('../../lib/logger')
 const { close } = await import('../../db/client')
+// 先绑定本测试库，再加载读取数据库配置的模块。
+const { setModelActive } = await import('../../lib/model-availability')
+const { reportGeminiPoolAvailability } = await import('../../lib/upstream/gemini-keys')
 
 afterAll(async () => {
   await Promise.all([writer.close(), close()])
@@ -380,15 +382,15 @@ describe('observeApp', () => {
       pause_reason: 'upstream_unavailable',
       paused_at: now,
       updated_at: now,
+      gemini_pool_exhausted: true,
     })
     try {
-      reportGeminiPoolAvailability(model, false)
+      // 新 worker 没有收到过生成事件，仍须从库里恢复之前耗尽的模型。
       const fired = evaluateAlerts(await observeApp({ now }), {}, now)
       expect(fired.messages.some((m) => m.rule === 'gemini-pool' && m.kind === 'firing')).toBe(true)
-      await writer.db
-        .update(table)
-        .set({ pause_reason: null, paused_at: null })
-        .where(eq(table.model, model))
+      await setModelActive({ model, active: false, operatorId: 'test' })
+      // 下架之前在途的请求稍后失败，不应把告警写回来。
+      await reportGeminiPoolAvailability(model, false)
       const cleared = evaluateAlerts(await observeApp({ now }), fired.state, now + minute)
       expect(cleared.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([
         expect.objectContaining({
@@ -396,11 +398,10 @@ describe('observeApp', () => {
           text: expect.stringMatching(/gemini-nano-banana-3.*手动下架/),
         }),
       ])
-      await writer.db.update(table).set({ active: true }).where(eq(table.model, model))
+      await setModelActive({ model, active: true, operatorId: 'test' })
       const relisted = evaluateAlerts(await observeApp({ now }), cleared.state, now + 2 * hour)
       expect(relisted.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([])
     } finally {
-      reportGeminiPoolAvailability(model, true)
       await writer.db.delete(table).where(eq(table.model, model))
     }
   })

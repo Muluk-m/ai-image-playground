@@ -20,10 +20,10 @@ import {
   readRestoreDrill as readRestoreDrillFromStore,
 } from '../lib/ops-backups'
 import { OpsStorageError } from '../lib/ops-storage-error'
+import { geminiPoolFailures } from '../lib/upstream/gemini-keys'
 import { directBudgetCapMicroUsd, directSpentThisMonth } from '../lib/upstream/gpt-budget'
 import { directKeyAlertSnapshot } from '../lib/upstream/gpt-keys'
 import { selectRunnableTasks } from '../workers/runnable-tasks'
-import { geminiPoolFailures } from './alert-kick'
 import type { AlertSender } from './alert-sender'
 import { createBackupWatch, createThrottledRead, isBackupWatchDeferred } from './backup-watch'
 
@@ -206,6 +206,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
     serverLogs,
     slowGenerations,
     upstream,
+    exhaustedGeminiModels,
   ] = await Promise.all([
     attempt(
       'queue',
@@ -414,6 +415,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
     readUpstream
       ? attempt('upstream', () => readUpstream(options.now), missed, attempted)
       : undefined,
+    attempt('geminiPool', geminiPoolFailures, missed, attempted),
   ])
   // 没开直连就不给这一块：没有预算可言，缺失也不会被当成已恢复。
   const gptDirectBudget = config.gptDirect.enabled
@@ -448,7 +450,7 @@ export async function observeApp(options: ObserveOptions): Promise<AlertObservat
     ...(upstream ? { upstream } : {}),
     ...(gptDirectBudget ? { gptDirectBudget } : {}),
     ...(gptDirectKeys ? { gptDirectKeys } : {}),
-    exhaustedGeminiModels: geminiPoolFailures(failures?.generation_disabled),
+    exhaustedGeminiModels,
   }
 }
 

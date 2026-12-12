@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { GeminiDirectAdminView, GeminiDirectKeyStatus } from '@image-playground/shared'
-import { eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, isNotNull, or, sql } from 'drizzle-orm'
 import { config } from '../../config'
 import { db, schema } from '../../db/client'
+import { kickAppAlerts } from '../../ops/alert-kick'
 import { log } from '../logger'
 import { readMasterKey } from '../upstream-secrets'
 import {
@@ -42,15 +43,65 @@ type KeyStateRow = typeof schema.gemini_direct_key_state.$inferSelect
 export class GeminiDirectKeysExhaustedError extends Error {
   readonly causeError: unknown
   readonly upstreamStatus?: number
+  readonly upstreamPayload?: string
   readonly retryable = false
 
   constructor(cause?: unknown, message = '当前模型服务暂时繁忙，请稍后重试或切换其他模型') {
     super(message)
     this.name = 'GeminiDirectKeysExhaustedError'
     this.causeError = cause
-    const status = (cause as { upstreamStatus?: unknown } | null)?.upstreamStatus
-    if (typeof status === 'number') this.upstreamStatus = status
+    const failure = cause as { upstreamStatus?: unknown; upstreamPayload?: unknown } | null
+    if (typeof failure?.upstreamStatus === 'number') this.upstreamStatus = failure.upstreamStatus
+    const payload = failure?.upstreamPayload
+    if (payload != null) {
+      const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
+      this.upstreamPayload = scrubSecrets(text, geminiDirectKeySecrets())
+    }
   }
+}
+
+/** 只更新耗尽标记，不改变模型上下架状态。自动暂停仍要提醒，手动下架后忽略在途失败。 */
+export async function reportGeminiPoolAvailability(
+  model: string,
+  available: boolean,
+): Promise<void> {
+  const table = schema.model_availability
+  try {
+    const changed = available
+      ? await db
+          .update(table)
+          .set({ gemini_pool_exhausted: false })
+          .where(and(eq(table.model, model), eq(table.gemini_pool_exhausted, true)))
+          .returning({ model: table.model })
+      : await db
+          .insert(table)
+          .values({ model, active: true, gemini_pool_exhausted: true, updated_at: Date.now() })
+          .onConflictDoUpdate({
+            target: table.model,
+            set: { gemini_pool_exhausted: true },
+            setWhere: and(
+              eq(table.gemini_pool_exhausted, false),
+              or(eq(table.active, true), isNotNull(table.pause_reason)),
+            ),
+          })
+          .returning({ model: table.model })
+    if (changed.length) kickAppAlerts()
+  } catch {
+    // 监控写入失败不能把已生成的图片变成失败任务或覆盖原始上游异常。
+    log.error(
+      { event: 'gemini.pool_alert_write_failed', model, available },
+      'could not persist Gemini pool status',
+    )
+  }
+}
+
+export async function geminiPoolFailures(): Promise<string[]> {
+  const table = schema.model_availability
+  const rows = await db
+    .select({ model: table.model })
+    .from(table)
+    .where(eq(table.gemini_pool_exhausted, true))
+  return rows.map((row) => row.model)
 }
 
 /** 读密钥状态或预算库表失败时的瞬时异常，交由任务级重试，不能伪装成密钥池耗尽。 */

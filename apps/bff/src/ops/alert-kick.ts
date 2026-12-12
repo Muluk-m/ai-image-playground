@@ -8,27 +8,6 @@ type AlertScan = () => Promise<void>
 
 let scan: AlertScan | undefined
 
-// 项目可能只开通了部分预览模型。其他模型成功不能解除该模型的告警。
-const exhaustedGeminiModels = new Set<string>()
-
-export function reportGeminiPoolAvailability(model: string, available: boolean): void {
-  if (available) {
-    if (!exhaustedGeminiModels.delete(model)) return
-  } else {
-    if (exhaustedGeminiModels.has(model)) return
-    exhaustedGeminiModels.add(model)
-  }
-  kickAppAlerts()
-}
-
-export function geminiPoolFailures(disabled?: readonly string[]): string[] {
-  // 手动下架结束本次故障。重新上架后只有新的耗尽事件才能再次触发。
-  if (disabled && exhaustedGeminiModels.size) {
-    for (const model of disabled) exhaustedGeminiModels.delete(model)
-  }
-  return [...exhaustedGeminiModels]
-}
-
 export function registerAppAlertScan(next?: AlertScan): void {
   scan = next
 }

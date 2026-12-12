@@ -1,4 +1,3 @@
-import { reportGeminiPoolAvailability } from '../../../ops/alert-kick'
 import type { HydratedSubmitRequest } from '../../imageArchive'
 import { log } from '../../logger'
 import { planDispatchedImage, stampReceipt } from '../adapters'
@@ -16,6 +15,7 @@ import {
   GeminiDirectKeysExhaustedError,
   markGeminiKeyCooldown,
   recordGeminiKeyRejection,
+  reportGeminiPoolAvailability,
   reserveGeminiDirectKey,
   selectGeminiDirectKey,
 } from '../gemini-keys'
@@ -285,7 +285,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
             { event: 'gemini.direct_keys_exhausted', model: target.model },
             'no usable Gemini direct key',
           )
-          reportGeminiPoolAvailability(target.model, false)
+          await reportGeminiPoolAvailability(target.model, false)
           throw new GeminiDirectKeysExhaustedError(lastError)
         }
         const { key: activeKey, reservationId } = reserved
@@ -336,7 +336,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
             },
           )
           const actualImages = countGeminiResponseImages(result.payload)
-          if (actualImages > 0) reportGeminiPoolAvailability(target.model, true)
+          if (actualImages > 0) await reportGeminiPoolAvailability(target.model, true)
           // 请求已到达上游并消耗配额/输入 token：即便落账写库失败也不应释放预占，留着预占到租期结束守住月预算。
           reservationSettled = true
           await recordGeminiUsage({
@@ -381,7 +381,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
             )
             continue
           }
-          if (failure === 'cooldown') reportGeminiPoolAvailability(target.model, false)
+          if (failure === 'cooldown') await reportGeminiPoolAvailability(target.model, false)
           if (failure === 'invalid' || failure === 'quota' || failure === 'permission') {
             await recordGeminiKeyRejection(activeKey, failure, error)
             reservationSettled = await recordGeminiUsage({
