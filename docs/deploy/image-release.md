@@ -68,6 +68,8 @@ Admin（`apps/admin`）同样带顶层 `404.html`，`_redirects` 由 `apps/admin
 | Secret | 用途 |
 | --- | --- |
 | `VPS_SSH_KEY` / `VPS_SSH_KNOWN_HOSTS` / `VPS_SSH_HOST` / `VPS_SSH_USER` | 连接 VPS 的受限 key、主机公钥、地址、用户（`ubuntu`） |
+| `DEPLOY_ACCESS_HOST`（Actions 变量） | 独立 SSH 隧道的 Access 域名。两个环境均通过隧道连接，仍按 `VPS_SSH_HOST` 校验主机公钥。隧道不可用时发布失败，不回退到公网 SSH。 |
+| `DEPLOY_ACCESS_ID_TEST` / `DEPLOY_ACCESS_SECRET_TEST`、`DEPLOY_ACCESS_ID_PROD` / `DEPLOY_ACCESS_SECRET_PROD` | 测试、生产各自的 Cloudflare Access 服务令牌。到期前在 Access 的 Service Auth 策略中加入新令牌，更新对应的两个 Secret，验证后撤销旧令牌。 |
 | `PAGES_ENV` | 完整 `pages.env`；API 地址也从中读取 |
 | `PAID_CLOUDFLARE_API_TOKEN` | muvloom Pages 账号的上传令牌，写成 `$RUNNER_TEMP` 下 0600 文件，覆盖 `PAID_CLOUDFLARE_TOKEN_FILE`。Admin 同样使用它。 |
 
