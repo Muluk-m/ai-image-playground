@@ -46,6 +46,7 @@ export const model_availability = pgTable('model_availability', {
   /** 有值即系统自动暂停（上游没有可用账号），等运营补上容量后手动恢复。 */
   pause_reason: text('pause_reason').$type<ModelPauseReason>(),
   paused_at: epochMs('paused_at'),
+  gemini_pool_exhausted: boolean('gemini_pool_exhausted').notNull().default(false),
   updated_at: epochMs('updated_at').notNull(),
 })
 
@@ -236,6 +237,7 @@ export const gemini_direct_admin_keys = pgTable(
     id: text('id').primaryKey(),
     ordinal: integer('ordinal').notNull(),
     fingerprint: text('fingerprint').notNull(),
+    project_id: text('project_id'),
     note: text('note').notNull().default(''),
     budget_usd: integer('budget_usd').notNull(),
     enabled: boolean('enabled').notNull().default(true),

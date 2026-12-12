@@ -39,6 +39,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
         apiKey: body.apiKey,
         budgetUsd: body.budgetUsd,
         note: body.note,
+        projectId: body.projectId,
         operatorId: request.headers.get('x-admin-operator'),
       })
       return geminiDirectPanel(7)
@@ -48,6 +49,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
         apiKey: t.String(),
         budgetUsd: t.Numeric(),
         note: t.Optional(t.String()),
+        projectId: t.Optional(t.String()),
       }),
     },
   )
@@ -71,6 +73,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
         ...(body.budgetUsd !== undefined ? { budgetUsd: body.budgetUsd } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
+        ...(body.projectId !== undefined ? { projectId: body.projectId } : {}),
         operatorId: request.headers.get('x-admin-operator'),
       })
       return geminiDirectPanel(7)
@@ -80,6 +83,7 @@ export const internalGeminiDirectRoutes = new Elysia({ prefix: '/internal/admin/
         budgetUsd: t.Optional(t.Numeric()),
         enabled: t.Optional(t.Boolean()),
         note: t.Optional(t.String()),
+        projectId: t.Optional(t.String()),
       }),
     },
   )

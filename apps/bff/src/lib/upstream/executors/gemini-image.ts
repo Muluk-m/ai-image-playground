@@ -14,7 +14,8 @@ import {
   classifyGeminiKeyFailure,
   GeminiDirectKeysExhaustedError,
   markGeminiKeyCooldown,
-  markGeminiKeyDisabled,
+  recordGeminiKeyRejection,
+  reportGeminiPoolAvailability,
   reserveGeminiDirectKey,
   selectGeminiDirectKey,
 } from '../gemini-keys'
@@ -37,6 +38,16 @@ interface GeminiTarget {
   body: string
   imageSize?: string
   concurrency: UpstreamRoute['concurrency']
+}
+
+/** 仅替换 Vertex 项目段。快速模式地址没有位置时补 global，网关前缀和区域保持不变。 */
+function vertexProjectUrl(url: string, projectId: string): string {
+  const endpoint = new URL(url)
+  const suffix = /(?:\/projects\/[^/]+\/locations\/([^/]+))?(\/publishers\/google\/models\/[^/]+)$/
+  const match = suffix.exec(endpoint.pathname)
+  if (!match) throw new Error('VERTEX_BASE_URL 缺少 Vertex publisher 路径')
+  endpoint.pathname = `${endpoint.pathname.slice(0, match.index)}/projects/${encodeURIComponent(projectId)}/locations/${match[1] ?? 'global'}${match[2]}`
+  return endpoint.href
 }
 
 function readBodyImageSize(
@@ -172,6 +183,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
     const executeSingleFetch = async (
       target: GeminiTarget,
       apiKey: string,
+      projectId?: string | null,
       capAt?: number,
       withRetry = vertex,
       hooks?: {
@@ -180,6 +192,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
         onRateLimit?: () => Promise<void>
       },
     ): Promise<UpstreamCallResult> => {
+      const requestUrl = projectId ? vertexProjectUrl(target.url, projectId) : target.url
       const capLeftMs = capAt === undefined ? undefined : capAt - Date.now()
       if (capLeftMs !== undefined && capLeftMs <= 0) throw new VertexTimeCapError()
       const queueSignal =
@@ -200,7 +213,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
       const send = async () => {
         try {
           const response = await session.performFetch(
-            target.url,
+            requestUrl,
             { method: 'POST', headers, body: target.body },
             true,
             target.model,
@@ -268,12 +281,12 @@ export const geminiImageExecutor: UpstreamExecutor = {
         }
         if (!reserved) {
           throwIfAborted()
-          if (lastError !== undefined) throw lastError
           log.error(
             { event: 'gemini.direct_keys_exhausted', model: target.model },
-            'all gemini direct keys are disabled or over monthly budget',
+            'no usable Gemini direct key',
           )
-          throw new GeminiDirectKeysExhaustedError()
+          await reportGeminiPoolAvailability(target.model, false)
+          throw new GeminiDirectKeysExhaustedError(lastError)
         }
         const { key: activeKey, reservationId } = reserved
         exclude.add(activeKey.fingerprint)
@@ -290,32 +303,40 @@ export const geminiImageExecutor: UpstreamExecutor = {
           })
           hasNextKey = another !== null
 
-          const result = await executeSingleFetch(target, activeKey.secret, capAt, !hasNextKey, {
-            onDispatched: () => {
-              hasDispatched = true
-              unresolvedDispatch = true
+          const result = await executeSingleFetch(
+            target,
+            activeKey.secret,
+            activeKey.projectId,
+            capAt,
+            !hasNextKey,
+            {
+              onDispatched: () => {
+                hasDispatched = true
+                unresolvedDispatch = true
+              },
+              onResolved: () => {
+                unresolvedDispatch = false
+              },
+              ...(hasNextKey
+                ? {}
+                : {
+                    onRateLimit: async () => {
+                      await markGeminiKeyCooldown(activeKey, { upstreamStatus: 429 })
+                      await recordGeminiUsage({
+                        ...(params.taskId ? { taskId: params.taskId } : {}),
+                        model: target.model,
+                        ...(target.imageSize ? { imageSize: target.imageSize } : {}),
+                        images: 0,
+                        status: 'rate_limited',
+                        upstreamStatus: 429,
+                        keyFingerprint: activeKey.fingerprint,
+                      })
+                    },
+                  }),
             },
-            onResolved: () => {
-              unresolvedDispatch = false
-            },
-            ...(hasNextKey
-              ? {}
-              : {
-                  onRateLimit: async () => {
-                    await markGeminiKeyCooldown(activeKey, { upstreamStatus: 429 })
-                    await recordGeminiUsage({
-                      ...(params.taskId ? { taskId: params.taskId } : {}),
-                      model: target.model,
-                      ...(target.imageSize ? { imageSize: target.imageSize } : {}),
-                      images: 0,
-                      status: 'rate_limited',
-                      upstreamStatus: 429,
-                      keyFingerprint: activeKey.fingerprint,
-                    })
-                  },
-                }),
-          })
+          )
           const actualImages = countGeminiResponseImages(result.payload)
+          if (actualImages > 0) await reportGeminiPoolAvailability(target.model, true)
           // 请求已到达上游并消耗配额/输入 token：即便落账写库失败也不应释放预占，留着预占到租期结束守住月预算。
           reservationSettled = true
           await recordGeminiUsage({
@@ -360,8 +381,9 @@ export const geminiImageExecutor: UpstreamExecutor = {
             )
             continue
           }
-          if (failure === 'invalid' || failure === 'quota') {
-            await markGeminiKeyDisabled(activeKey, failure, error)
+          if (failure === 'cooldown') await reportGeminiPoolAvailability(target.model, false)
+          if (failure === 'invalid' || failure === 'quota' || failure === 'permission') {
+            await recordGeminiKeyRejection(activeKey, failure, error)
             reservationSettled = await recordGeminiUsage({
               ...(params.taskId ? { taskId: params.taskId } : {}),
               model: target.model,
@@ -374,12 +396,15 @@ export const geminiImageExecutor: UpstreamExecutor = {
             })
             log.warn(
               {
-                event: 'gemini.direct_key_disabled_switch',
-                fingerprint: activeKey.label,
+                event:
+                  failure === 'permission'
+                    ? 'gemini.direct_key_permission_switch'
+                    : 'gemini.direct_key_disabled_switch',
+                fingerprint: activeKey.fingerprint,
                 reason: failure,
                 model: target.model,
               },
-              'gemini direct key disabled, trying next key',
+              'gemini direct key rejected, trying next key',
             )
             continue
           }
@@ -431,7 +456,9 @@ export const geminiImageExecutor: UpstreamExecutor = {
     }
 
     const sendVia = (target: GeminiTarget, capAt?: number) =>
-      usePool ? sendViaPool(target, capAt) : executeSingleFetch(target, key, capAt, vertex)
+      usePool
+        ? sendViaPool(target, capAt)
+        : executeSingleFetch(target, key, undefined, capAt, vertex)
 
     const primary: GeminiTarget = {
       model,

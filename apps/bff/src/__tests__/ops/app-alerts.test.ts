@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { createDb } from '@image-playground/db'
 import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing'
-import { type AlertMessage, OPS_THRESHOLDS } from '@image-playground/shared'
+import { type AlertMessage, evaluateAlerts, OPS_THRESHOLDS } from '@image-playground/shared'
 import { eq, inArray } from 'drizzle-orm'
 import { OpsStorageError } from '../../lib/ops-storage-error'
 
@@ -14,6 +14,9 @@ const { createAppAlerting, latestObsLogReader, observeApp, upstreamStatsReader }
 )
 const { log } = await import('../../lib/logger')
 const { close } = await import('../../db/client')
+// 先绑定本测试库，再加载读取数据库配置的模块。
+const { setModelActive } = await import('../../lib/model-availability')
+const { reportGeminiPoolAvailability } = await import('../../lib/upstream/gemini-keys')
 
 afterAll(async () => {
   await Promise.all([writer.close(), close()])
@@ -368,6 +371,39 @@ describe('observeApp', () => {
       size: 1,
     })
     for (latest of [null, 0, undefined]) expect(await read(now)).toBeNull()
+  })
+
+  it('keeps auto-paused Gemini alerts but retires manual delistings even after relisting', async () => {
+    const table = writer.schema.model_availability
+    const model = 'gemini-nano-banana-3'
+    await writer.db.insert(table).values({
+      model,
+      active: false,
+      pause_reason: 'upstream_unavailable',
+      paused_at: now,
+      updated_at: now,
+      gemini_pool_exhausted: true,
+    })
+    try {
+      // 新 worker 没有收到过生成事件，仍须从库里恢复之前耗尽的模型。
+      const fired = evaluateAlerts(await observeApp({ now }), {}, now)
+      expect(fired.messages.some((m) => m.rule === 'gemini-pool' && m.kind === 'firing')).toBe(true)
+      await setModelActive({ model, active: false, operatorId: 'test' })
+      // 下架之前在途的请求稍后失败，不应把告警写回来。
+      await reportGeminiPoolAvailability(model, false)
+      const cleared = evaluateAlerts(await observeApp({ now }), fired.state, now + minute)
+      expect(cleared.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([
+        expect.objectContaining({
+          kind: 'resolved',
+          text: expect.stringMatching(/gemini-nano-banana-3.*手动下架/),
+        }),
+      ])
+      await setModelActive({ model, active: true, operatorId: 'test' })
+      const relisted = evaluateAlerts(await observeApp({ now }), cleared.state, now + 2 * hour)
+      expect(relisted.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([])
+    } finally {
+      await writer.db.delete(table).where(eq(table.model, model))
+    }
   })
 
   it('marks a failing model paused only when it was auto-paused for upstream unavailability', async () => {

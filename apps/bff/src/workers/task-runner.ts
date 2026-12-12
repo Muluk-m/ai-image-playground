@@ -45,6 +45,7 @@ import {
   UpstreamTimeoutError,
 } from '../lib/upstream'
 import { GptImage26RouteUnavailableError, ImagePlanRequiredError } from '../lib/upstream/errors'
+import { GeminiDirectKeysExhaustedError } from '../lib/upstream/gemini-keys'
 import { gptDirectConfigured } from '../lib/upstream/gpt-routing'
 import { partialFailureOf } from '../lib/upstream/partial'
 import {
@@ -476,8 +477,9 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const errorType: TaskErrorType =
       err instanceof ImagePlanRequiredError
         ? 'plan_required'
-        : err instanceof GptImage26RouteUnavailableError
-          ? // 不要用 model_unavailable：那个终态会把整个模型下架，静态图就再也不能走 sub2api。
+        : err instanceof GptImage26RouteUnavailableError ||
+            err instanceof GeminiDirectKeysExhaustedError
+          ? // 单个渠道或项目权限失败不能把整个模型自动下架。
             'upstream_error'
           : isStorageError
             ? 'object_storage_error'
