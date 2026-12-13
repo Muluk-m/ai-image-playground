@@ -75,6 +75,7 @@ function failureMessage(cause: unknown): string {
   if (body?.error === 'invalid_secret') return '密钥无效'
   if (body?.error === 'invalid_budget') return body.message || '月预算无效'
   if (body?.error === 'invalid_note') return body.message || '备注无效'
+  if (body?.error === 'invalid_project') return body.message || 'GCP 项目 ID 无效'
   if (body?.error === 'duplicate_key') return '这把密钥已经在列表里'
   if (body?.error === 'fingerprint_secret_missing') return body.message || '未配置指纹密钥'
   if (body?.error === 'stale_revision') return '顺序已变化'
@@ -91,6 +92,7 @@ export function GeminiDirectPanel({
   const client = useQueryClient()
   const [draftKey, setDraftKey] = useState('')
   const [draftNote, setDraftNote] = useState('')
+  const [draftProject, setDraftProject] = useState('')
   const [draftBudget, setDraftBudget] = useState('200')
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -106,6 +108,7 @@ export function GeminiDirectPanel({
       if (id === 'create') {
         setDraftKey('')
         setDraftNote('')
+        setDraftProject('')
       }
       await Promise.all([
         client.invalidateQueries({ queryKey: geminiDirectQueryKey }),
@@ -233,6 +236,7 @@ export function GeminiDirectPanel({
                     apiKey: draftKey.trim(),
                     budgetUsd,
                     ...(note ? { note } : {}),
+                    ...(draftProject.trim() ? { projectId: draftProject.trim() } : {}),
                   }),
                 )
               }}
@@ -246,8 +250,19 @@ export function GeminiDirectPanel({
                 value={draftKey}
                 placeholder="输入新 Vertex / Gemini API Key…"
                 aria-label="新 Gemini 密钥"
-                className="h-8 max-w-xs flex-1 bg-background text-xs"
+                className="h-8 min-w-48 max-w-xs flex-1 bg-background text-xs"
                 onChange={(event) => setDraftKey(event.target.value)}
+              />
+              <Input
+                name="gemini-direct-project"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={draftProject}
+                placeholder="GCP 项目 ID（可选）"
+                aria-label="新 Gemini 密钥 GCP 项目 ID"
+                className="h-8 w-48 bg-background font-mono text-xs"
+                onChange={(event) => setDraftProject(event.target.value)}
               />
               <Input
                 type="text"
@@ -283,13 +298,16 @@ export function GeminiDirectPanel({
                 {pending === 'create' ? '保存中' : '添加'}
               </Button>
             </form>
+            <p className="text-xs text-muted-foreground">
+              调用费用计入所选 GCP 项目。项目 ID 留空时沿用部署配置。
+            </p>
 
             <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-24 pl-4">优先级</TableHead>
-                    <TableHead>密钥 / 备注</TableHead>
+                    <TableHead>密钥 / GCP 项目 / 备注</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead className="pr-6 text-right">本月估算</TableHead>
                     <TableHead className="text-right">近 {view.days} 天调用 / 429</TableHead>
@@ -338,11 +356,10 @@ export function GeminiDirectPanel({
                             updateGeminiDirectKey(key.id as string, { enabled: true }),
                           )
                         }}
-                        onNote={(note) => {
-                          if (!key.id) return
-                          void run(`note-${key.id}`, () =>
-                            updateGeminiDirectKey(key.id as string, { note }),
-                          )
+                        onDetails={(changes) => {
+                          const id = key.id
+                          if (id)
+                            void run(`details-${id}`, () => updateGeminiDirectKey(id, changes))
                         }}
                         onBudget={(budgetUsd) => {
                           if (!key.id) return
@@ -692,7 +709,7 @@ function GeminiKeyRow({
   last,
   onMove,
   onToggle,
-  onNote,
+  onDetails,
   onBudget,
   onDelete,
   onRestore,
@@ -704,13 +721,17 @@ function GeminiKeyRow({
   last: boolean
   onMove: (direction: -1 | 1) => void
   onToggle: () => void
-  onNote: (note: string) => void
+  onDetails: (changes: { note?: string; projectId?: string }) => void
   onBudget: (budgetUsd: number) => void
   onDelete: () => void
   onRestore: () => void
 }) {
   const [budget, setBudget] = useState(String(row.budget_usd))
   const [note, setNote] = useState(row.note ?? '')
+  const [project, setProject] = useState(row.project_id ?? '')
+  useEffect(() => {
+    setProject(row.project_id ?? '')
+  }, [row.project_id])
   useEffect(() => {
     setBudget(String(row.budget_usd))
   }, [row.budget_usd])
@@ -730,8 +751,24 @@ function GeminiKeyRow({
   const savingBudget = row.id !== null && pending === `budget-${row.id}`
   const trimmedNote = note.trim()
   const noteChanged = trimmedNote !== (row.note ?? '')
-  const canSaveNote = writable && pending === null && noteChanged
-  const savingNote = row.id !== null && pending === `note-${row.id}`
+  const projectChanged = project.trim() !== (row.project_id ?? '')
+  const detailsChanged = noteChanged || projectChanged
+  const canSaveDetails = writable && pending === null && detailsChanged
+  const savingDetails = row.id !== null && pending === `details-${row.id}`
+  function onDetailsKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing && canSaveDetails) {
+      event.preventDefault()
+      saveDetails()
+    }
+  }
+  function saveDetails() {
+    if (canSaveDetails) {
+      onDetails({
+        ...(noteChanged ? { note: trimmedNote } : {}),
+        ...(projectChanged ? { projectId: project.trim() } : {}),
+      })
+    }
+  }
 
   return (
     <TableRow>
@@ -772,7 +809,19 @@ function GeminiKeyRow({
           ) : null}
         </div>
         {admin ? (
-          <div className="mt-1.5 flex items-center gap-1.5">
+          <div className="mt-1.5 grid gap-1.5">
+            <Input
+              value={project}
+              autoCapitalize="off"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="GCP 项目 ID（默认）"
+              aria-label={`密钥 ${row.key_preview || row.label} GCP 项目 ID`}
+              disabled={!writable || pending !== null}
+              className="h-7 min-w-44 bg-background font-mono text-xs"
+              onChange={(event) => setProject(event.target.value)}
+              onKeyDown={onDetailsKeyDown}
+            />
             <Input
               type="text"
               maxLength={64}
@@ -780,24 +829,19 @@ function GeminiKeyRow({
               placeholder="添加备注…"
               aria-label={`密钥 ${row.key_preview || row.label} 备注`}
               disabled={!writable || pending !== null}
-              className="h-7 w-40 bg-background text-xs"
+              className="h-7 bg-background text-xs"
               onChange={(event) => setNote(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && canSaveNote) {
-                  event.preventDefault()
-                  onNote(trimmedNote)
-                }
-              }}
+              onKeyDown={onDetailsKeyDown}
             />
-            {noteChanged || savingNote ? (
+            {detailsChanged || savingDetails ? (
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={!canSaveNote}
-                onClick={() => onNote(trimmedNote)}
+                disabled={!canSaveDetails}
+                onClick={saveDetails}
               >
-                {savingNote ? '保存中' : '保存'}
+                {savingDetails ? '保存中' : '保存'}
               </Button>
             ) : null}
           </div>
@@ -877,7 +921,7 @@ function GeminiKeyRow({
       </TableCell>
       <TableCell className="max-w-[200px] py-2.5">
         {row.last_error ? (
-          <span className="block truncate text-xs text-muted-foreground" title={row.last_error}>
+          <span className="block min-w-36 break-words whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]">
             {row.last_error} {row.last_error_at ? <FuzzyTime ts={row.last_error_at} /> : null}
           </span>
         ) : (

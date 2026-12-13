@@ -26,6 +26,7 @@ export type AlertRule =
   | 'reconciling'
   | 'gpt-budget'
   | 'gpt-key'
+  | 'gemini-pool'
   | 'operator-config'
   /** 每日网络可达性检查：站点在某家运营商不可达（见 network-reachability.ts，不经 evaluateAlerts）。 */
   | 'reachability'
@@ -41,6 +42,7 @@ export type AlertRule =
  * 没有 worker 的心跳：发应用告警的就是 worker，它挂了这条也发不出来。
  */
 export interface AlertObservation {
+  exhaustedGeminiModels?: readonly string[]
   host?: HostSample
   queue?: { oldest_queued_wait_ms: number | null }
   backup?: { latest_modified_at: number | null }
@@ -210,6 +212,8 @@ export type AlertState = Partial<Record<Exclude<AlertRule, 'api'>, RuleState>> &
   api?: ApiRuleState
   agentPatterns?: Record<string, AgentPatternGroupState>
   generationWatch?: Record<string, GenerationWatchEntry>
+  /** 同一密钥池对不同模型的权限可能不同，按模型独立提醒、解除。 */
+  geminiPools?: ReadonlyMap<string, RuleState>
   /** 每把直连密钥各自的停用告警，不能共用一条 gpt-key。 */
   gptKeys?: Record<string, GptKeyAlertState>
   /**
@@ -880,6 +884,30 @@ export function evaluateAlerts(
   }
 
   const failures = observation.failures
+  const exhausted = observation.exhaustedGeminiModels
+  if (exhausted && (exhausted.length || state.geminiPools?.size)) {
+    const active = new Set(exhausted)
+    const pools = new Map<string, RuleState>()
+    for (const model of new Set([...(state.geminiPools?.keys() ?? []), ...active])) {
+      const stepped = stepRule(
+        'gemini-pool',
+        {
+          breached: active.has(model),
+          sustainMs: 0,
+          firingText: `Gemini 直连密钥池无可用密钥（${model}），请检查项目权限、结算、限流和月预算`,
+          resolvedText: failures?.generation_disabled?.includes(model)
+            ? `告警已解除：Gemini 直连模型 ${model} 已手动下架`
+            : `Gemini 直连模型 ${model} 已恢复出图`,
+        },
+        state.geminiPools?.get(model),
+        now,
+      )
+      messages.push(...stepped.messages)
+      if (stepped.state.firing) pools.set(model, stepped.state)
+    }
+    next.geminiPools = pools
+  }
+
   // 只在生成告警越线或在报时维护名单；平时零星失败不进名单。
   const watching = failures && (state.generation?.firing || generationBreached(failures))
   const watch = watching ? stepGenerationWatch(failures, state.generationWatch) : {}

@@ -41,6 +41,16 @@ function assertBudgetUsd(value: unknown): number {
   return value
 }
 
+function parseProjectId(value: string | undefined): string | null {
+  const project = value?.trim()
+  if (!project) return null
+  // Google Cloud 项目 ID 或项目编号。只允许单个路径段，不能覆盖主机、位置或请求参数。
+  if (!/^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9]\d{0,18})$/.test(project)) {
+    throw new UpstreamSecretError('invalid_project', 400, '请填写有效的 GCP 项目 ID 或项目编号')
+  }
+  return project
+}
+
 const MAX_DIRECT_KEY_NOTE_LENGTH = 64
 
 function assertDirectKeyNote(value: unknown): string {
@@ -203,6 +213,7 @@ async function refreshGeminiDirectKeysOnce(ticket: number): Promise<void> {
         ...fingerprint,
         keyPreview: maskApiKeyPreview(secret),
         note: row.note,
+        projectId: row.project_id,
       })
     }
     if (ignored > 0) {
@@ -281,11 +292,13 @@ export async function createGeminiDirectKey(input: {
   apiKey: unknown
   budgetUsd: unknown
   note?: unknown
+  projectId?: string
   operatorId: string | null
 }): Promise<void> {
   const secret = assertSecretMaterial(input.apiKey)
   const budgetUsd = assertBudgetUsd(input.budgetUsd)
   const note = assertDirectKeyNote(input.note)
+  const projectId = parseProjectId(input.projectId)
   let fingerprint: ReturnType<typeof geminiFingerprintOf>
   try {
     fingerprint = geminiFingerprintOf(secret)
@@ -313,6 +326,7 @@ export async function createGeminiDirectKey(input: {
         ordinal,
         fingerprint: fingerprint.fingerprint,
         note,
+        project_id: projectId,
         budget_usd: budgetUsd,
         enabled: true,
         ...sealed,
@@ -329,6 +343,7 @@ export async function createGeminiDirectKey(input: {
             ordinal,
             budget_usd: budgetUsd,
             ...(note ? { note } : {}),
+            project_id: projectId,
           },
           now,
         ),
@@ -348,9 +363,15 @@ export async function updateGeminiDirectKey(input: {
   budgetUsd?: unknown
   enabled?: unknown
   note?: unknown
+  projectId?: string
   operatorId: string | null
 }): Promise<void> {
-  if (input.budgetUsd === undefined && input.enabled === undefined && input.note === undefined) {
+  if (
+    input.budgetUsd === undefined &&
+    input.enabled === undefined &&
+    input.note === undefined &&
+    input.projectId === undefined
+  ) {
     throw new UpstreamSecretError('invalid_budget', 400, '没有要改的内容')
   }
   const budgetUsd = input.budgetUsd === undefined ? undefined : assertBudgetUsd(input.budgetUsd)
@@ -358,6 +379,7 @@ export async function updateGeminiDirectKey(input: {
     throw new UpstreamSecretError('invalid_budget', 400, '启用状态无效')
   }
   const note = input.note === undefined ? undefined : assertDirectKeyNote(input.note)
+  const projectId = input.projectId === undefined ? undefined : parseProjectId(input.projectId)
   const [row] = await db
     .select()
     .from(schema.gemini_direct_admin_keys)
@@ -373,6 +395,7 @@ export async function updateGeminiDirectKey(input: {
         ...(budgetUsd !== undefined ? { budget_usd: budgetUsd } : {}),
         ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
         ...(note !== undefined ? { note } : {}),
+        ...(projectId !== undefined ? { project_id: projectId } : {}),
         updated_at: now,
         updated_by: operatorId,
       })
@@ -389,6 +412,7 @@ export async function updateGeminiDirectKey(input: {
           ...(budgetUsd !== undefined ? { budget_usd: budgetUsd } : {}),
           ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
           ...(note !== undefined ? { note } : {}),
+          ...(projectId !== undefined ? { project_id: projectId } : {}),
         },
         now,
       ),

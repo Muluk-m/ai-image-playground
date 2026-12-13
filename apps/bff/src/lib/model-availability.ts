@@ -148,7 +148,13 @@ export async function setModelActive(input: {
   reason?: string
 }): Promise<void> {
   const now = Date.now()
-  const row = { active: input.active, pause_reason: null, paused_at: null, updated_at: now }
+  const row = {
+    active: input.active,
+    pause_reason: null,
+    paused_at: null,
+    updated_at: now,
+    ...(!input.active && { gemini_pool_exhausted: false }),
+  }
   await db.transaction(async (tx) => {
     await tx
       .insert(schema.model_availability)

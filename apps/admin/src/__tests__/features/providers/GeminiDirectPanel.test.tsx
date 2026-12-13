@@ -127,6 +127,26 @@ describe('GeminiDirectPanel', () => {
     await waitFor(() => expect(state.restore).toHaveBeenCalledWith('abcd1234'))
   })
 
+  it('saves a project on creation and clears an existing override without changing its note', async () => {
+    const row = { ...view.keys[0]!, project_id: 'old-project', note: '备用' }
+    render(<GeminiDirectPanel view={{ ...view, keys: [row] }} />)
+    const project = screen.getByLabelText(`密钥 ${row.label} GCP 项目 ID`)
+    expect(project).toHaveValue('old-project')
+    fireEvent.change(project, { target: { value: '' } })
+    fireEvent.keyDown(project, { key: 'Enter' })
+    await waitFor(() => expect(state.update).toHaveBeenCalledWith('gkey-1', { projectId: '' }))
+    fireEvent.change(screen.getByLabelText('新 Gemini 密钥'), { target: { value: 'test-key' } })
+    const input = screen.getByLabelText('新 Gemini 密钥 GCP 项目 ID')
+    fireEvent.change(input, { target: { value: ' other-project ' } })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    await waitFor(() => expect(input).toHaveValue(''))
+    expect(state.create).toHaveBeenCalledWith({
+      apiKey: 'test-key',
+      budgetUsd: 200,
+      projectId: 'other-project',
+    })
+  })
+
   it('requires confirmation dialog before deleting an admin key', async () => {
     render(<GeminiDirectPanel view={view} />)
     fireEvent.click(screen.getByRole('button', { name: '删除' }))

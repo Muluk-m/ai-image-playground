@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { GeminiDirectAdminView, GeminiDirectKeyStatus } from '@image-playground/shared'
-import { eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, isNotNull, or, sql } from 'drizzle-orm'
 import { config } from '../../config'
 import { db, schema } from '../../db/client'
+import { kickAppAlerts } from '../../ops/alert-kick'
 import { log } from '../logger'
 import { readMasterKey } from '../upstream-secrets'
 import {
@@ -42,15 +43,113 @@ type KeyStateRow = typeof schema.gemini_direct_key_state.$inferSelect
 export class GeminiDirectKeysExhaustedError extends Error {
   readonly causeError: unknown
   readonly upstreamStatus?: number
+  readonly upstreamPayload?: string
   readonly retryable = false
 
   constructor(cause?: unknown, message = '当前模型服务暂时繁忙，请稍后重试或切换其他模型') {
     super(message)
     this.name = 'GeminiDirectKeysExhaustedError'
     this.causeError = cause
-    const status = (cause as { upstreamStatus?: unknown } | null)?.upstreamStatus
-    if (typeof status === 'number') this.upstreamStatus = status
+    const failure = cause as { upstreamStatus?: unknown; upstreamPayload?: unknown } | null
+    if (typeof failure?.upstreamStatus === 'number') this.upstreamStatus = failure.upstreamStatus
+    const payload = failure?.upstreamPayload
+    if (payload != null) {
+      const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
+      this.upstreamPayload = scrubSecrets(text, geminiDirectKeySecrets())
+    }
   }
+}
+
+// 用数据库序列给跨 worker 请求排序。成功也要推进序号，避免晚到的旧 403 重开告警。
+export interface GeminiProbe {
+  id: number
+  keys: readonly GeminiDirectKey[]
+}
+
+export async function beginGeminiProbe(): Promise<GeminiProbe | null> {
+  const keys = adminGeminiDirectKeys() ?? []
+  try {
+    const [row] = await db
+      .select({ id: sql`nextval('gemini_probe_seq')`.mapWith(Number) })
+      .from(sql`(values (1)) as probe`)
+    return { id: row.id, keys }
+  } catch {
+    log.error({ event: 'gemini.pool_probe_failed' }, 'could not allocate Gemini probe')
+    return null
+  }
+}
+
+export async function reportGeminiPoolAvailability(
+  model: string,
+  available: boolean,
+  probe: GeminiProbe | null,
+): Promise<void> {
+  if (!probe) return
+  const table = schema.model_availability
+  const keys = schema.gemini_direct_admin_keys
+  try {
+    const changed = await db.transaction(async (tx) => {
+      const current = await tx
+        .select({
+          fingerprint: keys.fingerprint,
+          project: keys.project_id,
+          enabled: keys.enabled,
+          budget: keys.budget_usd,
+        })
+        .from(keys)
+        .orderBy(keys.ordinal)
+      if (
+        current.length !== probe.keys.length ||
+        current.some((row, i) => {
+          const key = probe.keys[i]
+          return (
+            row.fingerprint !== key.fingerprint ||
+            row.project !== (key.projectId ?? null) ||
+            row.enabled !== key.enabled ||
+            row.budget !== key.budgetUsd
+          )
+        })
+      )
+        return false
+      await tx
+        .insert(table)
+        .values({ model, active: true, updated_at: Date.now() })
+        .onConflictDoNothing()
+      const [previous] = await tx
+        .select({ exhausted: table.gemini_pool_exhausted })
+        .from(table)
+        .where(
+          and(
+            eq(table.model, model),
+            sql`${table.gemini_probe} < ${probe.id}`,
+            or(eq(table.active, true), isNotNull(table.pause_reason)),
+          ),
+        )
+        .for('update')
+      if (!previous) return false
+      await tx
+        .update(table)
+        .set({ gemini_probe: probe.id, gemini_pool_exhausted: !available })
+        .where(eq(table.model, model))
+      return previous.exhausted !== !available
+    })
+    if (changed) kickAppAlerts()
+  } catch {
+    // 监控写入失败不能把已生成的图片变成失败任务或覆盖原始上游异常。
+    log.error(
+      { event: 'gemini.pool_alert_write_failed', model, available },
+      'could not persist Gemini pool status',
+    )
+  }
+}
+
+export async function geminiPoolFailures(): Promise<string[]> {
+  const table = schema.model_availability
+  const rows = await db
+    .select({ model: table.model })
+    .from(table)
+    .where(eq(table.gemini_pool_exhausted, true))
+  return rows.map((row) => row.model)
 }
 
 /** 读密钥状态或预算库表失败时的瞬时异常，交由任务级重试，不能伪装成密钥池耗尽。 */
@@ -64,7 +163,7 @@ export class GeminiDirectPoolReadError extends Error {
   }
 }
 
-export type GeminiKeyFailure = 'quota' | 'invalid' | 'cooldown'
+export type GeminiKeyFailure = 'quota' | 'invalid' | 'cooldown' | 'permission'
 
 function errorText(error: unknown): { status?: number; code: string; message: string } {
   const statusValue = (error as { upstreamStatus?: unknown } | null)?.upstreamStatus
@@ -87,11 +186,12 @@ function errorText(error: unknown): { status?: number; code: string; message: st
 /** 判定这把 Gemini/Vertex key 是否应停用或冷却让位。参数错（400）、5xx、内容审核不在这里。 */
 export function classifyGeminiKeyFailure(error: unknown): GeminiKeyFailure | null {
   const { status, code, message } = errorText(error)
+  // 403 可能仅限某个项目或模型，即使错误文案提到 API key 或结算也不能全局停用。
+  if (status === 403) return 'permission'
   const blob = `${code} ${message}`.toLowerCase()
   if (
     status === 401 ||
-    /api_key_invalid|api key not valid|invalid api key|unauthenticated/.test(blob) ||
-    (status === 403 && /permission_denied|api key|forbidden|credentials/.test(blob))
+    /api_key_invalid|api key not valid|invalid api key|unauthenticated/.test(blob)
   ) {
     return 'invalid'
   }
@@ -241,22 +341,22 @@ async function writeKeyState(
     })
 }
 
-export async function markGeminiKeyDisabled(
+export async function recordGeminiKeyRejection(
   key: GeminiDirectKey,
-  reason: 'quota' | 'invalid',
+  reason: 'quota' | 'invalid' | 'permission',
   error: unknown,
 ): Promise<void> {
   try {
+    const detail = publicError(error)
     await writeKeyState(key.fingerprint, {
-      disabled_reason: reason,
-      cooldown_until: null,
-      last_error: publicError(error),
+      ...(reason === 'permission' ? {} : { disabled_reason: reason, cooldown_until: null }),
+      last_error: reason === 'permission' ? `403 项目、权限或结算配置异常 · ${detail}` : detail,
       last_error_at: Date.now(),
     })
   } catch (err) {
     log.warn(
-      { event: 'gemini.direct_key_disable_failed', err, fingerprint: key.label },
-      'failed to persist gemini key disable',
+      { event: 'gemini.direct_key_rejection_write_failed', err, fingerprint: key.fingerprint },
+      'failed to persist gemini key rejection',
     )
   }
 }
@@ -448,6 +548,7 @@ export async function buildGeminiDirectKeyPanel(
       label: key.label,
       key_preview: key.keyPreview ?? maskApiKeyPreview(key.secret),
       note: key.note ?? '',
+      project_id: key.projectId ?? null,
       enabled: key.enabled,
       source: key.id ? ('admin' as const) : ('env' as const),
       status: statusOf(key, row, spent, cap, now),

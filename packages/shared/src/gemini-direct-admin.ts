@@ -11,6 +11,8 @@ export interface GeminiDirectKeyView {
   key_preview?: string
   /** 运营自定义备注（如「主号」「备用号 1」）。环境变量密钥为空字符串。 */
   note?: string
+  /** 未指定项目时使用 VERTEX_BASE_URL。 */
+  project_id?: string | null
   enabled: boolean
   source: 'admin' | 'env'
   status: GeminiDirectKeyStatus

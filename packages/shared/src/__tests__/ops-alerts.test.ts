@@ -35,6 +35,40 @@ function run(steps: Array<[number, AlertObservation]>): string[][] {
 }
 
 describe('阈值两侧', () => {
+  it('Gemini 无可用密钥时立即告警，重复观察去重，出图后解除', () => {
+    const exhausted = { exhaustedGeminiModels: ['gemini-nano-banana-3'] }
+    expect(
+      run([
+        [T0, exhausted],
+        [T0 + minute, exhausted],
+        [T0 + 2 * minute, {}],
+        [T0 + 3 * minute, { exhaustedGeminiModels: [] }],
+      ]),
+    ).toEqual([['firing:gemini-pool'], [], [], ['resolved:gemini-pool']])
+  })
+
+  it('Gemini 各模型独立触发、提醒和恢复，缺失读数不清空计时', () => {
+    let state: AlertState = {}
+    function scan(at: number, models?: string[]) {
+      const result = evaluateAlerts({ exhaustedGeminiModels: models }, state, T0 + at)
+      state = result.state
+      return result.messages.map((message) => `${message.kind} ${message.text}`)
+    }
+    expect(scan(0, ['model-a'])).toEqual([expect.stringMatching(/^firing .*model-a/)])
+    expect(scan(minute, ['model-a', 'model-b'])).toEqual([
+      expect.stringMatching(/^firing .*model-b/),
+    ])
+    expect(scan(2 * minute)).toEqual([])
+    expect(scan(3 * minute, ['model-b', 'model-a'])).toEqual([])
+    expect(scan(hour, ['model-a', 'model-b'])).toEqual([expect.stringMatching(/^firing .*model-a/)])
+    expect(scan(hour + minute, ['model-b'])).toEqual([
+      expect.stringMatching(/^resolved .*model-a.*恢复出图/),
+      expect.stringMatching(/^firing .*model-b/),
+    ])
+    expect(scan(hour + 2 * minute, [])).toEqual([expect.stringMatching(/^resolved .*model-b/)])
+    expect(scan(hour + 3 * minute, [])).toEqual([])
+  })
+
   it.each([
     ['磁盘 84% 不报', { host: host(8) }, []],
     ['磁盘 85% 报', { host: host(7.5) }, ['firing:disk']],
