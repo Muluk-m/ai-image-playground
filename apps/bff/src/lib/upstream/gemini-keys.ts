@@ -60,32 +60,80 @@ export class GeminiDirectKeysExhaustedError extends Error {
   }
 }
 
-/** 只更新耗尽标记，不改变模型上下架状态。自动暂停仍要提醒，手动下架后忽略在途失败。 */
+// 用数据库序列给跨 worker 请求排序。成功也要推进序号，避免晚到的旧 403 重开告警。
+export interface GeminiProbe {
+  id: number
+  keys: readonly GeminiDirectKey[]
+}
+
+export async function beginGeminiProbe(): Promise<GeminiProbe | null> {
+  const keys = adminGeminiDirectKeys() ?? []
+  try {
+    const [row] = await db
+      .select({ id: sql`nextval('gemini_probe_seq')`.mapWith(Number) })
+      .from(sql`(values (1)) as probe`)
+    return { id: row.id, keys }
+  } catch {
+    log.error({ event: 'gemini.pool_probe_failed' }, 'could not allocate Gemini probe')
+    return null
+  }
+}
+
 export async function reportGeminiPoolAvailability(
   model: string,
   available: boolean,
+  probe: GeminiProbe | null,
 ): Promise<void> {
+  if (!probe) return
   const table = schema.model_availability
+  const keys = schema.gemini_direct_admin_keys
   try {
-    const changed = available
-      ? await db
-          .update(table)
-          .set({ gemini_pool_exhausted: false })
-          .where(and(eq(table.model, model), eq(table.gemini_pool_exhausted, true)))
-          .returning({ model: table.model })
-      : await db
-          .insert(table)
-          .values({ model, active: true, gemini_pool_exhausted: true, updated_at: Date.now() })
-          .onConflictDoUpdate({
-            target: table.model,
-            set: { gemini_pool_exhausted: true },
-            setWhere: and(
-              eq(table.gemini_pool_exhausted, false),
-              or(eq(table.active, true), isNotNull(table.pause_reason)),
-            ),
-          })
-          .returning({ model: table.model })
-    if (changed.length) kickAppAlerts()
+    const changed = await db.transaction(async (tx) => {
+      const current = await tx
+        .select({
+          fingerprint: keys.fingerprint,
+          project: keys.project_id,
+          enabled: keys.enabled,
+          budget: keys.budget_usd,
+        })
+        .from(keys)
+        .orderBy(keys.ordinal)
+      if (
+        current.length !== probe.keys.length ||
+        current.some((row, i) => {
+          const key = probe.keys[i]
+          return (
+            row.fingerprint !== key.fingerprint ||
+            row.project !== (key.projectId ?? null) ||
+            row.enabled !== key.enabled ||
+            row.budget !== key.budgetUsd
+          )
+        })
+      )
+        return false
+      await tx
+        .insert(table)
+        .values({ model, active: true, updated_at: Date.now() })
+        .onConflictDoNothing()
+      const [previous] = await tx
+        .select({ exhausted: table.gemini_pool_exhausted })
+        .from(table)
+        .where(
+          and(
+            eq(table.model, model),
+            sql`${table.gemini_probe} < ${probe.id}`,
+            or(eq(table.active, true), isNotNull(table.pause_reason)),
+          ),
+        )
+        .for('update')
+      if (!previous) return false
+      await tx
+        .update(table)
+        .set({ gemini_probe: probe.id, gemini_pool_exhausted: !available })
+        .where(eq(table.model, model))
+      return previous.exhausted !== !available
+    })
+    if (changed) kickAppAlerts()
   } catch {
     // 监控写入失败不能把已生成的图片变成失败任务或覆盖原始上游异常。
     log.error(

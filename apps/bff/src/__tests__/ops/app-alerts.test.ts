@@ -16,7 +16,9 @@ const { log } = await import('../../lib/logger')
 const { close } = await import('../../db/client')
 // 先绑定本测试库，再加载读取数据库配置的模块。
 const { setModelActive } = await import('../../lib/model-availability')
-const { reportGeminiPoolAvailability } = await import('../../lib/upstream/gemini-keys')
+const { beginGeminiProbe, reportGeminiPoolAvailability } = await import(
+  '../../lib/upstream/gemini-keys'
+)
 
 afterAll(async () => {
   await Promise.all([writer.close(), close()])
@@ -390,7 +392,7 @@ describe('observeApp', () => {
       expect(fired.messages.some((m) => m.rule === 'gemini-pool' && m.kind === 'firing')).toBe(true)
       await setModelActive({ model, active: false, operatorId: 'test' })
       // 下架之前在途的请求稍后失败，不应把告警写回来。
-      await reportGeminiPoolAvailability(model, false)
+      await reportGeminiPoolAvailability(model, false, await beginGeminiProbe())
       const cleared = evaluateAlerts(await observeApp({ now }), fired.state, now + minute)
       expect(cleared.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([
         expect.objectContaining({
@@ -401,6 +403,12 @@ describe('observeApp', () => {
       await setModelActive({ model, active: true, operatorId: 'test' })
       const relisted = evaluateAlerts(await observeApp({ now }), cleared.state, now + 2 * hour)
       expect(relisted.messages.filter((m) => m.rule === 'gemini-pool')).toEqual([])
+      const older = await beginGeminiProbe()
+      await reportGeminiPoolAvailability(model, true, await beginGeminiProbe())
+      await reportGeminiPoolAvailability(model, false, older)
+      expect((await observeApp({ now })).exhaustedGeminiModels).toEqual([])
+      await reportGeminiPoolAvailability(model, false, await beginGeminiProbe())
+      expect((await observeApp({ now })).exhaustedGeminiModels).toEqual([model])
     } finally {
       await writer.db.delete(table).where(eq(table.model, model))
     }

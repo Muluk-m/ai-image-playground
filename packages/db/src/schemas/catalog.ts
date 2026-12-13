@@ -47,6 +47,7 @@ export const model_availability = pgTable('model_availability', {
   pause_reason: text('pause_reason').$type<ModelPauseReason>(),
   paused_at: epochMs('paused_at'),
   gemini_pool_exhausted: boolean('gemini_pool_exhausted').notNull().default(false),
+  gemini_probe: bigint('gemini_probe', { mode: 'number' }).notNull().default(0),
   updated_at: epochMs('updated_at').notNull(),
 })
 
