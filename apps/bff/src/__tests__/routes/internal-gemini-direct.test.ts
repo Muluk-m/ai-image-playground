@@ -1,11 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { resetTestDatabase } from '@image-playground/db/testing'
 import type { GeminiDirectAdminView } from '@image-playground/shared'
-import {
-  geminiPoolFailures,
-  registerAppAlertScan,
-  reportGeminiPoolAvailability,
-} from '../../ops/alert-kick'
+import { extractUpstreamFailure } from '../../lib/upstream/errors'
+import { registerAppAlertScan } from '../../ops/alert-kick'
 
 const KEY_A = 'AIzaSy-test-gemini-key-aaaa'
 const KEY_B = 'AIzaSy-test-gemini-key-bbbb'
@@ -37,7 +34,9 @@ const { _resetGeminiDirectAdminCacheForTesting, refreshGeminiDirectKeys } = awai
 const { geminiFingerprintOf, resetAdminGeminiDirectKeySnapshot } = await import(
   '../../lib/upstream/gemini-key-config'
 )
-const { GeminiDirectKeysExhaustedError } = await import('../../lib/upstream/gemini-keys')
+const { GeminiDirectKeysExhaustedError, geminiPoolFailures } = await import(
+  '../../lib/upstream/gemini-keys'
+)
 const { setVertexRateLimitBackoffForTesting } = await import('../../lib/upstream/vertex')
 
 type InternalChannel = import('../../lib/channels').InternalChannel
@@ -120,7 +119,7 @@ function okVertexResponse() {
 
 beforeEach(async () => {
   registerAppAlertScan()
-  for (const model of geminiPoolFailures()) reportGeminiPoolAvailability(model, true)
+  await db.delete(schema.model_availability)
   setUpstreamFetchForTesting(undefined)
   setVertexRateLimitBackoffForTesting([1])
   resetAdminGeminiDirectKeySnapshot()
@@ -257,7 +256,7 @@ describe('Gemini direct key pool & stats', () => {
     expect(panel.keys[0]?.last_error).toContain('403')
     expect(panel.keys[0]?.last_error).toContain('aiplatform.endpoints.predict')
     expect(panel.keys[1]?.images).toBe(1)
-    expect(geminiPoolFailures()).toEqual([])
+    expect(await geminiPoolFailures()).toEqual([])
     expect((await request(edit, 'PATCH', { projectId: '123456789012' })).status).toBe(200)
     await generate()
     expect((await request(edit, 'PATCH', { projectId: '' })).status).toBe(200)
@@ -273,12 +272,37 @@ describe('Gemini direct key pool & stats', () => {
     expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
   })
 
+  it('retains the last 403 diagnosis across key switches without storing an echoed credential', async () => {
+    for (const apiKey of [KEY_A, KEY_B]) {
+      await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey, budgetUsd: 100 })
+    }
+    let attempts = 0
+    setUpstreamFetchForTesting(async () => {
+      attempts++
+      return Response.json(
+        { error: { status: 'PERMISSION_DENIED', message: `denied ${attempts} ${KEY_B}` } },
+        { status: 403 },
+      )
+    })
+    const failure = await callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'leaf' },
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(GeminiDirectKeysExhaustedError)
+    const { status, body } = extractUpstreamFailure(failure)
+    expect(status).toBe(403)
+    expect(body).toContain('PERMISSION_DENIED')
+    expect(body).toContain('denied 2')
+    expect(body).not.toContain(KEY_B)
+  })
+
   it('alerts on an exhausted pool, distinguishes 403 from 401 and recovers after a successful image', async () => {
     await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 100 })
     let status = 403
-    const scans: string[][] = []
+    let scans = 0
     registerAppAlertScan(async () => {
-      scans.push(geminiPoolFailures())
+      scans++
     })
     setUpstreamFetchForTesting(async () =>
       status === 200
@@ -296,15 +320,18 @@ describe('Gemini direct key pool & stats', () => {
     const [permission] = await db.select().from(schema.gemini_direct_key_state)
     expect(permission?.disabled_reason).toBeNull()
     expect(permission?.last_error).toContain('billing disabled')
-    expect(scans).toEqual([[model]])
+    expect(scans).toBe(1)
+    expect(await geminiPoolFailures()).toEqual([model])
     status = 200
     await generate()
-    expect(scans).toEqual([[model], []])
+    expect(scans).toBe(2)
+    expect(await geminiPoolFailures()).toEqual([])
     status = 401
     await expect(generate()).rejects.toBeInstanceOf(GeminiDirectKeysExhaustedError)
     const [invalid] = await db.select().from(schema.gemini_direct_key_state)
     expect(invalid?.disabled_reason).toBe('invalid')
-    expect(scans).toEqual([[model], [], [model]])
+    expect(scans).toBe(3)
+    expect(await geminiPoolFailures()).toEqual([model])
   })
 
   it('uses the selected project on a projectless endpoint and on rate limit model fallback', async () => {
@@ -441,7 +468,7 @@ describe('Gemini direct key pool & stats', () => {
       caught = err
     }
     expect(fetchCalls).toBe(0)
-    expect(geminiPoolFailures()).toEqual(['gemini-3-pro-image'])
+    expect(await geminiPoolFailures()).toEqual(['gemini-3-pro-image'])
     expect(caught).toBeInstanceOf(GeminiDirectKeysExhaustedError)
     if (!(caught instanceof GeminiDirectKeysExhaustedError)) {
       throw new Error('expected GeminiDirectKeysExhaustedError')
