@@ -45,8 +45,24 @@ export const deliveryRetry: Scenario = {
     await mock.settle()
     assert.equal(downloads.length, 2)
     assert.equal(downloads[1], downloads[0])
-    await page.unroute('**/api/generations**')
+    // 先断开作品接口确认本机已落盘，避免平台封面掩盖本机任务或图片丢失。
     await page.reload()
+    await page.waitForFunction(
+      () => document.querySelector<HTMLImageElement>('img[data-image-id]')?.naturalWidth,
+      undefined,
+      { timeout: 30_000 },
+    )
+    assert.equal(await resultImages(page).count(), 1)
+    assert.equal(downloads.length, 2, 'reload reads the saved image without downloading again')
+
+    await page.unroute('**/api/generations**')
+    const listed = page.waitForResponse(
+      (response: { url(): string; ok(): boolean }) =>
+        /\/api\/generations(\?|$)/.test(response.url()) && response.ok(),
+      { timeout: 30_000 },
+    )
+    await page.reload()
+    await (await listed).finished()
     await resultImages(page).first().waitFor({ state: 'visible', timeout: 30_000 })
     assert.equal(await resultImages(page).count(), 1)
     assert.equal(submits, 1)

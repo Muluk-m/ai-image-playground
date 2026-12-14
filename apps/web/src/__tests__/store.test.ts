@@ -952,6 +952,53 @@ describe('startup task migration', () => {
     })
   })
 
+  it('刷新只续正在取图的原单，历史取图失败保留手动重试入口', async () => {
+    const pending = task({
+      id: 'delivery-running',
+      status: 'running',
+      bffRequestId: 'rid-active',
+      deliveryPending: true,
+      activity: { phase: 'submitting' },
+    })
+    const failed = task({
+      id: 'delivery-error',
+      status: 'error',
+      bffRequestId: 'rid-failed',
+      deliveryPending: true,
+      activity: { phase: 'failed' },
+    })
+    await putTask(pending)
+    await putTask(failed)
+    resetChannelCatalog()
+    vi.mocked(callImageApi).mockClear()
+    vi.mocked(resumeQueueImageApi).mockClear()
+    const urls: string[] = []
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      urls.push(url)
+      if (url.endsWith('/rid-active')) {
+        return Response.json({ status: 'completed', images: [{ index: 0, mime: 'image/png' }] })
+      }
+      return new Response('pixels', { headers: { 'content-type': 'image/png' } })
+    })
+    try {
+      await initStore()
+      const lookup = (id: string) => useStore.getState().tasks.find((row) => row.id === id)
+      await vi.waitFor(() => expect(lookup(pending.id)?.status).toBe('done'))
+      expect(lookup(pending.id)?.outputImages).toHaveLength(1)
+      expect(lookup(failed.id)).toMatchObject({ status: 'error', deliveryPending: true })
+      expect(urls.filter((url) => url.includes('/v1/queue/'))).toEqual([
+        expect.stringMatching(/\/requests\/rid-active$/),
+        expect.stringMatching(/\/requests\/rid-active\/image\/0$/),
+      ])
+      expect(callImageApi).not.toHaveBeenCalled()
+      expect(resumeQueueImageApi).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+      setChannels([channel])
+    }
+  })
+
   it('continues platform recovery when retiring an old task cannot be written', async () => {
     const byok = task({
       id: 'fail-write-byok',
