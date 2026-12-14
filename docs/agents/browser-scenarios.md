@@ -24,6 +24,7 @@
 | 场景 | 文件 | 断言 |
 | --- | --- | --- |
 | 生成中刷新 | `scripts/e2e/scenarios/refresh-while-generating.ts` | 上游慢回时刷新；任务仍在进行，结果最终出现；上游只收到 1 次请求 |
+| 出图后下载失败 | `scripts/e2e/scenarios/delivery-retry.ts` | 生成完成后首次下载失败，点击重试按原任务号重新取图，刷新后仍只有一张结果，上游只收到一次请求 |
 | 参考图改图 | `scripts/e2e/scenarios/reference-edit.ts` | 上游收到的是改图请求，带参考图文件 |
 | 坏参考图 | `scripts/e2e/scenarios/broken-reference.ts` | 截断的 PNG 在前端被标红、生成禁用、上游零请求；移除后换好图重试成功 |
 | 截断参考图 | `scripts/e2e/scenarios/broken-reference.ts`（`truncated-reference`、`-jpeg`、`-webp`） | 文件头完整、正文被截断的 PNG / JPEG / WebP（浏览器能部分解码）同样被标红、生成禁用、上游零请求；换好图后重试成功 |
@@ -69,7 +70,7 @@ Playwright 版本与 Chromium 由 [`scripts/pages-browser-smoke.sh`](../../scrip
 
 - PR 改到 `scripts/e2e/**`、入口脚本、`pages-browser-smoke.sh`、`package.json`、`pnpm-lock.yaml`、这个 workflow/action，
   或套件覆盖的状态与时序类代码时触发，跑全套 3 片；不是每个 PR 都跑。覆盖的路径以 workflow 的 `paths` 为准：
-  前端 `store.ts`、`features/canvas/lib`、`features/canvas/*Store.ts`、`features/agent`、`lib/sync`、生成与作品缓存（`lib/generationJob.ts`、`lib/platformGenerations.ts`、`hooks/useCloudGenerations.ts`）、参考图（`lib/unusableReferences.ts`、`components/InputBar.tsx`）、鉴权（`lib/authClient.ts`、`lib/authScope.ts`、
+  前端 `store.ts` 和 `store/**`、`features/canvas/lib`、`features/canvas/*Store.ts`、`features/agent`、`lib/sync`、生成与作品缓存（含队列客户端、任务卡、详情和媒体恢复）、参考图（`lib/unusableReferences.ts`、`components/InputBar.tsx`）、鉴权（`lib/authClient.ts`、`lib/authScope.ts`、
   `lib/sessionRefreshJournal.ts`、`auth/`）、启动与分片恢复（`boot/`、`lib/chunkLoad.ts`、`App.tsx`），
   以及 BFF 的鉴权、OAuth、同步与作品记录路由和对应 `lib`。新增这类模块时同步补进 `paths`。
 - 推送 `test` 分支时触发，先等同一提交的 `Deploy test` 成功（失败或取消就不跑），再在 runner 上跑，不打真实测试环境。

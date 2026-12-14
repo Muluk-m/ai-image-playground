@@ -21,6 +21,7 @@ import { chunkFailureTwice } from './scenarios/chunk-failure-twice.ts'
 import { concurrentTabRefresh } from './scenarios/concurrent-tab-refresh.ts'
 import { cookieBlockedSession } from './scenarios/cookie-blocked-session.ts'
 import { deleteThenRefresh } from './scenarios/delete-then-refresh.ts'
+import { deliveryRetry } from './scenarios/delivery-retry.ts'
 import { referenceEdit } from './scenarios/reference-edit.ts'
 import { refreshResponseLost } from './scenarios/refresh-response-lost.ts'
 import { refreshWhileGenerating } from './scenarios/refresh-while-generating.ts'
@@ -57,6 +58,7 @@ const SCENARIOS: readonly Scenario[] = [
   staleEntryRelease,
   staleEntryBudgetSpent,
   canvasNestedChunk,
+  deliveryRetry,
 ]
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
