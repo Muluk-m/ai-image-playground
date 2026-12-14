@@ -171,6 +171,22 @@ describe('失败占位框的重试', () => {
     expect(deleteElement).toHaveBeenCalledWith('placeholder-1')
   })
 
+  it('已完成的任务取图又失败时继续保留原框和队列号，不发新的生成请求', async () => {
+    const editor = new CanvasEditor(new CanvasDoc())
+    const id = editor.createPlaceholder({ x: 0, y: 0, w: 360, h: 360 }, {
+      ...placeholder.meta, deliveryPending: true, bffRequestId: 'rid-original',
+    })
+    editor.updatePlaceholder(id, {status: 'error', meta: {activity: {phase: 'failed'}}})
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }))
+    const failed = editor.getPlaceholder(id)!
+    retryCanvasTask(editor, failed)
+    retryCanvasTask(editor, failed)
+    await vi.waitFor(() => expect(editor.getPlaceholder(id)?.status).toBe('error'))
+    expect(editor.getPlaceholder(id)?.meta.deliveryPending).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/requests\/rid-original$/)
+  })
+
   it('输入图已随页面关闭丢失：明确报错，不静默退化成文生图，也不动旧占位框', () => {
     const deleteElement = vi.fn()
     const createPlaceholder = vi.fn()

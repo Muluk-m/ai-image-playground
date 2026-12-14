@@ -3,7 +3,7 @@ import {
   projectArtifactId,
   type VideoDuration,
 } from '@image-playground/shared'
-import { i18next } from '../i18n'
+import { describeError, i18next, UserFacingError } from '../i18n'
 import {
   clientProfileToApiProfile,
   getActiveApiProfile,
@@ -59,6 +59,7 @@ import { createTransparentOutputMeta } from '../lib/transparentImage'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
 import {
   loadTaskInputs,
+  retryImageDelivery,
   type WorkbenchJob,
   type WorkbenchVariant,
   workbenchSink,
@@ -70,20 +71,19 @@ import {
   deriveTaskParams,
   genId,
   localizeRef,
-  localizeRefs,
-  resolveOutputId,
 } from './taskProfile'
 import type { CanvasProfileSnapshot } from './types'
 import { retryVideoTask, submitPreparedVideo } from './videoGeneration'
 
 /**
  * 把一条只在平台留有记录的生成搬到本机：产出、参考图、遮罩都下原图存进本机图库，id 换成本机 id，
- * 顺手认出它该用哪个内置 channel 的 profile。复用、编辑、放入画布、重试都要真实像素，所以这些
- * 动作在动手之前先过这里——之后它就是一条普通任务，下游不需要再分情况。
+ * 顺手认出它该用哪个内置 channel 的 profile。重试时参考图和遮罩必须完整，不能悄悄改变图片序号。
  */
 export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecord> {
   if (!task.remoteOnly) return task
+  const current = accountScope()
   const detail = await readRemoteGeneration(task.id)
+  if (!current()) throw new Error('account_changed')
   const outputs = detail
     ? detail.outputs.map((image) => mediaRef(image.mediaId))
     : task.outputImages
@@ -92,11 +92,21 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
     : (task.outputPositions ?? task.outputImages.map((_, index) => index))
   const inputs = detail ? detail.inputs.map((image) => mediaRef(image.mediaId)) : task.inputImageIds
   const mask = detail?.mask ? mediaRef(detail.mask.mediaId) : (task.maskImageId ?? null)
+  if (inputs.length < task.inputImageIds.length || inputs.some((ref, i) =>
+    task.inputImageIds[i]?.startsWith('aip-media:') && task.inputImageIds[i] !== ref,
+  )) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
+  if (mask && !inputs.length) throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   const [localizedOutputs, inputImageIds, maskImageId] = await Promise.all([
     Promise.all(outputs.map((ref) => localizeRef(ref, 'generated'))),
-    localizeRefs(inputs, 'upload'),
+    Promise.all(inputs.map(async (ref) => {
+      const id = await localizeRef(ref, 'upload')
+      if (!id) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
+      return id
+    })),
     mask ? localizeRef(mask, 'mask') : Promise.resolve(null),
   ])
+  if (!current()) throw new Error('account_changed')
+  if (mask && !maskImageId) throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   // 取不到的那张丢掉时，位置号跟着丢，剩下的每张仍对得上平台原位置。
   const kept = localizedOutputs.flatMap((id, i) =>
     id === null ? [] : [{ id, position: positions[i] ?? i }],
@@ -116,6 +126,7 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
     remoteOnly: undefined,
   }
   await putTask(localized)
+  if (!current()) throw new Error('account_changed')
   // 平台那条留在缓存里：本机这条 id 相同，合并时压住它，下一次读列表也不会多出一张卡。
   useStore.setState((state) => ({
     tasks: state.tasks.some((item) => item.id === localized.id)
@@ -129,6 +140,7 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
  * 重试失败的任务：创建新任务并执行。像素只在平台上的记录先搬回本机，重试和本机记录走同一条路。
  */
 export async function retryTask(task: TaskRecord) {
+  if (task.deliveryPending && task.status !== 'done') return retryImageDelivery(task)
   if (isVideoTask(task)) {
     if (!task.remoteOnly) return retryVideoTask(task)
     const { showToast } = useStore.getState()
@@ -179,7 +191,26 @@ export async function retryTask(task: TaskRecord) {
     }
     return
   }
-  return retryLocalTask(await materializeRemoteTask(task))
+  const current = accountScope()
+  let local: TaskRecord
+  try {
+    local = await materializeRemoteTask(task)
+  } catch (error) {
+    if (current()) useStore.getState().showToast(describeError(error), 'error')
+    return
+  }
+  if (current()) return retryLocalTask(local)
+}
+
+async function readHistoryInputs(task: TaskRecord) {
+  const current = accountScope()
+  try {
+    const inputs = await loadTaskInputs(task)
+    return current() ? inputs : null
+  } catch (error) {
+    if (current()) useStore.getState().showToast(describeError(error), 'error')
+    return null
+  }
 }
 
 /**
@@ -187,7 +218,7 @@ export async function retryTask(task: TaskRecord) {
  * 只把旧任务行翻译成一次新的提交：配置身份取**当前活动**的那份，输入图按 id 读回来。
  */
 async function retryLocalTask(task: TaskRecord) {
-  const { settings, showToast } = useStore.getState()
+  const { settings } = useStore.getState()
   const activeProfile = getActiveApiProfile(settings)
   const activeView = clientProfileToApiProfile(activeProfile)
   const requestSettings = createSettingsForApiProfile(normalizeSettings(settings), activeProfile)
@@ -195,13 +226,8 @@ async function retryLocalTask(task: TaskRecord) {
   const transparent = taskParams.transparent_output
     ? createTransparentOutputMeta(task.prompt.trim())
     : null
-  let inputs: { inputDataUrls: string[]; maskDataUrl?: string }
-  try {
-    inputs = await loadTaskInputs(task)
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : String(err), 'error')
-    return
-  }
+  const inputs = await readHistoryInputs(task)
+  if (!inputs) return
 
   let acknowledged: Promise<void> = Promise.resolve()
   startGeneration<WorkbenchJob, WorkbenchVariant>(
@@ -257,18 +283,22 @@ async function retryLocalTask(task: TaskRecord) {
  */
 export async function reuseConfig(task: TaskRecord) {
   if (task.remoteOnly) {
-    let source = cloudReuseSourceFromTask(task)
-    if (!source) {
-      const detail = await readRemoteGeneration(task.id)
-      source = detail ? cloudReuseSourceFromGeneration(detail) : null
-    }
-    if (!source) {
-      useStore.getState().showToast(i18next.t('toast.configReuseFailed', { ns: 'store' }), 'error')
-      return
-    }
+    const current = accountScope()
     try {
+      let source = cloudReuseSourceFromTask(task)
+      if (!source) {
+        const detail = await readRemoteGeneration(task.id)
+        if (!current()) return
+        if (!detail) throw new Error('generation_unavailable')
+        source = cloudReuseSourceFromGeneration(detail)
+        if (source.inputs.length < task.inputImageIds.length || (task.maskImageId && !source.mask)) {
+          throw new Error('input_unavailable')
+        }
+      }
       await reuseCloudGeneration(source, new AbortController().signal)
+      if (!current()) return
     } catch (err) {
+      if (!current()) return
       const msg =
         err instanceof Error && err.message === 'mode_unsupported'
           ? i18next.t('reject.modeUnsupported', { ns: 'video' })
@@ -285,14 +315,10 @@ export async function reuseConfig(task: TaskRecord) {
 async function reuseLocalConfig(task: TaskRecord) {
   const { settings, setParams, replaceInputImages, setMaskDraft, clearMaskDraft, showToast } =
     useStore.getState()
-  // 恢复输入图片
-  const imgs: InputImage[] = []
-  for (const imgId of task.inputImageIds) {
-    const dataUrl = await ensureImageCached(imgId)
-    if (dataUrl) {
-      imgs.push({ id: imgId, dataUrl })
-    }
-  }
+  // 参考图与遮罩全部就绪再替换草稿，读取中途失败不能覆盖用户正写的内容。
+  const inputs = await readHistoryInputs(task)
+  if (!inputs) return
+  const imgs = task.inputImageIds.map((id, index) => ({ id, dataUrl: inputs.inputDataUrls[index]! }))
   if (isVideoTask(task) && task.video && task.apiModel) {
     if (!isHomeDirectVideoCompatible(task.video, task.inputImageIds.length)) {
       showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')
@@ -334,19 +360,12 @@ async function reuseLocalConfig(task: TaskRecord) {
   replaceInputImages(imgs, { prompt: task.prompt })
   const maskTargetImageId =
     task.maskTargetImageId ?? (task.maskImageId ? task.inputImageIds[0] : null)
-  if (maskTargetImageId && task.maskImageId && imgs.some((img) => img.id === maskTargetImageId)) {
-    const maskDataUrl = await ensureImageCached(task.maskImageId)
-    if (maskDataUrl) {
-      setMaskDraft({
-        targetImageId: maskTargetImageId,
-        maskDataUrl,
-        updatedAt: Date.now(),
-      })
-    } else {
-      clearMaskDraft()
-    }
-  } else {
-    clearMaskDraft()
+  if (maskTargetImageId && inputs.maskDataUrl) {
+    setMaskDraft({
+      targetImageId: maskTargetImageId,
+      maskDataUrl: inputs.maskDataUrl,
+      updatedAt: Date.now(),
+    })
   }
   // 复用出来的提示词与参数落在生图入口的输入框里，作品入口没有它，不切过去就只剩一句 toast。
   useStore.getState().setAppMode('image')
@@ -376,12 +395,15 @@ export function editImageInComposer(image: InputImage): boolean {
 /** 对任务的某张输出图开启遮罩编辑（局部重绘）。不传 imageId 时默认取首张输出图。 */
 export async function editOutputImage(task: TaskRecord, imageId?: string) {
   if (isVideoTask(task)) return
-  const local = await materializeRemoteTask(task)
-  const targetId = resolveOutputId(task, local, imageId)
-  if (!targetId) return
-
-  const dataUrl = await ensureImageCached(targetId)
-  if (!dataUrl) {
+  // 只取用户选中的产出，其他图或旧输入已失效也不影响这次编辑。
+  const ref = imageId ?? task.outputImages[0]
+  if (!ref) return
+  const current = accountScope()
+  const targetId = await localizeRef(ref, 'generated')
+  if (!current()) return
+  const dataUrl = targetId ? await ensureImageCached(targetId) : undefined
+  if (!current()) return
+  if (!targetId || !dataUrl) {
     useStore.getState().showToast(i18next.t('toast.imageMissingForEdit', { ns: 'store' }), 'error')
     return
   }

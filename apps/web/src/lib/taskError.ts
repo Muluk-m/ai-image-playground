@@ -19,6 +19,13 @@ export function taskFailure(message: string, errorType?: TaskErrorType): Error {
   return error
 }
 
+/** 已看到服务端 completed。此后的错误只允许取回原结果。 */
+export class ImageDeliveryError extends UserFacingError {
+  constructor(cause: unknown) {
+    super(i18next.t('queue.imageFetchFailed', { ns: 'lib' }), { cause })
+  }
+}
+
 /** 任务在平台上被取消（排队中被撤回等）：不是失败，卡片要显示「已取消」。 */
 export function taskCancelled(message: string): Error {
   return Object.assign(new UserFacingError(message), { taskCancelled: true })

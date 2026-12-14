@@ -18,6 +18,7 @@ import {
 import { validateMaskMatchesImage } from '../lib/canvasImage'
 import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
+import { reloadQueueImages } from '../lib/channels/queueClient'
 import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
 import { deleteImage, getAllImageIds, getAllTasks, getImage, putTask, storeImage } from '../lib/db'
@@ -35,6 +36,7 @@ import {
   type GenerationSink,
   resumeGeneration,
   startGeneration,
+  superviseGeneration,
 } from '../lib/generationJob'
 import { markHistoryReady } from '../lib/historyReady'
 import { IMAGE_FETCH_CORS_HINT } from '../lib/imageApiShared'
@@ -604,7 +606,11 @@ export async function loadTaskInputs(
     if (!dataUrl) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
     inputDataUrls.push(dataUrl)
   }
-  if (!task.maskImageId) return { inputDataUrls }
+  if (!task.maskImageId && !task.maskTargetImageId) return { inputDataUrls }
+  if (!task.maskImageId || !task.inputImageIds.length ||
+      (task.maskTargetImageId && !task.inputImageIds.includes(task.maskTargetImageId))) {
+    throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
+  }
   const maskDataUrl = await ensureImageCached(task.maskImageId)
   if (!maskDataUrl) throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   return { inputDataUrls, maskDataUrl }
@@ -668,6 +674,9 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
               ? revisedPromptByImage
               : undefined,
           ...generationPatch(latest, 'succeed'),
+          deliveryPending: undefined,
+          error: null,
+          errorCode: undefined,
           finishedAt: Date.now(),
           elapsed: Date.now() - job.createdAt,
           customRecoverable: false,
@@ -721,6 +730,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         }
         updateTaskInStore(job.taskId, {
           ...generationPatch(latestTask, event),
+          deliveryPending: latestTask.bffRequestId && failure.deliveryFailed ? true : undefined,
           error: errorMessage,
           errorCode: failure.code,
           ...getRawErrorPayload(failure.error),
@@ -856,6 +866,27 @@ const pendingCatalogResumeIds = new Set<string>()
 /** 正在提交或正在恢复的任务。同一 taskId 不再开第二条提交或第二条轮询。 */
 const activeGenerationTaskIds = new Set<string>()
 
+/** 交付重试复用原任务。过期的点击、连续点击、已经删除的记录都不能落入重新提交。 */
+export async function retryImageDelivery(task: TaskRecord): Promise<void> {
+  const current = useStore.getState().tasks.find((row) => row.id === task.id)
+  if (
+    !current?.deliveryPending ||
+    current.status !== 'error' ||
+    !current.bffRequestId ||
+    current.bffRequestId !== task.bffRequestId ||
+    activeGenerationTaskIds.has(task.id)
+  ) return
+  const pending = {
+    ...current,
+    ...generationPatch(current, 'retry'),
+    error: null,
+    finishedAt: null,
+    elapsed: null,
+  }
+  updateTaskInStore(task.id, pending)
+  await resumeStoredTask(pending)
+}
+
 function releaseGenerationTask(taskId: string): void {
   activeGenerationTaskIds.delete(taskId)
   pendingCatalogResumeIds.delete(taskId)
@@ -876,7 +907,8 @@ function resumePendingCatalogTasks(): void {
 /** 启动恢复：先记下当时的任务，再等清单。失败不把任务标错，清单到达后只续这一批。 */
 async function resumePlatformTasksAfterCatalog(): Promise<void> {
   for (const task of useStore.getState().tasks) {
-    if (isResumablePlatformTask(task)) pendingCatalogResumeIds.add(task.id)
+    if (task.deliveryPending && task.bffRequestId) void resumeStoredTask(task)
+    else if (isResumablePlatformTask(task)) pendingCatalogResumeIds.add(task.id)
   }
   if (pendingCatalogResumeIds.size === 0) return
   if (!channelsSettled()) await ensureChannelsLoaded()
@@ -895,7 +927,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     return
   }
   // 清单还没到时先留在待恢复集合里。Gemini 档案这时会被暂时看成 openai。
-  if (!channelsSettled()) return
+  if (!channelsSettled() && !task.deliveryPending) return
   if (activeGenerationTaskIds.has(task.id)) return
   activeGenerationTaskIds.add(task.id)
   try {
@@ -905,7 +937,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     }
     const { settings } = useStore.getState()
     const taskProfile = getTaskApiProfile(settings, task)
-    if (!taskProfile && task.apiProfileId) {
+    if (!taskProfile && task.apiProfileId && !task.deliveryPending) {
       updateTaskInStore(task.id, {
         ...generationPatch(task, 'fail'),
         error: i18next.t('task.profileMissing', { ns: 'store' }),
@@ -931,6 +963,11 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
       stored: Promise.resolve(),
     }
 
+    if (task.deliveryPending && task.bffRequestId) {
+      const requestId = task.bffRequestId
+      await superviseGeneration(job, report, () => reloadQueueImages(requestId))
+      return
+    }
     if (task.bffRequestId) {
       await resumeGeneration(
         {
