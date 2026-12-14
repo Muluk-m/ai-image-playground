@@ -4,6 +4,7 @@ import {
   createBuiltinEdgeProfile,
   normalizeSettings,
 } from '../lib/apiProfiles'
+import { accountScope } from '../lib/authScope'
 import { getProfileModels } from '../lib/channels/profileSelectors'
 import { getPublicChannels } from '../lib/channels/publicChannels'
 import type { ClientProfile } from '../lib/channels/types'
@@ -192,24 +193,18 @@ export function isModelAvailableForProfile(
   )
 }
 
-export async function localizeRefs(
-  refs: readonly string[],
-  source: 'generated' | 'upload',
-): Promise<string[]> {
-  const localized = await Promise.all(refs.map((ref) => localizeRef(ref, source)))
-  return localized.filter((id): id is string => id !== null)
-}
-
 /** 已经是本机 id 的原样返回；云媒体引用下原图存本机，返回新 id。取不到图返回 null。 */
 export async function localizeRef(
   ref: string,
   source: 'generated' | 'upload' | 'mask',
 ): Promise<string | null> {
   if (!ref.startsWith('aip-media:')) return ref
+  const current = accountScope()
   try {
     // 搬回本机都是点了编辑 / 送画布 / 重试才发生的，插到背景预览之前。
     const dataUrl = await resolveMediaSource(ref, 'original', true)
     const id = await hashDataUrl(dataUrl)
+    if (!current()) return null
     await putImage({ id, dataUrl, createdAt: Date.now(), source })
     return id
   } catch {
@@ -232,17 +227,4 @@ export function builtinProfileId(provider: string, model: string): string | unde
   const created = createBuiltinEdgeProfile(channel.id, model)
   useStore.getState().setSettings({ profiles: [...settings.profiles, created] })
   return created.id
-}
-
-/**
- * 搬回本机之后输出图换了 id，所以按序号找回调用方点的那一张；本机记录原样返回它给的 id。
- */
-export function resolveOutputId(
-  original: TaskRecord,
-  local: TaskRecord,
-  imageId?: string,
-): string | undefined {
-  if (local === original) return imageId ?? original.outputImages?.[0]
-  const index = imageId ? original.outputImages.indexOf(imageId) : 0
-  return local.outputImages[index >= 0 ? index : 0]
 }

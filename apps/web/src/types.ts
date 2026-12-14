@@ -181,6 +181,8 @@ export interface TaskRecord {
   platformTask?: true
   /** BFF queue 模式的 request_id，刷新页面后用于恢复轮询 */
   bffRequestId?: string
+  /** 服务端已完成但交付未完成。重试只能读取原队列结果。 */
+  deliveryPending?: true
   /** BFF 队列报上来的阶段。新写入以 `activity` 为准，这个字段只是它的投影。 */
   queuePhase?: TaskProgressPhase
   /** `activity.phase === 'cancelled'` 的投影。 */

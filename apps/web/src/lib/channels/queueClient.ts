@@ -39,7 +39,7 @@ import { imageMimeFromBytes } from '../imageBytes'
 import { uploadMediaSource } from '../mediaUpload'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
-import { taskCancelled, taskFailure } from '../taskError'
+import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
 import type { BuiltinEdgeProfile, ProviderKind, PublicChannel } from './types'
 
 /**
@@ -288,19 +288,32 @@ async function pollAndFetch(
   // poll 拿到 completed 时 status response 已经内联了 meta（BFF 新协议）；缺失时
   // 才回退到 GET /result。少一次 RTT 是常态路径，fallback 走旧 BFF 版本。
   const inlined = await poll(base, requestId, onStatus)
-  const meta = inlined ?? (await fetchResultMeta(base, requestId))
-  if (!meta.images?.length) {
-    throw new UserFacingError(i18next.t('queue.noOutput', { ns: 'lib' }))
-  }
+  return fetchCompletedImages(
+    base,
+    requestId,
+    normalizeApiTimeout(channel.defaults.timeout),
+    inlined,
+  )
+}
 
+/** 原任务已完成。模型下架、配置变化都不影响按任务号取回结果。 */
+export function reloadQueueImages(requestId: string): Promise<CallApiResult> {
+  return fetchCompletedImages(bffBaseUrl(), requestId, normalizeApiTimeout(undefined))
+}
+
+async function fetchCompletedImages(
+  base: string,
+  requestId: string,
+  timeoutSeconds: number,
+  inlined?: StatusResultMeta | ResultResponse,
+): Promise<CallApiResult> {
   // 并发拉所有图片二进制，转 data URL 给上游既有存储路径用。
   // 单图慢的话仍是用户下行瓶颈，但绕开了 base64 33% 膨胀 + JSON 双重开销。
   const downloadController = new AbortController()
-  const timer = setTimeout(
-    () => downloadController.abort(),
-    normalizeApiTimeout(channel.defaults.timeout) * 1000,
-  )
+  const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
   try {
+    const meta = inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal))
+    if (!meta.images?.length) throw new UserFacingError(i18next.t('queue.noOutput', { ns: 'lib' }))
     const images = await Promise.all(
       meta.images.map((m) =>
         fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal),
@@ -317,6 +330,9 @@ async function pollAndFetch(
       ...(meta.raw_image_urls?.length ? { rawImageUrls: meta.raw_image_urls } : {}),
       ...(meta.partial_failure ? { partialFailure: meta.partial_failure } : {}),
     }
+  } catch (cause) {
+    downloadController.abort()
+    throw new ImageDeliveryError(cause)
   } finally {
     clearTimeout(timer)
   }
@@ -889,9 +905,13 @@ async function poll(
   })
 }
 
-async function fetchResultMeta(base: string, requestId: string): Promise<ResultResponse> {
+async function fetchResultMeta(
+  base: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<ResultResponse> {
   const url = `${base}/v1/queue/requests/${requestId}`
-  const res = await authenticatedBffFetch(url)
+  const res = await authenticatedBffFetch(url, { signal })
   if (!res.ok) {
     throw new UserFacingError(i18next.t('queue.resultMetaFailed', { ns: 'lib' }))
   }

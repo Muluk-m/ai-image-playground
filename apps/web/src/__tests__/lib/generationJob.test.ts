@@ -247,6 +247,37 @@ describe('受理与结算通知', () => {
     expect(overlay.accepted).toHaveBeenCalledTimes(1)
     expect(overlay.settled).toHaveBeenCalledTimes(1)
   })
+  it('多图中一张下载失败时保留队列号，余额刷新但不报成提交失败', async () => {
+    const settings = builtinSettings(channelWith(['generate']))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/submit'))
+        return Response.json({ request_id: 'rid-multi', status: 'queued' })
+      if (url.endsWith('/status'))
+        return Response.json({
+          status: 'completed',
+          result: { images: [0, 1, 2, 3].map((index) => ({ index, mime: 'image/png' })) },
+        })
+      if (!/\/image\/[0-3]$/.test(url)) throw new Error(`unexpected request: ${url}`)
+      return new Response('pixels', { status: url.endsWith('/image/2') ? 503 : 200 })
+    })
+    const { sink, failures, references, delivered } = recordingSink()
+    startGeneration(
+      {
+        settings,
+        profile: getActiveApiProfile(settings),
+        params: { ...DEFAULT_PARAMS, n: 1 },
+        variants: [{ prompt: 'test', inputImageDataUrls: [], context: 'a' }],
+      },
+      sink,
+    )
+    await vi.waitFor(() => expect(failures[0]?.deliveryFailed).toBe(true))
+    expect(references).toEqual([{ kind: 'queue', requestId: 'rid-multi' }])
+    expect(delivered).toEqual([])
+    expect(overlay.errored).not.toHaveBeenCalled()
+    expect(overlay.settled).toHaveBeenCalledTimes(1)
+  })
+
   it('任务行落盘失败：不发请求，标错并发出结算通知', async () => {
     const settings = builtinSettings(channelWith(['generate']))
     const fetchMock = vi.spyOn(globalThis, 'fetch')
