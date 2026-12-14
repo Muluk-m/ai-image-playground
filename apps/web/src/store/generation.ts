@@ -911,8 +911,10 @@ function resumePendingCatalogTasks(): void {
 /** 启动恢复：先记下当时的任务，再等清单。失败不把任务标错，清单到达后只续这一批。 */
 async function resumePlatformTasksAfterCatalog(): Promise<void> {
   for (const task of useStore.getState().tasks) {
+    // 只续刷新前正在取图的任务。历史失败仍由用户点重试，避免每次启动都下载过期结果。
+    if (!isResumablePlatformTask(task)) continue
     if (task.deliveryPending && task.bffRequestId) void resumeStoredTask(task)
-    else if (isResumablePlatformTask(task)) pendingCatalogResumeIds.add(task.id)
+    else pendingCatalogResumeIds.add(task.id)
   }
   if (pendingCatalogResumeIds.size === 0) return
   if (!channelsSettled()) await ensureChannelsLoaded()
