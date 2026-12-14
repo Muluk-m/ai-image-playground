@@ -334,7 +334,13 @@ describe('backup health never comes from container start time', () => {
   })
 })
 
-describe('单副本备份保留', () => {
+describe('备份轮转和指定版本演练', () => {
+  const filename = (date: number, hour: number) =>
+    `2026-11-${date}T${hour}-00-00Z-12345678-abcd-4def-9876-123456789abc.dump`
+  const pair = (date: number, hour: number) => {
+    const key = `app/pg/${filename(date, hour)}`
+    return [key, `${key}.sha256`]
+  }
   const backup = resolve(__dirname, '../../../../../deploy/backup/backup.sh')
 
   beforeEach(() => {
@@ -347,24 +353,28 @@ describe('单副本备份保留', () => {
       [
         'echo pg_dump >> "$CALL_LOG"',
         'while [ "$#" -gt 0 ]; do',
-        '  if [ "$1" = --file ]; then printf dump > "$2"; shift; fi',
+        '  case "$1" in --file=*) printf dump > "${1#--file=}" ;; esac',
         '  shift',
         'done',
       ].join('\n'),
     )
     fake('pg_restore', 'exit 0')
-    fake('sha256sum', 'printf "test-checksum  %s\\n" "$1"')
+    fake('sha256sum', 'test -s "$1" || exit 1; printf "test-checksum  %s\\n" "$1"')
     fake(
       'cat',
-      'if [ "$1" = /proc/sys/kernel/random/uuid ]; then echo test-uuid; else /bin/cat "$@"; fi',
+      'if [ "$1" = /proc/sys/kernel/random/uuid ]; then echo 12345678-abcd-4def-9876-123456789abc; else /bin/cat "$@"; fi',
     )
     fake('flock', 'exit "${FAKE_LOCK_STATUS:-0}"')
+    fake('date', 'if [ "$2" = +%s ]; then echo 1795000000; else echo 2026-11-20T18-00-00Z; fi')
     fake(
       'aws',
       [
         'echo "aws $*" >> "$CALL_LOG"',
         'case "$*" in',
-        '  *".[Key]"*) printf "%s\\n" "$FAKE_BACKUP_KEYS" ;;',
+        '  *".[Key]"*) printf "%s\\n" "$FAKE_BACKUP_KEYS"; exit "${LIST_STATUS:-0}" ;;',
+        '  *" s3 cp "*".dump.sha256") exit "${MARKER_STATUS:-0}" ;;',
+        '  *" s3 cp "*"/latest.dump") for out; do :; done; printf dump > "$out" ;;',
+        '  *" s3 cp "*"/checksum") for out; do :; done; printf damaged > "$out" ;;',
         '  *" list-objects-v2 "*) printf "%s" "$FAKE_BACKUP_KEYS" | tr "\\n" "\\t" ;;',
         '  *" s3 cp "*|*" s3 rm "*) ;;',
         '  *) exit 1 ;;',
@@ -373,13 +383,19 @@ describe('单副本备份保留', () => {
     )
     const script = readFileSync(backup, 'utf8')
       .replace('/usr/local/lib/pg-backup/lib.sh', lib)
+      .replaceAll('/tmp/pg-backup', join(root, 'pg-backup'))
       .split('/var/lib/pg-backup')
       .join(join(root, 'state'))
     writeFileSync(join(root, 'backup-under-test.sh'), script)
+    const drill = readFileSync(resolve(backup, '../restore-drill.sh'), 'utf8')
+      .replace('/usr/local/lib/pg-backup/lib.sh', lib)
+      .replaceAll('/tmp/pg-', join(root, 'pg-'))
+    writeFileSync(join(root, 'drill.sh'), drill)
   })
 
-  function runBackup(lockStatus = '0') {
-    const result = spawnSync('sh', [join(root, 'backup-under-test.sh')], {
+  function runBackup(options: { lockStatus?: string; missingMarker?: boolean; listStatus?: string; markerStatus?: string; drill?: string } = {}) {
+    const args = options.drill ? [join(root, 'drill.sh'), options.drill] : [join(root, 'backup-under-test.sh')]
+    const result = spawnSync('sh', args, {
       encoding: 'utf8',
       timeout: 10000,
       env: {
@@ -391,12 +407,19 @@ describe('单副本备份保留', () => {
         S3_KEY_PREFIX: 'app/',
         S3_ACCESS_KEY_ID: 'id',
         S3_SECRET_ACCESS_KEY: 'secret',
-        FAKE_LOCK_STATUS: lockStatus,
+        FAKE_LOCK_STATUS: options.lockStatus,
+        LIST_STATUS: options.listStatus,
+        MARKER_STATUS: options.markerStatus,
         FAKE_BACKUP_KEYS: [
-          'app/pg/old.dump',
-          'app/pg/old.dump.sha256',
-          'app/pg/incomplete.dump',
+          ...pair(20, 16),
+          ...pair(20, 17),
+          ...pair(20, 18).slice(0, options.missingMarker ? 1 : 2),
+          ...Array.from({length: 8}, (_, i) => pair(12 + i, 23)).flat(),
+          ...pair(19, 11),
+          `app/pg/${filename(19, 23).replace('12345678', '99999999')}`,
           'app/pg/drill/latest.json',
+          'app/pg/manual.dump',
+          `app/pg/drill/${filename(10, 18)}`,
         ].join('\n'),
       },
     })
@@ -407,13 +430,16 @@ describe('单副本备份保留', () => {
     }
   }
 
-  it('新备份完成后删除旧 dump 和 checksum，但保留恢复演练结果', () => {
+  it('保留最新两组与前七个备份日末份，半份不占名额，按标记在前的顺序清理', () => {
     const run = runBackup()
     expect(run.status, run.output).toBe(0)
-    expect(run.log).toContain('s3 rm s3://bucket/app/pg/old.dump')
-    expect(run.log).toContain('s3 rm s3://bucket/app/pg/old.dump.sha256')
-    expect(run.log).toContain('s3 rm s3://bucket/app/pg/incomplete.dump')
-    expect(run.log).not.toContain('drill/latest.json')
+    const removed = run.log.split('\n').filter(line => line.includes(' s3 rm ')).map(line => line.split('s3://bucket/')[1]?.split(' ')[0])
+    expect(removed).toEqual([
+      ...pair(20, 16).reverse(),
+      `app/pg/${filename(19, 23).replace('12345678', '99999999')}`,
+      ...pair(19, 11).reverse(),
+      ...pair(12, 23).reverse(),
+    ])
     const lines = run.log.trim().split('\n')
     const checksumUpload = lines.findIndex(
       (line) => line.includes(' s3 cp ') && line.endsWith('.dump.sha256'),
@@ -423,8 +449,30 @@ describe('单副本备份保留', () => {
     expect(firstDelete).toBeGreaterThan(checksumUpload)
   })
 
+  it.each([{ missingMarker: true }, { listStatus: '1' }, { markerStatus: '1' }])('上传或列举不完整就不清理 %j', (options) => {
+    const run = runBackup(options)
+    expect(run.status).not.toBe(0)
+    expect(run.log).not.toContain(' s3 rm ')
+    expect(existsSync(join(root, 'state/last-success'))).toBe(false)
+  })
+
+  it('指定历史备份仅下载选中版本，校验失败不恢复、不覆盖定时演练结果', () => {
+    const run = runBackup({drill: filename(19, 23)})
+    expect(run.status).toBe(1)
+    expect(run.output).toContain('dump checksum mismatch')
+    expect(run.log).toContain(`s3://bucket/app/pg/${filename(19, 23)}.sha256`)
+    expect(run.log).not.toContain('latest.json')
+    expect(run.log).not.toContain('list-objects')
+  })
+
+  it('拒绝带路径的演练目标', () => {
+    const run = runBackup({drill: `../${filename(19, 23)}`})
+    expect(run.status).toBe(2)
+    expect(run.log).toBe('')
+  })
+
   it('启动补跑与 cron 重叠时，后到的备份直接退出，不互相删除', () => {
-    const run = runBackup('1')
+    const run = runBackup({lockStatus: '1'})
     expect(run.status, run.output).toBe(0)
     expect(run.output).toContain('another backup is already running')
     expect(run.log).not.toContain('pg_dump')
