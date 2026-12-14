@@ -2684,25 +2684,35 @@ describe('submitPrepared 显式参数提交接缝', () => {
       options.onQueueSubmitted?.('rid-delivered')
       return { images: ['data:image/png;base64,AAAA'] }
     })
-    const store = vi.spyOn(database, 'storeImage').mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'))
+    const store = vi
+      .spyOn(database, 'storeImage')
+      .mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'))
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = input instanceof Request ? input.url : String(input)
-      if (url.endsWith('/rid-delivered')) return Response.json({
-        status: 'completed', images: [{ index: 0, mime: 'image/png' }],
-      })
-      if (url.endsWith('/rid-delivered/image/0')) return new Response('pixels', {headers: {'content-type': 'image/png'}})
+      if (url.endsWith('/rid-delivered'))
+        return Response.json({
+          status: 'completed',
+          images: [{ index: 0, mime: 'image/png' }],
+        })
+      if (url.endsWith('/rid-delivered/image/0'))
+        return new Response('pixels', { headers: { 'content-type': 'image/png' } })
       throw new Error('unexpected request')
     })
     try {
       useStore.setState({ prompt: '保存失败后恢复' })
       await submitTask()
-      await waitUntil(() => useStore.getState().tasks[0]?.deliveryPending, 'missing delivery failure')
+      await waitUntil(
+        () => useStore.getState().tasks[0]?.deliveryPending,
+        'missing delivery failure',
+      )
       const original = useStore.getState().tasks[0]!
       expect(original.error).toContain('存储空间不足')
       getPrivateSubmissionGuard.mockClear()
       setChannels([])
       await Promise.all([retryTask(original), retryTask(original)])
-      expect(useStore.getState().tasks).toMatchObject([{ id: original.id, status: 'done', error: null }])
+      expect(useStore.getState().tasks).toMatchObject([
+        { id: original.id, status: 'done', error: null },
+      ])
       expect(useStore.getState().tasks[0]?.outputImages).toHaveLength(1)
       expect(fetch).toHaveBeenCalledTimes(2)
       expect(callImageApi).toHaveBeenCalledTimes(1)
@@ -2714,30 +2724,48 @@ describe('submitPrepared 显式参数提交接缝', () => {
   })
 
   it.each(['input', 'mask'])('云端重试缺失 %s，保留原卡且不提交', async (missing) => {
-    const source = task({ id: 'remote-retry', status: 'error', remoteOnly: true,
+    const source = task({
+      id: 'remote-retry',
+      status: 'error',
+      remoteOnly: true,
       inputImageIds: [imageA.id, missing === 'input' ? 'aip-media:missing' : imageA.id, imageA.id],
       maskImageId: missing === 'mask' ? 'aip-media:missing' : null,
     })
     readRemoteGeneration.mockResolvedValueOnce(null)
-    const resolve = vi.spyOn(cloudMedia, 'resolveMediaSource').mockRejectedValueOnce(new Error('offline'))
+    const resolve = vi
+      .spyOn(cloudMedia, 'resolveMediaSource')
+      .mockRejectedValueOnce(new Error('offline'))
     try {
       await retryTask(source)
       expect(callImageApi).not.toHaveBeenCalled()
       expect(useStore.getState().tasks).toEqual([])
-      expect(useStore.getState().showToast).toHaveBeenCalledWith(expect.stringContaining(missing === 'mask' ? '遮罩' : '输入图片'), 'error')
+      expect(useStore.getState().showToast).toHaveBeenCalledWith(
+        expect.stringContaining(missing === 'mask' ? '遮罩' : '输入图片'),
+        'error',
+      )
     } finally {
       resolve.mockRestore()
     }
   })
 
   it.each(['input', 'mask'])('复用本机记录缺失 %s 时不动正在编辑的草稿', async (missing) => {
-    const draft = { targetImageId: imageA.id, maskDataUrl: 'data:image/png;base64,active', updatedAt: 1 }
+    const draft = {
+      targetImageId: imageA.id,
+      maskDataUrl: 'data:image/png;base64,active',
+      updatedAt: 1,
+    }
     useStore.setState({ prompt: '正在写', inputImages: [imageA], maskDraft: draft })
-    await reuseConfig(task({
-      inputImageIds: missing === 'input' ? [imageA.id, 'missing-input'] : [imageA.id],
-      maskImageId: missing === 'mask' ? 'missing-mask' : null,
-    }))
-    expect(useStore.getState()).toMatchObject({ prompt: '正在写', inputImages: [imageA], maskDraft: draft })
+    await reuseConfig(
+      task({
+        inputImageIds: missing === 'input' ? [imageA.id, 'missing-input'] : [imageA.id],
+        maskImageId: missing === 'mask' ? 'missing-mask' : null,
+      }),
+    )
+    expect(useStore.getState()).toMatchObject({
+      prompt: '正在写',
+      inputImages: [imageA],
+      maskDraft: draft,
+    })
     expect(useStore.getState().showToast).toHaveBeenCalledWith(expect.any(String), 'error')
   })
 

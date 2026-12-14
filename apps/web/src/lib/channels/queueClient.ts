@@ -288,7 +288,12 @@ async function pollAndFetch(
   // poll 拿到 completed 时 status response 已经内联了 meta（BFF 新协议）；缺失时
   // 才回退到 GET /result。少一次 RTT 是常态路径，fallback 走旧 BFF 版本。
   const inlined = await poll(base, requestId, onStatus)
-  return fetchCompletedImages(base, requestId, normalizeApiTimeout(channel.defaults.timeout), inlined)
+  return fetchCompletedImages(
+    base,
+    requestId,
+    normalizeApiTimeout(channel.defaults.timeout),
+    inlined,
+  )
 }
 
 /** 原任务已完成。模型下架、配置变化都不影响按任务号取回结果。 */

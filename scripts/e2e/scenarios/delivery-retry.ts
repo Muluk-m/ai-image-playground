@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { generateButton, requestsFor, resultImages, type Scenario, typePrompt, uniquePrompt } from '../kit.ts'
+import {
+  generateButton,
+  requestsFor,
+  resultImages,
+  type Scenario,
+  typePrompt,
+  uniquePrompt,
+} from '../kit.ts'
 
 interface QueueRequest {
   method(): string
@@ -30,7 +37,10 @@ export const deliveryRetry: Scenario = {
     })
     await typePrompt(page, prompt)
     await generateButton(page).click()
-    await page.getByRole('button', { name: '重试任务', exact: true }).last().click({ timeout: 60_000 })
+    await page
+      .getByRole('button', { name: '重试任务', exact: true })
+      .last()
+      .click({ timeout: 60_000 })
     await resultImages(page).first().waitFor({ state: 'visible', timeout: 30_000 })
     await mock.settle()
     assert.equal(downloads.length, 2)

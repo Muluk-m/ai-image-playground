@@ -173,11 +173,18 @@ describe('失败占位框的重试', () => {
 
   it('已完成的任务取图又失败时继续保留原框和队列号，不发新的生成请求', async () => {
     const editor = new CanvasEditor(new CanvasDoc())
-    const id = editor.createPlaceholder({ x: 0, y: 0, w: 360, h: 360 }, {
-      ...placeholder.meta, deliveryPending: true, bffRequestId: 'rid-original',
-    })
-    editor.updatePlaceholder(id, {status: 'error', meta: {activity: {phase: 'failed'}}})
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }))
+    const id = editor.createPlaceholder(
+      { x: 0, y: 0, w: 360, h: 360 },
+      {
+        ...placeholder.meta,
+        deliveryPending: true,
+        bffRequestId: 'rid-original',
+      },
+    )
+    editor.updatePlaceholder(id, { status: 'error', meta: { activity: { phase: 'failed' } } })
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 503 }))
     const failed = editor.getPlaceholder(id)!
     retryCanvasTask(editor, failed)
     retryCanvasTask(editor, failed)

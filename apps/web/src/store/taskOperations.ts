@@ -92,21 +92,29 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
     : (task.outputPositions ?? task.outputImages.map((_, index) => index))
   const inputs = detail ? detail.inputs.map((image) => mediaRef(image.mediaId)) : task.inputImageIds
   const mask = detail?.mask ? mediaRef(detail.mask.mediaId) : (task.maskImageId ?? null)
-  if (inputs.length < task.inputImageIds.length || inputs.some((ref, i) =>
-    task.inputImageIds[i]?.startsWith('aip-media:') && task.inputImageIds[i] !== ref,
-  )) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
-  if (mask && !inputs.length) throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
+  if (
+    inputs.length < task.inputImageIds.length ||
+    inputs.some(
+      (ref, i) => task.inputImageIds[i]?.startsWith('aip-media:') && task.inputImageIds[i] !== ref,
+    )
+  )
+    throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
+  if (mask && !inputs.length)
+    throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   const [localizedOutputs, inputImageIds, maskImageId] = await Promise.all([
     Promise.all(outputs.map((ref) => localizeRef(ref, 'generated'))),
-    Promise.all(inputs.map(async (ref) => {
-      const id = await localizeRef(ref, 'upload')
-      if (!id) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
-      return id
-    })),
+    Promise.all(
+      inputs.map(async (ref) => {
+        const id = await localizeRef(ref, 'upload')
+        if (!id) throw new UserFacingError(i18next.t('task.inputImageMissing', { ns: 'store' }))
+        return id
+      }),
+    ),
     mask ? localizeRef(mask, 'mask') : Promise.resolve(null),
   ])
   if (!current()) throw new Error('account_changed')
-  if (mask && !maskImageId) throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
+  if (mask && !maskImageId)
+    throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   // 取不到的那张丢掉时，位置号跟着丢，剩下的每张仍对得上平台原位置。
   const kept = localizedOutputs.flatMap((id, i) =>
     id === null ? [] : [{ id, position: positions[i] ?? i }],
@@ -291,7 +299,10 @@ export async function reuseConfig(task: TaskRecord) {
         if (!current()) return
         if (!detail) throw new Error('generation_unavailable')
         source = cloudReuseSourceFromGeneration(detail)
-        if (source.inputs.length < task.inputImageIds.length || (task.maskImageId && !source.mask)) {
+        if (
+          source.inputs.length < task.inputImageIds.length ||
+          (task.maskImageId && !source.mask)
+        ) {
           throw new Error('input_unavailable')
         }
       }
@@ -318,7 +329,10 @@ async function reuseLocalConfig(task: TaskRecord) {
   // 参考图与遮罩全部就绪再替换草稿，读取中途失败不能覆盖用户正写的内容。
   const inputs = await readHistoryInputs(task)
   if (!inputs) return
-  const imgs = task.inputImageIds.map((id, index) => ({ id, dataUrl: inputs.inputDataUrls[index]! }))
+  const imgs = task.inputImageIds.map((id, index) => ({
+    id,
+    dataUrl: inputs.inputDataUrls[index]!,
+  }))
   if (isVideoTask(task) && task.video && task.apiModel) {
     if (!isHomeDirectVideoCompatible(task.video, task.inputImageIds.length)) {
       showToast(i18next.t('reject.modeUnsupported', { ns: 'video' }), 'error')

@@ -607,8 +607,11 @@ export async function loadTaskInputs(
     inputDataUrls.push(dataUrl)
   }
   if (!task.maskImageId && !task.maskTargetImageId) return { inputDataUrls }
-  if (!task.maskImageId || !task.inputImageIds.length ||
-      (task.maskTargetImageId && !task.inputImageIds.includes(task.maskTargetImageId))) {
+  if (
+    !task.maskImageId ||
+    !task.inputImageIds.length ||
+    (task.maskTargetImageId && !task.inputImageIds.includes(task.maskTargetImageId))
+  ) {
     throw new UserFacingError(i18next.t('task.maskImageMissing', { ns: 'store' }))
   }
   const maskDataUrl = await ensureImageCached(task.maskImageId)
@@ -875,7 +878,8 @@ export async function retryImageDelivery(task: TaskRecord): Promise<void> {
     !current.bffRequestId ||
     current.bffRequestId !== task.bffRequestId ||
     activeGenerationTaskIds.has(task.id)
-  ) return
+  )
+    return
   const pending = {
     ...current,
     ...generationPatch(current, 'retry'),

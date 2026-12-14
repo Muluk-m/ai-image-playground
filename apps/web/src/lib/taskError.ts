@@ -21,8 +21,11 @@ export function taskFailure(message: string, errorType?: TaskErrorType): Error {
 
 /** 已看到服务端 completed。此后的错误只允许取回原结果。 */
 export class ImageDeliveryError extends UserFacingError {
+  readonly cause: unknown
+
   constructor(cause: unknown) {
-    super(i18next.t('queue.imageFetchFailed', { ns: 'lib' }), { cause })
+    super(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
+    this.cause = cause
   }
 }
 
