@@ -198,6 +198,7 @@ export function LoginDialog({
   const [showPassword, setShowPassword] = useState(false)
   const [pending, setPending] = useState(false)
   const [errorKey, setErrorKey] = useState<LoginErrorKey | null>(null)
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState<number | null>(null)
   const [view, setView] = useState<'login' | 'registration' | 'recovery'>('login')
   const [recoverySent, setRecoverySent] = useState(false)
   const [resetToken, setResetToken] = useState<string | null>(null)
@@ -215,13 +216,23 @@ export function LoginDialog({
     }
   }, [view])
   const providers = options?.providers ?? []
+  const retryWait =
+    errorKey === 'recovery.rate_limited' && retryAfterSeconds !== null
+      ? retryAfterSeconds < 60
+        ? { key: 'recovery.rate_limited_wait_seconds', count: retryAfterSeconds }
+        : { key: 'recovery.rate_limited_wait_minutes', count: Math.ceil(retryAfterSeconds / 60) }
+      : null
   const error = errorKey
-    ? errorKey.startsWith('recovery.') || errorKey.startsWith('validation.')
-      ? (t as unknown as (key: string, opts?: Record<string, unknown>) => string)(errorKey, {
-          min: PASSWORD_MIN_LENGTH,
-          max: PASSWORD_MAX_LENGTH,
+    ? retryWait
+      ? (t as unknown as (key: string, opts?: Record<string, unknown>) => string)(retryWait.key, {
+          count: retryWait.count,
         })
-      : (tError as unknown as (key: string) => string)(errorKey)
+      : errorKey.startsWith('recovery.') || errorKey.startsWith('validation.')
+        ? (t as unknown as (key: string, opts?: Record<string, unknown>) => string)(errorKey, {
+            min: PASSWORD_MIN_LENGTH,
+            max: PASSWORD_MAX_LENGTH,
+          })
+        : (tError as unknown as (key: string) => string)(errorKey)
     : null
 
   useEffect(() => {
@@ -301,6 +312,7 @@ export function LoginDialog({
       }
       setPending(true)
       setErrorKey(null)
+      setRetryAfterSeconds(null)
       try {
         await confirmPasswordReset(resetToken, newPassword)
         setResetComplete(true)
@@ -309,6 +321,7 @@ export function LoginDialog({
         setConfirmNewPassword('')
         window.history.replaceState(null, '', window.location.pathname)
       } catch (err) {
+        setRetryAfterSeconds(err instanceof AuthRequestError ? err.retryAfterSeconds : null)
         setErrorKey(recoveryErrorKey(err))
       } finally {
         setPending(false)
@@ -318,10 +331,12 @@ export function LoginDialog({
     if (!username.trim() || pending) return
     setPending(true)
     setErrorKey(null)
+    setRetryAfterSeconds(null)
     try {
       await requestPasswordReset(username)
       setRecoverySent(true)
     } catch (err) {
+      setRetryAfterSeconds(err instanceof AuthRequestError ? err.retryAfterSeconds : null)
       setErrorKey(recoveryErrorKey(err))
     } finally {
       setPending(false)

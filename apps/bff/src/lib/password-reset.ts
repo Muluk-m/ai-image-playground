@@ -8,6 +8,20 @@ const TOKEN_TTL_MS = 30 * 60_000
 const RESET_ENDPOINT = 'https://api.resend.com/emails'
 type PasswordResetEmailSender = (input: { to: string; url: string }) => Promise<void>
 
+/**
+ * 发信失败。rejected 为 true 表示 Resend 明确返回了非 2xx，邮件确定没有发出；
+ * 超时、连接中断等情况为 false，Resend 可能已经收下并投递，不能当作没发。
+ */
+export class PasswordResetDeliveryError extends Error {
+  constructor(
+    readonly rejected: boolean,
+    options?: { cause?: unknown },
+  ) {
+    super('password_reset_email_failed', options)
+    this.name = 'PasswordResetDeliveryError'
+  }
+}
+
 async function sendWithResend({ to, url }: { to: string; url: string }): Promise<void> {
   const response = await fetch(RESET_ENDPOINT, {
     method: 'POST',
@@ -24,7 +38,11 @@ async function sendWithResend({ to, url }: { to: string; url: string }): Promise
     }),
     signal: AbortSignal.timeout(10_000),
   })
-  if (!response.ok) throw new Error(`Resend email request failed with status ${response.status}`)
+  if (!response.ok) {
+    throw new PasswordResetDeliveryError(true, {
+      cause: new Error(`Resend email request failed with status ${response.status}`),
+    })
+  }
 }
 
 let emailSender: PasswordResetEmailSender = sendWithResend
@@ -86,11 +104,13 @@ export async function requestPasswordReset(email: string): Promise<void> {
   if (!user) return
   try {
     await emailSender({ to: user.email, url: resetUrl(token) })
-  } catch {
+  } catch (error) {
     await db
       .delete(schema.password_reset_tokens)
       .where(eq(schema.password_reset_tokens.token_hash, hashToken(token)))
-    throw new Error('password_reset_email_failed')
+    // 保留原始原因（Resend 状态码、超时等），路由层记日志时才能看出为什么没发出去。
+    if (error instanceof PasswordResetDeliveryError) throw error
+    throw new PasswordResetDeliveryError(false, { cause: error })
   }
 }
 
