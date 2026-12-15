@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, gt, isNotNull, lt } from 'drizzle-orm'
+import { and, eq, gt, lt } from 'drizzle-orm'
 import { config } from '../config'
 import { db, schema } from '../db/client'
 import { revokeAllWebSessions } from './user-session'
@@ -69,7 +69,10 @@ function resetUrl(token: string): string {
   return url.toString()
 }
 
-/** Always returns success to avoid exposing whether an email is registered. */
+/**
+ * Always returns success to avoid exposing whether an email is registered.
+ * 邮箱未验证（email_verified_at 为空）的老账号也允许找回：能收到重置邮件本身就证明拥有该邮箱。
+ */
 export async function requestPasswordReset(email: string): Promise<void> {
   const normalized = email.trim().toLowerCase()
   const now = Date.now()
@@ -78,13 +81,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
     const [row] = await tx
       .select({ id: schema.users.id, email: schema.users.username })
       .from(schema.users)
-      .where(
-        and(
-          eq(schema.users.username, normalized),
-          eq(schema.users.status, 'active'),
-          isNotNull(schema.users.email_verified_at),
-        ),
-      )
+      .where(and(eq(schema.users.username, normalized), eq(schema.users.status, 'active')))
       .for('update')
       .limit(1)
     if (!row) return null
@@ -131,9 +128,20 @@ export async function resetPassword(token: string, password: string): Promise<vo
       .limit(1)
     if (!row) throw new Error('invalid_password_reset')
     const passwordHash = await Bun.password.hash(password, { algorithm: 'argon2id' })
+    const [account] = await tx
+      .select({ email_verified_at: schema.users.email_verified_at })
+      .from(schema.users)
+      .where(eq(schema.users.id, row.user_id))
+      .for('update')
+      .limit(1)
     await tx
       .update(schema.users)
-      .set({ password_hash: passwordHash, updated_at: now })
+      .set({
+        password_hash: passwordHash,
+        updated_at: now,
+        // 用户点开了发到该邮箱的重置链接，视为已验证邮箱；已验证的保留原验证时间。
+        ...(account && account.email_verified_at == null ? { email_verified_at: now } : {}),
+      })
       .where(eq(schema.users.id, row.user_id))
     await revokeAllWebSessions(tx, row.user_id, 'password_recovery')
     await tx
