@@ -77,6 +77,13 @@ const registrationLimiter = createRateLimiter({
 const verificationSourceLimiter = createWindowLimiter(60 * 60_000, 2048)
 const verificationEmailLimiter = createWindowLimiter(60 * 60_000, 2048)
 
+// 找回密码单独计数，不和注册验证码共用额度：先注册、再找回的用户不会一上来就被拦。
+// 额度沿用原来的数值：同一来源每小时 5 次、同一邮箱每小时 3 次。
+const passwordResetSourceLimiter = createWindowLimiter(60 * 60_000, 2048)
+const passwordResetEmailLimiter = createWindowLimiter(60 * 60_000, 2048)
+const PASSWORD_RESET_SOURCE_MAX = 5
+const PASSWORD_RESET_EMAIL_MAX = 3
+
 /**
  * 授权回收是尽力而为。失败只记日志，会话和 cookie 仍在 finally 里清掉，
  * 避免回收事务出错时登出请求失败、登录态还留着。
@@ -110,7 +117,7 @@ const passwordChangeLimiter = createRateLimiter({
 export const userAuthRoutes = new Elysia()
   .post(
     '/api/auth/password-reset/request',
-    async ({ body, request, server, status }) => {
+    async ({ body, request, server, set, status }) => {
       if (
         !isCapabilityEnabled('accounts:login') ||
         !isCapabilityEnabled('accounts:email-verification')
@@ -121,12 +128,27 @@ export const userAuthRoutes = new Elysia()
       const email = normalizeUsername(body.email)
       if (!isValidEmailAddress(email)) return status(400, { error: 'invalid_username' })
       const key = clientAddress(request, server?.requestIP(request)?.address ?? null)
-      if (verificationSourceLimiter.over(key, 5) || verificationEmailLimiter.over(email, 3)) {
-        return status(429, { error: 'rate_limited' })
+      // 先查两个维度，都没满才各记一次：被拒的请求不消耗另一个维度的额度。
+      const retryAfter = Math.max(
+        passwordResetSourceLimiter.retryAfter(key, PASSWORD_RESET_SOURCE_MAX),
+        passwordResetEmailLimiter.retryAfter(email, PASSWORD_RESET_EMAIL_MAX),
+      )
+      if (retryAfter > 0) {
+        set.headers['retry-after'] = String(retryAfter)
+        return status(429, { error: 'rate_limited', retry_after: retryAfter })
       }
+      passwordResetSourceLimiter.hit(key)
+      passwordResetEmailLimiter.hit(email)
       try {
         await requestPasswordReset(email)
-      } catch {
+      } catch (error) {
+        // 邮件没发出去，这次不算：退回计数，用户可以马上重试。
+        passwordResetSourceLimiter.refund(key)
+        passwordResetEmailLimiter.refund(email)
+        log.warn(
+          { err: error, event: 'auth.password_reset.delivery_failed' },
+          'password reset email delivery failed',
+        )
         return status(503, { error: 'email_delivery_failed' })
       }
       return { ok: true }

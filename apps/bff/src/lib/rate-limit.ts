@@ -87,6 +87,12 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
 export interface WindowLimiter {
   /** 记一次并回答「超了没」。`max <= 0` 关闭这一维，一律不超。 */
   over(key: string, max: number): boolean
+  /** 只读：这一维已满时返回距窗口结束的秒数（至少 1），没满返回 0。不计数。 */
+  retryAfter(key: string, max: number): number
+  /** 记一次。调用方应先用 retryAfter 确认各维度都没满。 */
+  hit(key: string): void
+  /** 退回一次计数（例如这次请求最终没办成）。窗口已滚动或条目已被淘汰时不动。 */
+  refund(key: string): void
 }
 
 /**
@@ -100,20 +106,39 @@ export function createWindowLimiter(
 ): WindowLimiter {
   const entries = new Map<string, { count: number; windowStart: number }>()
 
+  function liveEntry(key: string, now: number) {
+    const entry = entries.get(key)
+    return entry && now - entry.windowStart <= windowMs ? entry : undefined
+  }
+
+  function hit(key: string): void {
+    const now = clock()
+    const live = liveEntry(key, now) ?? { count: 0, windowStart: now }
+    live.count += 1
+    // Map 的插入顺序即 LRU：伪造 key 灌不出无界内存。
+    entries.delete(key)
+    entries.set(key, live)
+    if (entries.size > maxEntries) entries.delete(entries.keys().next().value!)
+  }
+
   return {
     over(key, max) {
       if (max <= 0) return false
-      const now = clock()
-      const entry = entries.get(key)
-      const live =
-        entry && now - entry.windowStart <= windowMs ? entry : { count: 0, windowStart: now }
-      if (live.count >= max) return true
-      live.count += 1
-      // Map 的插入顺序即 LRU：伪造 key 灌不出无界内存。
-      entries.delete(key)
-      entries.set(key, live)
-      if (entries.size > maxEntries) entries.delete(entries.keys().next().value!)
+      if ((liveEntry(key, clock())?.count ?? 0) >= max) return true
+      hit(key)
       return false
+    },
+    retryAfter(key, max) {
+      if (max <= 0) return 0
+      const now = clock()
+      const live = liveEntry(key, now)
+      if (!live || live.count < max) return 0
+      return Math.max(1, Math.ceil((live.windowStart + windowMs - now) / 1000))
+    },
+    hit,
+    refund(key) {
+      const live = liveEntry(key, clock())
+      if (live && live.count > 0) live.count -= 1
     },
   }
 }

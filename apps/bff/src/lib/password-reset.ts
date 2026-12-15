@@ -86,11 +86,12 @@ export async function requestPasswordReset(email: string): Promise<void> {
   if (!user) return
   try {
     await emailSender({ to: user.email, url: resetUrl(token) })
-  } catch {
+  } catch (error) {
     await db
       .delete(schema.password_reset_tokens)
       .where(eq(schema.password_reset_tokens.token_hash, hashToken(token)))
-    throw new Error('password_reset_email_failed')
+    // 保留原始原因（Resend 状态码、超时等），路由层记日志时才能看出为什么没发出去。
+    throw new Error('password_reset_email_failed', { cause: error })
   }
 }
 
