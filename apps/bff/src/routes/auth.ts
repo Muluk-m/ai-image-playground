@@ -15,7 +15,11 @@ import { passwordEntryAllowed, registrationEntryAllowed } from '../lib/auth-orig
 import { capabilityUnavailable, isCapabilityEnabled } from '../lib/capabilities'
 import { clientAddress } from '../lib/http'
 import { log } from '../lib/logger'
-import { requestPasswordReset, resetPassword } from '../lib/password-reset'
+import {
+  PasswordResetDeliveryError,
+  requestPasswordReset,
+  resetPassword,
+} from '../lib/password-reset'
 import { createRateLimiter, createWindowLimiter } from '../lib/rate-limit'
 import {
   issueRegistrationVerification,
@@ -142,9 +146,12 @@ export const userAuthRoutes = new Elysia()
       try {
         await requestPasswordReset(email)
       } catch (error) {
-        // 邮件没发出去，这次不算：退回计数，用户可以马上重试。
-        passwordResetSourceLimiter.refund(sourceHit)
-        passwordResetEmailLimiter.refund(emailHit)
+        // Resend 明确拒绝（非 2xx）时邮件确定没发出，退回这次计数，用户可以马上重试。
+        // 超时或连接中断时邮件可能已经发出，照常计数，避免 Resend 变慢时被反复请求、反复收信。
+        if (error instanceof PasswordResetDeliveryError && error.rejected) {
+          passwordResetSourceLimiter.refund(sourceHit)
+          passwordResetEmailLimiter.refund(emailHit)
+        }
         log.warn(
           { err: error, event: 'auth.password_reset.delivery_failed' },
           'password reset email delivery failed',

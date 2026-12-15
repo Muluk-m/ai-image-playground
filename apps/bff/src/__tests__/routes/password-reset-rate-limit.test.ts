@@ -23,7 +23,9 @@ process.env.CLIENT_IP_SOURCE = 'cf-connecting-ip'
 // The app and DB are module singletons, so test env must be installed before these imports.
 const { app } = await import('../../app')
 const { close: closeDb, db, schema } = await import('../../db/client')
-const { setPasswordResetEmailSenderForTesting } = await import('../../lib/password-reset')
+const { PasswordResetDeliveryError, setPasswordResetEmailSenderForTesting } = await import(
+  '../../lib/password-reset'
+)
 const { setRegistrationEmailSenderForTesting } = await import('../../lib/registration-verification')
 const { createUser } = await import('../../lib/user-admin')
 
@@ -123,12 +125,12 @@ describe('password reset request rate limit', () => {
     expect((await reset('other-c@example.com', ip)).status).toBe(429)
   })
 
-  it('refunds the count when delivery fails', async () => {
-    const email = 'delivery-fails@example.com'
+  it('refunds the count when Resend explicitly rejects the email', async () => {
+    const email = 'delivery-rejected@example.com'
     await verifiedUser(email)
     const ip = '10.94.0.1'
     setPasswordResetEmailSenderForTesting(async () => {
-      throw new Error('provider unavailable')
+      throw new PasswordResetDeliveryError(true)
     })
     for (let i = 0; i < 4; i++) {
       const failed = await reset(email, ip)
@@ -142,6 +144,19 @@ describe('password reset request rate limit', () => {
     for (let i = 0; i < 3; i++) expect((await reset(email, ip)).status).toBe(200)
     expect(sent).toHaveLength(3)
     expect((await reset(email, ip)).status).toBe(429)
+  })
+
+  it('keeps counting when delivery times out or fails without a response', async () => {
+    const email = 'delivery-timeout@example.com'
+    await verifiedUser(email)
+    const ip = '10.96.0.1'
+    setPasswordResetEmailSenderForTesting(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    for (let i = 0; i < 3; i++) expect((await reset(email, ip)).status).toBe(503)
+    // 超时的 3 次照常计数，第 4 次被邮箱额度拦住，不会无限重试。
+    const blocked = await reset(email, ip)
+    expect(blocked.status).toBe(429)
   })
 
   it('returns success without sending when the account is missing or unverified', async () => {
