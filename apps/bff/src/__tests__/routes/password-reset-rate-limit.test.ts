@@ -159,7 +159,7 @@ describe('password reset request rate limit', () => {
     expect(blocked.status).toBe(429)
   })
 
-  it('returns success without sending when the account is missing or unverified', async () => {
+  it('sends to an active unverified account, and stays silent for missing or disabled ones', async () => {
     const sent: string[] = []
     setPasswordResetEmailSenderForTesting(async ({ to }) => {
       sent.push(to)
@@ -167,6 +167,90 @@ describe('password reset request rate limit', () => {
     expect((await reset('nobody@example.com', '10.95.0.1')).status).toBe(200)
     await createUser('unverified@example.com', 'correct horse battery staple')
     expect((await reset('unverified@example.com', '10.95.0.2')).status).toBe(200)
-    expect(sent).toEqual([])
+    await createUser('disabled-unverified@example.com', 'correct horse battery staple')
+    await db
+      .update(schema.users)
+      .set({ status: 'disabled' })
+      .where(eq(schema.users.username, 'disabled-unverified@example.com'))
+    expect((await reset('disabled-unverified@example.com', '10.95.0.3')).status).toBe(200)
+    expect(sent).toEqual(['unverified@example.com'])
+  })
+})
+
+async function requestToken(email: string, ip: string): Promise<string> {
+  let url = ''
+  setPasswordResetEmailSenderForTesting(async (input) => {
+    url = input.url
+  })
+  expect((await reset(email, ip)).status).toBe(200)
+  const token = new URL(url).searchParams.get('reset_token')
+  if (!token) throw new Error('reset email was not sent')
+  return token
+}
+
+async function userRow(email: string) {
+  const [row] = await db
+    .select({
+      password_hash: schema.users.password_hash,
+      email_verified_at: schema.users.email_verified_at,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.username, email))
+  if (!row) throw new Error('user missing')
+  return row
+}
+
+describe('password reset confirm and email verification', () => {
+  it('marks an unverified account as verified after a successful reset', async () => {
+    const email = 'confirm-unverified@example.com'
+    await createUser(email, 'correct horse battery staple')
+    expect((await userRow(email)).email_verified_at).toBeNull()
+    const before = (await userRow(email)).password_hash
+    const token = await requestToken(email, '10.97.0.1')
+    const started = Date.now()
+    const confirmed = await post(
+      '/api/auth/password-reset/confirm',
+      { token, password: 'another correct horse' },
+      '10.97.0.1',
+    )
+    expect(confirmed.status).toBe(200)
+    const after = await userRow(email)
+    expect(after.password_hash).not.toBe(before)
+    expect(after.email_verified_at).not.toBeNull()
+    expect(after.email_verified_at ?? 0).toBeGreaterThanOrEqual(started - 1000)
+    // 令牌一次性：再用同一个令牌失败，验证时间不变。
+    const reuse = await post(
+      '/api/auth/password-reset/confirm',
+      { token, password: 'yet another horse' },
+      '10.97.0.1',
+    )
+    expect(reuse.status).toBe(400)
+  })
+
+  it('keeps the original verification time for an already verified account', async () => {
+    const email = 'confirm-verified@example.com'
+    await verifiedUser(email)
+    const original = (await userRow(email)).email_verified_at
+    expect(original).not.toBeNull()
+    const token = await requestToken(email, '10.98.0.1')
+    const confirmed = await post(
+      '/api/auth/password-reset/confirm',
+      { token, password: 'another correct horse' },
+      '10.98.0.1',
+    )
+    expect(confirmed.status).toBe(200)
+    expect((await userRow(email)).email_verified_at).toBe(original)
+  })
+
+  it('does not mark an account verified when the reset token is invalid', async () => {
+    const email = 'confirm-invalid@example.com'
+    await createUser(email, 'correct horse battery staple')
+    const failed = await post(
+      '/api/auth/password-reset/confirm',
+      { token: 'not-a-real-token', password: 'another correct horse' },
+      '10.99.0.1',
+    )
+    expect(failed.status).toBe(400)
+    expect((await userRow(email)).email_verified_at).toBeNull()
   })
 })
