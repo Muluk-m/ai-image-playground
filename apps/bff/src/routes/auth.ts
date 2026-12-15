@@ -137,14 +137,14 @@ export const userAuthRoutes = new Elysia()
         set.headers['retry-after'] = String(retryAfter)
         return status(429, { error: 'rate_limited', retry_after: retryAfter })
       }
-      passwordResetSourceLimiter.hit(key)
-      passwordResetEmailLimiter.hit(email)
+      const sourceHit = passwordResetSourceLimiter.hit(key)
+      const emailHit = passwordResetEmailLimiter.hit(email)
       try {
         await requestPasswordReset(email)
       } catch (error) {
         // 邮件没发出去，这次不算：退回计数，用户可以马上重试。
-        passwordResetSourceLimiter.refund(key)
-        passwordResetEmailLimiter.refund(email)
+        passwordResetSourceLimiter.refund(sourceHit)
+        passwordResetEmailLimiter.refund(emailHit)
         log.warn(
           { err: error, event: 'auth.password_reset.delivery_failed' },
           'password reset email delivery failed',
