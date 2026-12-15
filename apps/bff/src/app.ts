@@ -286,7 +286,7 @@ export const app = new Elysia()
     cors({
       origin: corsOrigin,
       credentials: true,
-      exposeHeaders: [REQUEST_ID_HEADER, TRACE_ID_HEADER],
+      exposeHeaders: [REQUEST_ID_HEADER, TRACE_ID_HEADER, 'Retry-After'],
     }),
   )
   // `ok` is what the healthchecks and rollout read; `version` lets the deploy workflow confirm the

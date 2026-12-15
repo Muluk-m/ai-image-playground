@@ -84,9 +84,24 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
   }
 }
 
+/** hit 返回的凭据，绑定当时的 key 和条目对象。 */
+export interface WindowHit {
+  readonly key: string
+  readonly entry: object
+}
+
 export interface WindowLimiter {
   /** 记一次并回答「超了没」。`max <= 0` 关闭这一维，一律不超。 */
   over(key: string, max: number): boolean
+  /** 只读：这一维已满时返回距窗口结束的秒数（至少 1），没满返回 0。不计数。 */
+  retryAfter(key: string, max: number): number
+  /** 记一次并返回凭据。调用方应先用 retryAfter 确认各维度都没满。 */
+  hit(key: string): WindowHit
+  /**
+   * 退回凭据对应的那一次计数（例如这次请求最终没办成）。只在凭据所属的条目仍是当前条目、
+   * 且窗口未滚动时生效：窗口滚动或条目被淘汰后重建，都不能减掉后来请求的计数。
+   */
+  refund(receipt: WindowHit): void
 }
 
 /**
@@ -100,20 +115,40 @@ export function createWindowLimiter(
 ): WindowLimiter {
   const entries = new Map<string, { count: number; windowStart: number }>()
 
+  function liveEntry(key: string, now: number) {
+    const entry = entries.get(key)
+    return entry && now - entry.windowStart <= windowMs ? entry : undefined
+  }
+
+  function hit(key: string): WindowHit {
+    const now = clock()
+    const live = liveEntry(key, now) ?? { count: 0, windowStart: now }
+    live.count += 1
+    // Map 的插入顺序即 LRU：伪造 key 灌不出无界内存。
+    entries.delete(key)
+    entries.set(key, live)
+    if (entries.size > maxEntries) entries.delete(entries.keys().next().value!)
+    return { key, entry: live }
+  }
+
   return {
     over(key, max) {
       if (max <= 0) return false
-      const now = clock()
-      const entry = entries.get(key)
-      const live =
-        entry && now - entry.windowStart <= windowMs ? entry : { count: 0, windowStart: now }
-      if (live.count >= max) return true
-      live.count += 1
-      // Map 的插入顺序即 LRU：伪造 key 灌不出无界内存。
-      entries.delete(key)
-      entries.set(key, live)
-      if (entries.size > maxEntries) entries.delete(entries.keys().next().value!)
+      if ((liveEntry(key, clock())?.count ?? 0) >= max) return true
+      hit(key)
       return false
+    },
+    retryAfter(key, max) {
+      if (max <= 0) return 0
+      const now = clock()
+      const live = liveEntry(key, now)
+      if (!live || live.count < max) return 0
+      return Math.max(1, Math.ceil((live.windowStart + windowMs - now) / 1000))
+    },
+    hit,
+    refund(receipt) {
+      const live = liveEntry(receipt.key, clock())
+      if (live && live === receipt.entry && live.count > 0) live.count -= 1
     },
   }
 }

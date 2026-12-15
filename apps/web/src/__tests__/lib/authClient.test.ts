@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setSignedIn } from '../../auth/loginPrompt'
 import {
   AUTH_SESSION_EXPIRED_EVENT,
+  AuthRequestError,
   authenticatedBffFetch,
   fetchCliConnections,
   fetchLoginOptions,
@@ -15,6 +16,7 @@ import {
   oauthStartUrl,
   refreshWebSession,
   registerUser,
+  requestPasswordReset,
   revokeCliConnection,
   shouldProbeSession,
 } from '../../lib/authClient'
@@ -815,5 +817,45 @@ describe('auth client', () => {
       vi.fn(async () => Response.json({ providers: 'all of them' })),
     )
     await expect(fetchOAuthProviders()).resolves.toEqual([])
+  })
+})
+
+describe('password reset rate limit retry_after', () => {
+  beforeEach(() => {
+    _setRuntimeConfigForTesting({
+      ...BAKED_DEFAULTS,
+      bff: { enabled: true, baseUrl: 'https://bff.example.com' },
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  async function failure(body: unknown): Promise<AuthRequestError> {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(body, { status: 429 })),
+    )
+    try {
+      await requestPasswordReset('someone@example.com')
+    } catch (error) {
+      return error as AuthRequestError
+    }
+    throw new Error('expected requestPasswordReset to fail')
+  }
+
+  it('exposes a numeric retry_after from the 429 body', async () => {
+    const error = await failure({ error: 'rate_limited', retry_after: 90.2 })
+    expect(error).toBeInstanceOf(AuthRequestError)
+    expect(error.code).toBe('rate_limited')
+    expect(error.retryAfterSeconds).toBe(91)
+  })
+
+  it('leaves retryAfterSeconds null when retry_after is missing or invalid', async () => {
+    expect((await failure({ error: 'rate_limited' })).retryAfterSeconds).toBeNull()
+    expect(
+      (await failure({ error: 'rate_limited', retry_after: 'soon' })).retryAfterSeconds,
+    ).toBeNull()
+    expect((await failure({ error: 'rate_limited', retry_after: -5 })).retryAfterSeconds).toBeNull()
   })
 })

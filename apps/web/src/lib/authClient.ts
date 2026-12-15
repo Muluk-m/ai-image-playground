@@ -42,6 +42,8 @@ export class AuthRequestError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** 429 时服务端给出的建议等待秒数（响应体 retry_after），没有则为 null。 */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(code)
     this.name = 'AuthRequestError'
@@ -55,10 +57,17 @@ function bffUrl(path: string): string {
 async function parseError(res: Response): Promise<AuthRequestError> {
   let error: AuthRequestError
   try {
-    const body = (await res.json()) as { error?: unknown }
+    const body = (await res.json()) as { error?: unknown; retry_after?: unknown }
+    const retryAfter =
+      typeof body.retry_after === 'number' &&
+      Number.isFinite(body.retry_after) &&
+      body.retry_after > 0
+        ? Math.ceil(body.retry_after)
+        : null
     error = new AuthRequestError(
       res.status,
       typeof body.error === 'string' ? body.error : `http_${res.status}`,
+      retryAfter,
     )
   } catch {
     error = new AuthRequestError(res.status, `http_${res.status}`)
