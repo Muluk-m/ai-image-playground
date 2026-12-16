@@ -314,7 +314,8 @@ async function fetchCompletedImages(
   try {
     const meta =
       inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
-    if (Array.isArray(meta.images) && meta.images.length === 0) {
+    if (!meta.images) throw new Error('missing_completed_image_list')
+    if (meta.images.length === 0) {
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
     const images = await Promise.all(
