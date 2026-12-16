@@ -153,10 +153,30 @@ export function inspirationImageUrl(url: string, width: number): string {
   }
 }
 
-/** 裂图上报只用 origin+path，去掉 query/hash，避免把签名参数送进错误收集。 */
-export function inspirationCoverReportSrc(src: string): string {
+/** 封面失败时直接访问素材地址，不再走 CMS 缩略图变换。 */
+export function inspirationCoverOriginalUrl(
+  url: string,
+  thumbnail: HTMLImageElement,
+): string | undefined {
   try {
-    const parsed = new URL(src)
+    const parsed = new URL(url, thumbnail.baseURI)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    if (parsed.username || parsed.password) return undefined
+    const path =
+      parsed.hostname === CMS_R2_HOST ? CMS_R2_TRANSFORM.exec(parsed.pathname)?.[1] : undefined
+    if (path) parsed.pathname = `/${path}`
+    // 与浏览器解析后的地址比较。片段不参与请求，签名等查询参数则必须保留。
+    if (parsed.href.split('#', 1)[0] === thumbnail.src.split('#', 1)[0]) return undefined
+    return parsed.href
+  } catch {
+    return undefined
+  }
+}
+
+/** 裂图上报只用 origin+path，去掉 query/hash，避免把签名参数送进错误收集。 */
+export function inspirationCoverReportSrc(src: string, baseURI?: string): string {
+  try {
+    const parsed = new URL(src, baseURI)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '<invalid-url>'
     return `${parsed.origin}${parsed.pathname}`
   } catch {
