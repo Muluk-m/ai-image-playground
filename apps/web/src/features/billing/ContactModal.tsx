@@ -5,10 +5,12 @@ import { type ContactChannels, isDiscounted, periodLabel } from './billing-displ
 import { formatMoney } from './billing-store'
 import { tBilling, useTranslation } from './i18n'
 
-interface QrTileData {
+export interface QrTileData {
   src: string
   alt: string
   label: string
+  /** 竖版海报按原比例放大；方形收款码仍铺满短边。 */
+  layout?: 'square' | 'natural'
 }
 
 function QrTile({ tile, onZoom }: { tile: QrTileData; onZoom: () => void }) {
@@ -61,13 +63,17 @@ export function QrZoomSurface({ tile, onClose }: { tile: QrTileData; onClose: ()
         src={tile.src}
         alt={tile.alt}
         onDragStart={(event) => event.preventDefault()}
-        className="h-[min(85dvh,85vw)] w-[min(85dvh,85vw)] rounded-3xl bg-on-media object-contain p-4 shadow-dialog"
+        className={
+          tile.layout === 'natural'
+            ? 'h-auto max-h-[85dvh] w-[min(92vw,36rem)] rounded-3xl bg-on-media object-contain shadow-dialog'
+            : 'h-[min(85dvh,85vw)] w-[min(85dvh,85vw)] rounded-3xl bg-on-media object-contain p-4 shadow-dialog'
+        }
       />
     </div>
   )
 }
 
-function QrZoom({ tile, onClose }: { tile: QrTileData; onClose: () => void }) {
+export function QrZoom({ tile, onClose }: { tile: QrTileData; onClose: () => void }) {
   return (
     <Overlay onClose={onClose} tier="alert" role="none">
       <QrZoomSurface tile={tile} onClose={onClose} />
