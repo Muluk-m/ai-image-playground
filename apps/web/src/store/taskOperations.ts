@@ -21,7 +21,7 @@ import {
 } from '../lib/db'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
-import { confirmNewGeneration } from '../lib/generationRetryConfirmation'
+import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,
@@ -46,6 +46,7 @@ import {
   readRemoteGeneration,
 } from '../lib/remoteGenerations'
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
+import { storedImageDeliveryStatus } from '../lib/taskError'
 import {
   captureTaskVideoPoster,
   fallbackVideoPoster,
@@ -65,7 +66,13 @@ import {
   type WorkbenchVariant,
   workbenchSink,
 } from './generation'
-import { imageIdsInUse, referencedNow, updateTaskInStore, useStore } from './state'
+import {
+  confirmDialogAsync,
+  imageIdsInUse,
+  referencedNow,
+  updateTaskInStore,
+  useStore,
+} from './state'
 import {
   builtinProfileId,
   createSettingsForApiProfile,
@@ -151,19 +158,10 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
 export async function retryTask(task: TaskRecord) {
   const state = useStore.getState()
   task = state.tasks.find((row) => row.id === task.id) ?? task
-  if (task.status !== 'done' && task.deliveryStatus === 'retryable') return retryImageDelivery(task)
-  if (task.status !== 'done' && task.deliveryStatus === 'unavailable') {
-    if (state.confirmDialog) return
-    const taskId = task.id
-    state.setConfirmDialog(
-      confirmNewGeneration(() => {
-        const latest = useStore.getState().tasks.find((row) => row.id === taskId)
-        if (latest?.status === 'error' && latest.deliveryStatus === 'unavailable') {
-          void retryLocalTask(latest)
-        }
-      }),
-    )
-    return
+  if (task.status !== 'done') {
+    const delivery = storedImageDeliveryStatus(task)
+    if (delivery === 'retryable') return retryImageDelivery(task)
+    if (delivery === 'unavailable') return retryUnavailableDelivery(task)
   }
   if (isVideoTask(task)) {
     if (!task.remoteOnly) return retryVideoTask(task)
@@ -224,6 +222,26 @@ export async function retryTask(task: TaskRecord) {
     return
   }
   if (current()) return retryLocalTask(local)
+}
+
+const replacingUnavailableTasks = new Set<string>()
+
+/** Keep the original row locked across the dialog, input reads and the new submission receipt. */
+async function retryUnavailableDelivery(task: TaskRecord): Promise<void> {
+  if (replacingUnavailableTasks.has(task.id) || useStore.getState().confirmDialog) return
+  const current = accountScope()
+  replacingUnavailableTasks.add(task.id)
+  try {
+    if (!(await confirmDialogAsync(newGenerationConfirmation())) || !current()) return
+    const latest = useStore.getState().tasks.find((row) => row.id === task.id)
+    if (latest?.status === 'error' && storedImageDeliveryStatus(latest) === 'unavailable') {
+      await retryLocalTask(latest)
+    }
+  } catch (error) {
+    if (current()) useStore.getState().showToast(describeError(error), 'error')
+  } finally {
+    replacingUnavailableTasks.delete(task.id)
+  }
 }
 
 async function readHistoryInputs(task: TaskRecord) {

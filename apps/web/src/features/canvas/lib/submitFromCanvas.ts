@@ -5,6 +5,7 @@ import { activityFromCanvas, applyGenerationActivity } from '../../../lib/genera
 import { startGeneration, superviseGeneration } from '../../../lib/generationJob'
 import { confirmNewGeneration } from '../../../lib/generationRetryConfirmation'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
+import { storedImageDeliveryStatus } from '../../../lib/taskError'
 import { useStore } from '../../../store'
 import type { TaskParams } from '../../../types'
 import {
@@ -255,26 +256,29 @@ export async function submitFromCanvas(
 export function retryCanvasTask(editor: CanvasEditor, placeholder: PlaceholderView): void {
   const meta = placeholder.meta
   if (meta.video) return retryCanvasVideo(editor, placeholder)
-  if (meta.deliveryStatus === 'unavailable') {
+  if (storedImageDeliveryStatus(meta) === 'unavailable') {
     const state = useStore.getState()
     if (state.confirmDialog) return
     state.setConfirmDialog(
       confirmNewGeneration(() => {
         const current = editor.getPlaceholder(placeholder.id)
-        if (current?.status === 'error' && current.meta.deliveryStatus === 'unavailable') {
+        if (
+          current?.status === 'error' &&
+          storedImageDeliveryStatus(current.meta) === 'unavailable'
+        ) {
           resubmitCanvasTask(editor, current)
         }
       }),
     )
     return
   }
-  if (meta.deliveryStatus === 'retryable' && meta.bffRequestId) {
+  if (storedImageDeliveryStatus(meta) === 'retryable' && meta.bffRequestId) {
     const current = editor.getPlaceholder(placeholder.id)
     const requestId = meta.bffRequestId
     if (
       current?.status !== 'error' ||
       current.meta.bffRequestId !== requestId ||
-      current.meta.deliveryStatus !== 'retryable'
+      storedImageDeliveryStatus(current.meta) !== 'retryable'
     )
       return
     const activity = applyGenerationActivity(activityFromCanvas(current), 'retry')

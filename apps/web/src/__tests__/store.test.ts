@@ -2771,16 +2771,18 @@ describe('submitPrepared 显式参数提交接缝', () => {
   })
 
   it.each([
-    ['missing metadata', 404, { error: 'task_not_found' }],
+    ['missing metadata (legacy task)', 404, { error: 'task_not_found' }],
     ['gone', 410, {}],
     ['completed without images', 200, { status: 'completed', images: [] }],
-  ] as const)('%s stops recovery and requires confirmation before a new task', async (_, status, body) => {
+  ] as const)('%s stops recovery and requires confirmation before a new task', async (scenario, status, body) => {
     const original = task({
       id: 'delivery-unavailable',
       status: 'error',
       platformTask: true,
       bffRequestId: 'rid-unavailable',
-      deliveryStatus: 'retryable',
+      ...(scenario.includes('legacy')
+        ? { deliveryPending: true }
+        : { deliveryStatus: 'retryable' }),
       prompt: '从原提示词重新生成',
     })
     useStore.setState({
@@ -2800,19 +2802,38 @@ describe('submitPrepared 显式参数提交接缝', () => {
       })
       expect(useStore.getState().confirmDialog).toBeNull()
       // A stale card must not resume an unavailable result or directly create a new order.
-      await retryTask(original)
+      const cancelled = retryTask(original)
       const dialog = useStore.getState().confirmDialog
       expect(dialog?.confirmText).toBe('重新生成')
       expect(dialog?.showCancel).toBe(true)
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(callImageApi).not.toHaveBeenCalled()
       useStore.getState().setConfirmDialog(null)
+      await cancelled
       expect(callImageApi).not.toHaveBeenCalled()
-      await retryTask(original)
+
+      let acknowledge!: () => void
+      const waitingForAck = new Promise<void>((resolve) => {
+        acknowledge = resolve
+      })
+      vi.mocked(callImageApi).mockImplementationOnce(async (options) => {
+        await waitingForAck
+        options.onQueueSubmitted?.('rid-new')
+        return { images: ['data:image/png;base64,AAAA'] }
+      })
+      const confirmed = retryTask(original)
       const confirm = useStore.getState().confirmDialog?.action
-      confirm?.()
-      confirm?.()
-      await vi.waitFor(() => expect(callImageApi).toHaveBeenCalledOnce())
+      try {
+        confirm?.()
+        confirm?.()
+        await vi.waitFor(() => expect(callImageApi).toHaveBeenCalledOnce())
+        await retryTask(original)
+        expect(useStore.getState().confirmDialog).toBeNull()
+        expect(callImageApi).toHaveBeenCalledOnce()
+      } finally {
+        acknowledge()
+        await confirmed
+      }
       expect(useStore.getState().tasks.some((row) => row.id === original.id)).toBe(true)
       expect(fetch).toHaveBeenCalledTimes(1)
     } finally {

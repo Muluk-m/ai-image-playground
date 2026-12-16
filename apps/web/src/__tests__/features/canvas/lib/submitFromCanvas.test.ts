@@ -174,13 +174,16 @@ describe('失败占位框的重试', () => {
     expect(deleteElement).toHaveBeenCalledWith('placeholder-1')
   })
 
-  it('已完成的任务取图又失败时继续保留原框和队列号，不发新的生成请求', async () => {
+  it.each([
+    { deliveryStatus: 'retryable' },
+    { deliveryPending: true },
+  ] as const)('已完成的任务取图又失败时继续保留原框和队列号，不发新的生成请求 (%o)', async (savedDelivery) => {
     const editor = new CanvasEditor(new CanvasDoc())
     const id = editor.createPlaceholder(
       { x: 0, y: 0, w: 360, h: 360 },
       {
         ...placeholder.meta,
-        deliveryStatus: 'retryable',
+        ...savedDelivery,
         bffRequestId: 'rid-original',
       },
     )

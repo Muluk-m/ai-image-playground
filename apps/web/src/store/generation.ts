@@ -62,6 +62,7 @@ import { referenceAdmission, referenceRefusalMessage } from '../lib/referenceDra
 import { batchAttempts } from '../lib/setHistory'
 import { watchSubmissionContext } from '../lib/submissionContext'
 import { noteUserSubmittedTasks } from '../lib/submittedTaskAttention'
+import { storedImageDeliveryStatus } from '../lib/taskError'
 import { isVideoTask } from '../lib/taskVideo'
 import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
 import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
@@ -678,6 +679,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
               : undefined,
           ...generationPatch(latest, 'succeed'),
           deliveryStatus: undefined,
+          deliveryPending: undefined,
           error: null,
           errorCode: undefined,
           finishedAt: Date.now(),
@@ -873,7 +875,8 @@ const activeGenerationTaskIds = new Set<string>()
 export async function retryImageDelivery(task: TaskRecord): Promise<void> {
   const current = useStore.getState().tasks.find((row) => row.id === task.id)
   if (
-    current?.deliveryStatus !== 'retryable' ||
+    !current ||
+    storedImageDeliveryStatus(current) !== 'retryable' ||
     current.status !== 'error' ||
     !current.bffRequestId ||
     current.bffRequestId !== task.bffRequestId ||
@@ -913,7 +916,8 @@ async function resumePlatformTasksAfterCatalog(): Promise<void> {
   for (const task of useStore.getState().tasks) {
     // 只续刷新前正在取图的任务。历史失败仍由用户点重试，避免每次启动都下载过期结果。
     if (!isResumablePlatformTask(task)) continue
-    if (task.deliveryStatus === 'retryable' && task.bffRequestId) void resumeStoredTask(task)
+    if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId)
+      void resumeStoredTask(task)
     else pendingCatalogResumeIds.add(task.id)
   }
   if (pendingCatalogResumeIds.size === 0) return
@@ -933,7 +937,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     return
   }
   // 清单还没到时先留在待恢复集合里。Gemini 档案这时会被暂时看成 openai。
-  if (!channelsSettled() && task.deliveryStatus !== 'retryable') return
+  if (!channelsSettled() && storedImageDeliveryStatus(task) !== 'retryable') return
   if (activeGenerationTaskIds.has(task.id)) return
   activeGenerationTaskIds.add(task.id)
   try {
@@ -943,7 +947,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     }
     const { settings } = useStore.getState()
     const taskProfile = getTaskApiProfile(settings, task)
-    if (!taskProfile && task.apiProfileId && task.deliveryStatus !== 'retryable') {
+    if (!taskProfile && task.apiProfileId && storedImageDeliveryStatus(task) !== 'retryable') {
       updateTaskInStore(task.id, {
         ...generationPatch(task, 'fail'),
         error: i18next.t('task.profileMissing', { ns: 'store' }),
@@ -969,7 +973,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
       stored: Promise.resolve(),
     }
 
-    if (task.deliveryStatus === 'retryable' && task.bffRequestId) {
+    if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId) {
       const requestId = task.bffRequestId
       await superviseGeneration(job, report, () => reloadQueueImages(requestId))
       return
