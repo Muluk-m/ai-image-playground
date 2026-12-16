@@ -1,7 +1,11 @@
 import { i18next } from '../../../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
-import { startGeneration } from '../../../lib/generationJob'
+import { reloadQueueImages } from '../../../lib/channels/queueClient'
+import { activityFromCanvas, applyGenerationActivity } from '../../../lib/generationActivity'
+import { startGeneration, superviseGeneration } from '../../../lib/generationJob'
+import { confirmNewGeneration } from '../../../lib/generationRetryConfirmation'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
+import { storedImageDeliveryStatus } from '../../../lib/taskError'
 import { useStore } from '../../../store'
 import type { TaskParams } from '../../../types'
 import {
@@ -12,6 +16,7 @@ import {
   canvasGenerationSink,
   recallCanvasInputs,
   releaseCanvasInputs,
+  resumedCanvasJob,
 } from './canvasGenerationSink'
 import type { CanvasEditor, PlaceholderView } from './editor'
 import { targetFromShape } from './placeholderShapeOps'
@@ -251,12 +256,51 @@ export async function submitFromCanvas(
 export function retryCanvasTask(editor: CanvasEditor, placeholder: PlaceholderView): void {
   const meta = placeholder.meta
   if (meta.video) return retryCanvasVideo(editor, placeholder)
+  if (storedImageDeliveryStatus(meta) === 'unavailable') {
+    const state = useStore.getState()
+    if (state.confirmDialog) return
+    state.setConfirmDialog(
+      confirmNewGeneration(() => {
+        const current = editor.getPlaceholder(placeholder.id)
+        if (
+          current?.status === 'error' &&
+          storedImageDeliveryStatus(current.meta) === 'unavailable'
+        ) {
+          resubmitCanvasTask(editor, current)
+        }
+      }),
+    )
+    return
+  }
+  if (storedImageDeliveryStatus(meta) === 'retryable' && meta.bffRequestId) {
+    const current = editor.getPlaceholder(placeholder.id)
+    const requestId = meta.bffRequestId
+    if (
+      current?.status !== 'error' ||
+      current.meta.bffRequestId !== requestId ||
+      storedImageDeliveryStatus(current.meta) !== 'retryable'
+    )
+      return
+    const activity = applyGenerationActivity(activityFromCanvas(current), 'retry')
+    editor.updatePlaceholder(current.id, { status: 'loading', message: '', meta: { activity } })
+    void superviseGeneration(
+      resumedCanvasJob(current, meta.params ?? snapshotParams()),
+      canvasGenerationSink(editor),
+      () => reloadQueueImages(requestId),
+    )
+    return
+  }
+  resubmitCanvasTask(editor, placeholder)
+}
+
+function resubmitCanvasTask(editor: CanvasEditor, placeholder: PlaceholderView): void {
+  const meta = placeholder.meta
   const retained = recallCanvasInputs(meta.taskId)
   const inputImageDataUrls = retained?.inputImageDataUrls ?? []
 
   // 守卫：原任务带输入图但运行态已随页面关闭清空（输入图刻意不持久化，决策 2/6）——
   // 此时静默重发会退化成文生图、产出与原意无关的垃圾结果。明确报错，让用户重新选图发起。
-  if ((meta.inputCount ?? 0) > 0 && inputImageDataUrls.length === 0) {
+  if (meta.inputCount !== undefined && inputImageDataUrls.length !== meta.inputCount) {
     useStore.getState().showToast(i18next.t('submit.inputsLost', { ns: 'canvas' }), 'error')
     return
   }

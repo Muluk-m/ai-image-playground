@@ -13,6 +13,14 @@ set -u
 . /usr/local/lib/pg-backup/lib.sh
 pg_backup_env
 
+# An explicit historical drill is read-only on the bucket. Never replace the scheduled verdict.
+historical=${1:-}
+if [ "$#" -gt 0 ]; then
+  [ "$#" -eq 1 ] && [ -n "$historical" ] || exit 2
+  case "$historical" in *[!0-9a-fTZdump.-]*) echo 'Expected a timestamped dump filename' >&2; exit 2 ;; esac
+  printf '%s\n' "$historical" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[0-9a-f-]+\.dump$' || exit 2
+fi
+
 # Cron and the container start-up catch-up can both start a drill. Both would restore and upload the
 # same pg/drill/latest.json, so the second one to arrive steps aside instead of racing the first.
 # The drill has its own non-blocking lock, then waits for the backup lock: retention must not delete
@@ -59,18 +67,22 @@ psql_drill() {
 }
 
 drill() {
-  found=$(newest_object "${prefix}pg/" .dump.sha256) || { error='could not list completed dumps'; return 1; }
-  [ -n "$found" ] || { error='no completed dump under pg/'; return 1; }
-  checksum_key=${found%% *}
+  if [ -n "$historical" ]; then
+    checksum_key="${prefix}pg/$historical.sha256"
+  else
+    found=$(newest_object "${prefix}pg/" .dump.sha256) || { error='could not list completed dumps'; return 1; }
+    [ -n "$found" ] || { error='no completed dump under pg/'; return 1; }
+    checksum_key=${found%% *}
+  fi
   key=${checksum_key%.sha256}
   dump_key=${key#"$prefix"}
   aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors "s3://$S3_BUCKET/$key" "$dump" ||
     { error="could not download $dump_key"; return 1; }
   aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors "s3://$S3_BUCKET/$checksum_key" "$work/checksum" ||
     { error='could not download completion checksum'; return 1; }
-  expected=$(cat "$work/checksum")
-  actual=$(sha256sum "$dump" | awk '{ print $1 }')
-  [ "$expected" = "$actual" ] || { error='dump checksum mismatch'; return 1; }
+  expected=$(cat "$work/checksum") || { error='could not read checksum'; return 1; }
+  actual=$(sha256sum "$dump") || { error='could not hash dump'; return 1; }
+  [ -n "$expected" ] && [ "$expected" = "${actual%% *}" ] || { error='dump checksum mismatch'; return 1; }
 
   pg_restore --list "$dump" >"$work/toc" 2>"$work/err" ||
     { error="unreadable dump: $(tail -n 1 "$work/err")"; return 1; }
@@ -134,9 +146,11 @@ else
 fi
 cat "$work/latest.json"
 
-target="s3://$S3_BUCKET/${prefix}pg/drill/latest.json"
-aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors --content-type application/json \
-  "$work/latest.json" "$target" || { echo "pg-drill: could not upload $target"; exit 1; }
+if [ -z "$historical" ]; then
+  target="s3://$S3_BUCKET/${prefix}pg/drill/latest.json"
+  aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors --content-type application/json \
+    "$work/latest.json" "$target" || { echo "pg-drill: could not upload $target"; exit 1; }
+fi
 
 if [ "$ok" = true ]; then
   echo "pg-drill: restored $dump_key: $tables tables, $rows rows"

@@ -46,21 +46,19 @@ pg_dump --format=custom --file="$dump" "$ADMIN_DATABASE_URL"
 pg_restore --list "$dump" >/dev/null
 aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors "$dump" "$target"
 # Publish the checksum last: it is the completion marker for new immutable dumps.
-sha256sum "$dump" | awk '{ print $1 }' >"$dump.sha256"
+checksum=$(sha256sum "$dump")
+printf '%s\n' "${checksum%% *}" >"$dump.sha256"
 aws --endpoint-url "$S3_ENDPOINT" s3 cp --only-show-errors "$dump.sha256" "$target.sha256"
 
-# Keep one complete backup. Delete only dump objects: pg/drill/latest.json must survive retention.
-listed=$(aws --endpoint-url "$S3_ENDPOINT" s3api list-objects-v2 \
+# Plan the entire rotation before deleting anything. A failed listing must not prune history.
+aws --endpoint-url "$S3_ENDPOINT" s3api list-objects-v2 \
   --bucket "$S3_BUCKET" --prefix "${prefix}pg/" --output text \
-  --query "Contents[?ends_with(Key, '.dump') || ends_with(Key, '.dump.sha256')].[Key]")
-printf '%s\n' "$listed" | while IFS= read -r key; do
-  case $key in
-    ''|None|"$target_key"|"$target_key.sha256") ;;
-    *.dump|*.dump.sha256)
-      aws --endpoint-url "$S3_ENDPOINT" s3 rm "s3://$S3_BUCKET/$key" --only-show-errors
-      ;;
-  esac
-done
+  --query "Contents[?ends_with(Key, '.dump') || ends_with(Key, '.dump.sha256')].[Key]" >"$work/keys"
+LC_ALL=C sort -ru "$work/keys" >"$work/sorted"
+backup_expired_keys "$target_key" <"$work/sorted" >"$work/expired"
+while IFS= read -r key; do
+  aws --endpoint-url "$S3_ENDPOINT" s3 rm "s3://$S3_BUCKET/$key" --only-show-errors
+done <"$work/expired"
 
 # The container healthcheck reads this actual successful upload timestamp.
 mkdir -p /var/lib/pg-backup

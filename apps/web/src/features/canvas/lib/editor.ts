@@ -5,6 +5,7 @@ import type {
 } from '@image-playground/shared'
 import Konva from 'konva'
 import type { GenerationActivity } from '../../../lib/generationActivity'
+import type { StoredImageDelivery } from '../../../lib/taskError'
 import type { CanvasProfileSnapshot } from '../../../store'
 import type { TaskParams } from '../../../types'
 import {
@@ -33,13 +34,14 @@ export { type CanvasTaskStatus, STATUS_ACCENT }
  * 是任务状态的**单一持久真相源**——恢复时扫描运行态占位框的 meta 即可，
  * 不另设独立任务表。只存轻量 id / 标识，**绝不**把输入图塞进来（决策 2 / 决策 6）。
  */
-export interface CanvasTaskMeta {
+export interface CanvasTaskMeta extends StoredImageDelivery {
   cloudGeneration?: { id: string; position: number }
   createdAt?: number
   taskId: string
   clientRequestId: string
   /** BFF submit 成功后经 onQueueSubmitted 回填；有它才能 resume 续 poll。 */
   bffRequestId?: string
+  /** 生成已完成，原占位框可按队列号重新取图。 */
   /** 发起时的 profile 来源，决定重开后能否恢复（仅 builtin-edge 可恢复）。 */
   source: 'builtin-edge' | 'user-byok'
   /** 人话需求（不含指令样板），供失效 / 错误态「重试」与落历史复用。 */

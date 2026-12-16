@@ -184,6 +184,7 @@ import { callImageApi, resumeQueueImageApi } from '../lib/api'
 import { resetChannelDiscoveryForTests } from '../lib/channels/bootstrapChannels'
 import { resetChannelCatalog, setChannels } from '../lib/channels/channelStore'
 import type { BuiltinEdgeProfile, ClientProfile, PublicChannel } from '../lib/channels/types'
+import * as cloudMedia from '../lib/cloudMedia'
 import * as database from '../lib/db'
 import {
   clearImages,
@@ -949,6 +950,53 @@ describe('startup task migration', () => {
       }),
       tasks: [],
     })
+  })
+
+  it('刷新只续正在取图的原单，历史取图失败保留手动重试入口', async () => {
+    const pending = task({
+      id: 'delivery-running',
+      status: 'running',
+      bffRequestId: 'rid-active',
+      deliveryStatus: 'retryable',
+      activity: { phase: 'submitting' },
+    })
+    const failed = task({
+      id: 'delivery-error',
+      status: 'error',
+      bffRequestId: 'rid-failed',
+      deliveryStatus: 'retryable',
+      activity: { phase: 'failed' },
+    })
+    await putTask(pending)
+    await putTask(failed)
+    resetChannelCatalog()
+    vi.mocked(callImageApi).mockClear()
+    vi.mocked(resumeQueueImageApi).mockClear()
+    const urls: string[] = []
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      urls.push(url)
+      if (url.endsWith('/rid-active')) {
+        return Response.json({ status: 'completed', images: [{ index: 0, mime: 'image/png' }] })
+      }
+      return new Response('pixels', { headers: { 'content-type': 'image/png' } })
+    })
+    try {
+      await initStore()
+      const lookup = (id: string) => useStore.getState().tasks.find((row) => row.id === id)
+      await vi.waitFor(() => expect(lookup(pending.id)?.status).toBe('done'))
+      expect(lookup(pending.id)?.outputImages).toHaveLength(1)
+      expect(lookup(failed.id)).toMatchObject({ status: 'error', deliveryStatus: 'retryable' })
+      expect(urls.filter((url) => url.includes('/v1/queue/'))).toEqual([
+        expect.stringMatching(/\/requests\/rid-active$/),
+        expect.stringMatching(/\/requests\/rid-active\/image\/0$/),
+      ])
+      expect(callImageApi).not.toHaveBeenCalled()
+      expect(resumeQueueImageApi).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+      setChannels([channel])
+    }
   })
 
   it('continues platform recovery when retiring an old task cannot be written', async () => {
@@ -2676,6 +2724,168 @@ describe('submitPrepared 显式参数提交接缝', () => {
     await pending
     expect(done).toBe(true)
     expect(useStore.getState().tasks[0]?.bffRequestId).toBe('rid-ack')
+  })
+
+  it('生成完成后写图失败，连续重试只读原任务一次，不再提交或检查新单额度', async () => {
+    vi.mocked(callImageApi).mockImplementationOnce(async (options) => {
+      options.onQueueSubmitted?.('rid-delivered')
+      return { images: ['data:image/png;base64,AAAA'] }
+    })
+    const store = vi
+      .spyOn(database, 'storeImage')
+      .mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'))
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.endsWith('/rid-delivered'))
+        return Response.json({
+          status: 'completed',
+          images: [{ index: 0, mime: 'image/png' }],
+        })
+      if (url.endsWith('/rid-delivered/image/0'))
+        return new Response('pixels', { headers: { 'content-type': 'image/png' } })
+      throw new Error('unexpected request')
+    })
+    try {
+      useStore.setState({ prompt: '保存失败后恢复' })
+      await submitTask()
+      await waitUntil(
+        () => useStore.getState().tasks[0]?.deliveryStatus === 'retryable',
+        'missing delivery failure',
+      )
+      const original = useStore.getState().tasks[0]!
+      expect(original.error).toContain('存储空间不足')
+      getPrivateSubmissionGuard.mockClear()
+      setChannels([])
+      await Promise.all([retryTask(original), retryTask(original)])
+      expect(useStore.getState().tasks).toMatchObject([
+        { id: original.id, status: 'done', error: null },
+      ])
+      expect(useStore.getState().tasks[0]?.outputImages).toHaveLength(1)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(callImageApi).toHaveBeenCalledTimes(1)
+      expect(getPrivateSubmissionGuard).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+      store.mockRestore()
+    }
+  })
+
+  it.each([
+    ['missing metadata (legacy task)', 404, { error: 'task_not_found' }],
+    ['gone', 410, {}],
+    ['completed without images', 200, { status: 'completed', images: [] }],
+  ] as const)('%s stops recovery and requires confirmation before a new task', async (scenario, status, body) => {
+    const original = task({
+      id: 'delivery-unavailable',
+      status: 'error',
+      platformTask: true,
+      bffRequestId: 'rid-unavailable',
+      ...(scenario.includes('legacy')
+        ? { deliveryPending: true }
+        : { deliveryStatus: 'retryable' }),
+      prompt: '从原提示词重新生成',
+    })
+    useStore.setState({
+      tasks: [original],
+      confirmDialog: null,
+      setConfirmDialog: (confirmDialog) => useStore.setState({ confirmDialog }),
+    })
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json(body, { status }))
+    try {
+      await retryTask(original)
+      expect(useStore.getState().tasks[0]).toMatchObject({
+        id: original.id,
+        status: 'error',
+        error: '原结果已无法取回',
+      })
+      expect(useStore.getState().confirmDialog).toBeNull()
+      // A stale card must not resume an unavailable result or directly create a new order.
+      const cancelled = retryTask(original)
+      const dialog = useStore.getState().confirmDialog
+      expect(dialog?.confirmText).toBe('重新生成')
+      expect(dialog?.showCancel).toBe(true)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(callImageApi).not.toHaveBeenCalled()
+      useStore.getState().setConfirmDialog(null)
+      await cancelled
+      expect(callImageApi).not.toHaveBeenCalled()
+
+      let acknowledge!: () => void
+      const waitingForAck = new Promise<void>((resolve) => {
+        acknowledge = resolve
+      })
+      vi.mocked(callImageApi).mockImplementationOnce(async (options) => {
+        await waitingForAck
+        options.onQueueSubmitted?.('rid-new')
+        return { images: ['data:image/png;base64,AAAA'] }
+      })
+      const confirmed = retryTask(original)
+      const confirm = useStore.getState().confirmDialog?.action
+      try {
+        confirm?.()
+        confirm?.()
+        await vi.waitFor(() => expect(callImageApi).toHaveBeenCalledOnce())
+        await retryTask(original)
+        expect(useStore.getState().confirmDialog).toBeNull()
+        expect(callImageApi).toHaveBeenCalledOnce()
+      } finally {
+        acknowledge()
+        await confirmed
+      }
+      expect(useStore.getState().tasks.some((row) => row.id === original.id)).toBe(true)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      fetch.mockRestore()
+      useStore.getState().setConfirmDialog(null)
+    }
+  })
+
+  it.each(['input', 'mask'])('云端重试缺失 %s，保留原卡且不提交', async (missing) => {
+    const source = task({
+      id: 'remote-retry',
+      status: 'error',
+      remoteOnly: true,
+      inputImageIds: [imageA.id, missing === 'input' ? 'aip-media:missing' : imageA.id, imageA.id],
+      maskImageId: missing === 'mask' ? 'aip-media:missing' : null,
+    })
+    readRemoteGeneration.mockResolvedValueOnce(null)
+    const resolve = vi
+      .spyOn(cloudMedia, 'resolveMediaSource')
+      .mockRejectedValueOnce(new Error('offline'))
+    try {
+      await retryTask(source)
+      expect(callImageApi).not.toHaveBeenCalled()
+      expect(useStore.getState().tasks).toEqual([])
+      expect(useStore.getState().showToast).toHaveBeenCalledWith(
+        expect.stringContaining(missing === 'mask' ? '遮罩' : '输入图片'),
+        'error',
+      )
+    } finally {
+      resolve.mockRestore()
+    }
+  })
+
+  it.each(['input', 'mask'])('复用本机记录缺失 %s 时不动正在编辑的草稿', async (missing) => {
+    const draft = {
+      targetImageId: imageA.id,
+      maskDataUrl: 'data:image/png;base64,active',
+      updatedAt: 1,
+    }
+    useStore.setState({ prompt: '正在写', inputImages: [imageA], maskDraft: draft })
+    await reuseConfig(
+      task({
+        inputImageIds: missing === 'input' ? [imageA.id, 'missing-input'] : [imageA.id],
+        maskImageId: missing === 'mask' ? 'missing-mask' : null,
+      }),
+    )
+    expect(useStore.getState()).toMatchObject({
+      prompt: '正在写',
+      inputImages: [imageA],
+      maskDraft: draft,
+    })
+    expect(useStore.getState().showToast).toHaveBeenCalledWith(expect.any(String), 'error')
   })
 
   it('用户点击重试时不沿用原来的幂等键，即使还没拿到队列号', async () => {

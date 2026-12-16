@@ -245,7 +245,7 @@ export function canvasGenerationSink(
         handle.placeholderId,
         failure.cancelled ? 'cancel' : 'fail',
         failure.text,
-        failure.code ? { errorCode: failure.code } : undefined,
+        { deliveryStatus: failure.deliveryStatus, errorCode: failure.code },
       )
     },
   }

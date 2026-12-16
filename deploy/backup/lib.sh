@@ -17,6 +17,32 @@ pg_backup_env() {
   [ -z "$prefix" ] || prefix="$prefix/"
 }
 
+# Reverse-sorted UTC keys put a completion marker immediately before its dump. Retain the new
+# pair, its predecessor and the last complete pair on each of seven earlier backup days.
+# Only rotate this writer's timestamped files. An interrupted upload cannot displace a full pair.
+backup_expired_keys() {
+  LC_ALL=C awk -v dir="${prefix}pg/" -v latest="$1" '
+    BEGIN { last_day = substr(latest, length(dir) + 1, 10) }
+    index($0, dir) == 1 {
+      name = substr($0, length(dir) + 1)
+      if (name !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]-[0-9][0-9]-[0-9][0-9]Z-[0-9a-f-]+\.dump(\.sha256)?$/) next
+      if (sub(/\.sha256$/, "")) { marker[$0] = 1; next }
+      if ($0 == latest) { complete = marker[$0]; next }
+      if ($0 > latest) next
+      if (marker[$0]) {
+        day = substr(name, 1, 10)
+        first = (day != last_day)
+        last_day = day
+        if (first) days++
+        if (++previous == 1 || (first && days <= 7)) next
+        print $0 ".sha256"
+      }
+      print $0
+    }
+    END { if (!complete) exit 1 }
+  '
+}
+
 # "2026-09-17T18:00:05+00:00" (or ...05.000Z) to epoch seconds. busybox date takes -d; BSD date
 # (a developer's Mac running the tests) needs -j -f.
 s3_time_to_epoch() {

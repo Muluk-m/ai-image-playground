@@ -653,7 +653,12 @@ export function updateTaskInStore(taskId: string, patch: Partial<TaskRecord>) {
   const updated = tasks.map((t) => (t.id === taskId ? { ...t, ...patch } : t))
   setTasks(updated)
   const task = updated.find((t) => t.id === taskId)
-  if (task) putTask(task)
+  if (task) {
+    void putTask(task).catch((error) => {
+      // 原任务号仍在内存里，不能让磁盘写入失败触发另一笔生成。
+      console.error('[tasks] failed to persist task update', taskId, error)
+    })
+  }
 }
 
 /** 只读过列表的平台记录只有封面一张；展开详情时才去补齐全部产出。补到的写回缓存，不写进本机任务。 */

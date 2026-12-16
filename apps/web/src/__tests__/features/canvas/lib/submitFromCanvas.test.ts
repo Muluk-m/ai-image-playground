@@ -29,6 +29,7 @@ const store = vi.hoisted(() => ({
   settings: {} as unknown,
   params: {} as unknown,
   showToast: vi.fn(),
+  setConfirmDialog: vi.fn(),
 }))
 vi.mock('../../../../store', () => ({
   useStore: {
@@ -36,6 +37,7 @@ vi.mock('../../../../store', () => ({
       settings: store.settings,
       params: store.params,
       showToast: store.showToast,
+      setConfirmDialog: store.setConfirmDialog,
     }),
   },
   addCompletedCanvasTask: vi.fn(),
@@ -60,6 +62,7 @@ beforeEach(() => {
   vi.restoreAllMocks()
   setSignedIn(true)
   store.showToast.mockClear()
+  store.setConfirmDialog.mockClear()
   // 份数固定 1：扇出规则有自己的接缝用例，这里只看选区被读成了什么输入。
   store.params = { ...DEFAULT_PARAMS, n: 1 }
   setChannels([QUEUE_CHANNEL])
@@ -169,6 +172,69 @@ describe('失败占位框的重试', () => {
     expect(submitted[0]!.input_images).toEqual(['data:image/png;base64,kept'])
 
     expect(deleteElement).toHaveBeenCalledWith('placeholder-1')
+  })
+
+  it.each([
+    { deliveryStatus: 'retryable' },
+    { deliveryPending: true },
+  ] as const)('已完成的任务取图又失败时继续保留原框和队列号，不发新的生成请求 (%o)', async (savedDelivery) => {
+    const editor = new CanvasEditor(new CanvasDoc())
+    const id = editor.createPlaceholder(
+      { x: 0, y: 0, w: 360, h: 360 },
+      {
+        ...placeholder.meta,
+        ...savedDelivery,
+        bffRequestId: 'rid-original',
+      },
+    )
+    editor.updatePlaceholder(id, { status: 'error', meta: { activity: { phase: 'failed' } } })
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 503 }))
+    const failed = editor.getPlaceholder(id)!
+    retryCanvasTask(editor, failed)
+    retryCanvasTask(editor, failed)
+    await vi.waitFor(() => expect(editor.getPlaceholder(id)?.status).toBe('error'))
+    expect(editor.getPlaceholder(id)?.meta.deliveryStatus).toBe('retryable')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/requests\/rid-original$/)
+  })
+
+  it('原图不存在时只允许明确确认后新建画布任务', async () => {
+    const editor = new CanvasEditor(new CanvasDoc())
+    const id = editor.createPlaceholder(
+      { x: 0, y: 0, w: 360, h: 360 },
+      {
+        ...placeholder.meta,
+        inputCount: 0,
+        deliveryStatus: 'retryable',
+        bffRequestId: 'rid-missing',
+      },
+    )
+    editor.updatePlaceholder(id, { status: 'error', meta: { activity: { phase: 'failed' } } })
+    const fetch = vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/rid-missing'))
+        return Response.json({ error: 'task_not_found' }, { status: 404 })
+      if (url.endsWith('/submit')) {
+        submitted.push(JSON.parse(String(init?.body)))
+        return Response.json({ request_id: 'rid-new', status: 'queued' })
+      }
+      return new Promise<Response>(() => {})
+    })
+
+    retryCanvasTask(editor, editor.getPlaceholder(id)!)
+    await vi.waitFor(() => expect(editor.getPlaceholder(id)?.message).toBe('原结果已无法取回'))
+    expect(store.setConfirmDialog).not.toHaveBeenCalled()
+    retryCanvasTask(editor, editor.getPlaceholder(id)!)
+    const confirmation = store.setConfirmDialog.mock.calls[0]?.[0]
+    expect(confirmation?.confirmText).toBe('重新生成')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(submitted).toHaveLength(0)
+
+    confirmation.action()
+    await vi.waitFor(() => expect(submitted).toHaveLength(1))
+    expect(editor.getPlaceholder(id)).toBeUndefined()
   })
 
   it('输入图已随页面关闭丢失：明确报错，不静默退化成文生图，也不动旧占位框', () => {

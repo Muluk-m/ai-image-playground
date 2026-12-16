@@ -39,7 +39,7 @@ import { imageMimeFromBytes } from '../imageBytes'
 import { uploadMediaSource } from '../mediaUpload'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
-import { taskCancelled, taskFailure } from '../taskError'
+import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
 import { traceIdOf } from '../traceContext'
 import type { BuiltinEdgeProfile, ProviderKind, PublicChannel } from './types'
 
@@ -289,22 +289,41 @@ async function pollAndFetch(
   // poll 拿到 completed 时 status response 已经内联了 meta（BFF 新协议）；缺失时
   // 才回退到 GET /result。少一次 RTT 是常态路径，fallback 走旧 BFF 版本。
   const inlined = await poll(base, requestId, onStatus)
-  const meta = inlined ?? (await fetchResultMeta(base, requestId))
-  if (!meta.images?.length) {
-    throw new UserFacingError(i18next.t('queue.noOutput', { ns: 'lib' }))
-  }
+  return fetchCompletedImages(
+    base,
+    requestId,
+    normalizeApiTimeout(channel.defaults.timeout),
+    inlined,
+  )
+}
 
+/** 原任务已完成。模型下架、配置变化都不影响按任务号取回结果。 */
+export function reloadQueueImages(requestId: string): Promise<CallApiResult> {
+  return fetchCompletedImages(bffBaseUrl(), requestId, normalizeApiTimeout(undefined))
+}
+
+async function fetchCompletedImages(
+  base: string,
+  requestId: string,
+  timeoutSeconds: number,
+  inlined?: StatusResultMeta | ResultResponse,
+): Promise<CallApiResult> {
   // 并发拉所有图片二进制，转 data URL 给上游既有存储路径用。
   // 单图慢的话仍是用户下行瓶颈，但绕开了 base64 33% 膨胀 + JSON 双重开销。
   const downloadController = new AbortController()
-  const timer = setTimeout(
-    () => downloadController.abort(),
-    normalizeApiTimeout(channel.defaults.timeout) * 1000,
-  )
+  const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
   try {
+    const meta =
+      inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
+    if (!meta.images) throw new Error('missing_completed_image_list')
+    if (meta.images.length === 0) {
+      throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
+    }
     const images = await Promise.all(
       meta.images.map((m) =>
-        fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal),
+        fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal, {
+          completedResult: true,
+        }),
       ),
     )
     const revisedPrompts = meta.images.map((m) => m.revised_prompt)
@@ -318,6 +337,10 @@ async function pollAndFetch(
       ...(meta.raw_image_urls?.length ? { rawImageUrls: meta.raw_image_urls } : {}),
       ...(meta.partial_failure ? { partialFailure: meta.partial_failure } : {}),
     }
+  } catch (cause) {
+    downloadController.abort()
+    if (cause instanceof ImageDeliveryError) throw cause
+    throw new ImageDeliveryError(cause)
   } finally {
     clearTimeout(timer)
   }
@@ -939,10 +962,26 @@ async function poll(
   })
 }
 
-async function fetchResultMeta(base: string, requestId: string): Promise<ResultResponse> {
+/** Route's definitive absence, not a proxy 404 or the image route's temporary not_ready. */
+async function isMissingQueueResult(res: Response, code: 'task_not_found' | 'image_not_found') {
+  if (res.status === 410) return true
+  if (res.status !== 404) return false
+  const body: unknown = await res.json().catch(() => null)
+  return typeof body === 'object' && body !== null && 'error' in body && body.error === code
+}
+
+async function fetchResultMeta(
+  base: string,
+  requestId: string,
+  signal?: AbortSignal,
+  completedImageResult = false,
+): Promise<ResultResponse> {
   const url = `${base}/v1/queue/requests/${requestId}`
-  const res = await authenticatedBffFetch(url)
+  const res = await authenticatedBffFetch(url, { signal })
   if (!res.ok) {
+    if (completedImageResult && (await isMissingQueueResult(res, 'task_not_found'))) {
+      throw new ImageDeliveryError(new Error('missing_result_meta'), 'unavailable')
+    }
     throw new UserFacingError(i18next.t('queue.resultMetaFailed', { ns: 'lib' }))
   }
   const json = (await res.json()) as ResultResponse
@@ -1020,6 +1059,7 @@ export async function fetchImageDataUrl(
     readonly stallTimeoutMs?: number
     readonly attempts?: number
     readonly maxBytes?: number
+    readonly completedResult?: true
   },
 ): Promise<string> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
@@ -1031,7 +1071,12 @@ export async function fetchImageDataUrl(
       const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
         const res = await authenticatedBffFetch(url, { signal: inner })
         touch()
-        if (!res.ok) return { ok: false } as const
+        if (!res.ok) {
+          if (options?.completedResult && (await isMissingQueueResult(res, 'image_not_found'))) {
+            throw new ImageDeliveryError(new Error('missing_result_image'), 'unavailable')
+          }
+          return { ok: false } as const
+        }
         const mime = res.headers.get('content-type') ?? fallbackMime
         return { ok: true, mime, bytes: await readBodyWithProgress(res, touch, maxBytes) } as const
       })

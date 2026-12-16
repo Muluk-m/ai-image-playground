@@ -16,6 +16,7 @@ import {
 } from '@image-playground/shared'
 import type { ClientProfile } from './lib/channels/types'
 import type { GenerationActivity } from './lib/generationActivity'
+import type { StoredImageDelivery } from './lib/taskError'
 
 // ===== 设置 =====
 
@@ -152,7 +153,7 @@ export interface TaskVideoMeta {
   sourceOutputIndex?: number
 }
 
-export interface TaskRecord {
+export interface TaskRecord extends StoredImageDelivery {
   id: string
   /** 媒体类型：缺席按 'image' 处理，向后兼容既有本地与云端图片记录。 */
   mediaKind?: 'image' | 'video'

@@ -20,6 +20,16 @@ on:
       - .github/actions/e2e-scenarios/**
       # 套件覆盖的状态与时序类代码：前端 store、画布、智能体、同步、生成提交与作品缓存、参考图校验、鉴权、启动与分片恢复；BFF 的鉴权与同步路由。
       - apps/web/src/store.ts
+      - apps/web/src/store/**
+      - apps/web/src/lib/channels/queueClient.ts
+      - apps/web/src/lib/api.ts
+      - apps/web/src/lib/taskError.ts
+      - apps/web/src/lib/generationActivity.ts
+      - apps/web/src/lib/imageCache.ts
+      - apps/web/src/lib/remoteGenerations.ts
+      - apps/web/src/lib/reuseCloudGeneration.ts
+      - apps/web/src/components/TaskCard.tsx
+      - apps/web/src/components/DetailModal.tsx
       - apps/web/src/features/canvas/lib/**
       - apps/web/src/features/canvas/*Store.ts
       - apps/web/src/features/agent/**

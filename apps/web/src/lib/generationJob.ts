@@ -22,7 +22,13 @@ import {
   notifyPrivateSubmissionError,
   notifyPrivateSubmissionSettled,
 } from './privateOverlay'
-import { isTaskCancelled, taskErrorText, taskErrorTypeOf } from './taskError'
+import {
+  ImageDeliveryError,
+  type ImageDeliveryStatus,
+  isTaskCancelled,
+  taskErrorText,
+  taskErrorTypeOf,
+} from './taskError'
 
 /**
  * 生成任务的生命周期：门禁 → 扇出 → 幂等键 → 受理 → 队列 → 出片 / 失败 → 结算通知。
@@ -50,6 +56,8 @@ export interface GenerationFailure {
   text: string
   /** 平台上被取消，不算失败。 */
   cancelled?: true
+  /** 服务端已完成，下载或宿主写入失败。 */
+  deliveryStatus?: ImageDeliveryStatus
 }
 
 /** 这次提交里的一份变体：一句**要发出去的**提示词配一组输入图。 */
@@ -134,7 +142,7 @@ export interface GenerationResumption {
  * 等输出元信息 → 抽封面帧），产物不是 `CallApiResult`，但通知与错误码映射要与图片同一套。
  */
 export interface GenerationOutcomeReport<H, R> {
-  /** 出片。抛出即按失败收场（宿主落盘失败也是这次生成失败）。 */
+  /** 出片。宿主落盘失败单独归为交付失败。 */
   delivered(handle: H, result: R): void | Promise<void>
   failed(handle: H, failure: GenerationFailure): void
 }
@@ -394,11 +402,17 @@ export async function superviseGeneration<H, R>(
   report: GenerationOutcomeReport<H, R>,
   call: () => Promise<R>,
 ): Promise<void> {
+  let received = false
   try {
-    await report.delivered(handle, await call())
+    const result = await call()
+    received = true
+    await report.delivered(handle, result)
   } catch (err) {
-    notifyPrivateSubmissionError(err)
-    report.failed(handle, generationFailure(err))
+    const failure = generationFailure(err)
+    if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus
+    else if (received) failure.deliveryStatus = 'retryable'
+    else notifyPrivateSubmissionError(err)
+    report.failed(handle, failure)
   } finally {
     // 预扣此刻已经结算（成功扣费、失败退回），顶栏余额与提交门禁跟着刷新。
     notifyPrivateSubmissionSettled()
