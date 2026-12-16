@@ -253,11 +253,14 @@ describe('受理与结算通知', () => {
       const url = input instanceof Request ? input.url : String(input)
       if (url.endsWith('/submit'))
         return Response.json({ request_id: 'rid-multi', status: 'queued' })
-      if (url.endsWith('/status'))
+      const requestUrl = new URL(url, 'https://test.example')
+      if (requestUrl.pathname.endsWith('/status')) {
+        expect(requestUrl.searchParams.get('pollRequestId')).toBeTruthy()
         return Response.json({
           status: 'completed',
           result: { images: [0, 1, 2, 3].map((index) => ({ index, mime: 'image/png' })) },
         })
+      }
       if (!/\/image\/[0-3]$/.test(url)) throw new Error(`unexpected request: ${url}`)
       return new Response('pixels', { status: url.endsWith('/image/2') ? 503 : 200 })
     })
