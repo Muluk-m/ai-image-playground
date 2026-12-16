@@ -56,13 +56,46 @@ export const deliveryRetry: Scenario = {
     assert.equal(downloads.length, 2, 'reload reads the saved image without downloading again')
 
     await page.unroute('**/api/generations**')
-    const listed = page.waitForResponse(
-      (response: { url(): string; ok(): boolean }) =>
-        /\/api\/generations(\?|$)/.test(response.url()) && response.ok(),
+    const generationsList = /\/api\/generations(\?|$)/
+    const loading = page.getByRole('status').filter({ hasText: '正在加载…' })
+    let releaseList = () => {}
+    const listGate = new Promise<void>((resolve) => {
+      releaseList = resolve
+    })
+    // 暂停真实列表请求，确保先看到加载态，再等页面处理并合并回来的记录。
+    await page.route(
+      generationsList,
+      async (route: QueueRoute) => {
+        await listGate
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await loading.waitFor({ state: 'visible', timeout: 30_000 }).catch((error: unknown) => {
+      releaseList()
+      throw error
+    })
+    const listResponse = page.waitForResponse(
+      (response: { url(): string }) => generationsList.test(response.url()),
       { timeout: 30_000 },
     )
-    await page.reload()
-    await (await listed).finished()
+    releaseList()
+    const listed = await listResponse
+    assert.ok(listed.ok(), 'the platform list should load successfully')
+    const platformPage: unknown = await listed.json()
+    assert.ok(
+      platformPage &&
+        typeof platformPage === 'object' &&
+        'items' in platformPage &&
+        Array.isArray(platformPage.items) &&
+        platformPage.items.some(
+          (item: unknown) =>
+            item && typeof item === 'object' && 'prompt' in item && item.prompt === prompt,
+        ),
+      'the platform list contains this generated work',
+    )
+    await loading.waitFor({ state: 'hidden', timeout: 30_000 })
     await resultImages(page).first().waitFor({ state: 'visible', timeout: 30_000 })
     assert.equal(await resultImages(page).count(), 1)
     assert.equal(submits, 1)
