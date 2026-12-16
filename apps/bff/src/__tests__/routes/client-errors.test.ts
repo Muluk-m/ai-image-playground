@@ -1,11 +1,14 @@
-import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { resolve } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { resetTestDatabase } from '@image-playground/db/testing'
 import {
   CLIENT_ERROR_LIMITS,
   CLIENT_ERROR_RECOVERY_OPERATIONS,
   CLIENT_ERRORS_PATH,
 } from '@image-playground/shared'
+import { REQUEST_ID_HEADER, withRequestContext } from '../../lib/request-context'
+import { captureLogLines } from '../helpers/logCapture'
 
 const bffRoot = resolve(import.meta.dir, '../../..')
 process.env.PORT = '0'
@@ -19,6 +22,8 @@ const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const { purgeOldClientErrors } = await import('../../lib/client-errors')
 const { log } = await import('../../lib/logger')
+const lines = captureLogLines(log)
+const handle = withRequestContext((request) => app.handle(request))
 
 afterAll(async () => {
   await close()
@@ -32,7 +37,7 @@ beforeEach(async () => {
 let address = 0
 function report(body: unknown, init: { raw?: string; ip?: string } = {}): Promise<Response> {
   address += 1
-  return app.handle(
+  return handle(
     new Request(`http://localhost${CLIENT_ERRORS_PATH}`, {
       method: 'POST',
       headers: {
@@ -252,86 +257,176 @@ it('does not let malformed diagnostic fields reject an otherwise valid error bat
   expect(await db.select().from(schema.client_errors)).toHaveLength(1)
 })
 
-it('emits structured warn logs for queue.stall reports with allowlisted fields only', async () => {
-  const warn = spyOn(log, 'warn').mockImplementation(() => {})
-  try {
-    const response = await report({
-      deviceId: 'device-fixture-stall',
-      errors: [
-        {
-          kind: 'error',
-          message: 'queue poll-failing',
-          release: 'build-stall-1',
-          traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
-          context: {
-            operation: 'queue.stall',
-            stage: 'poll-failing',
-            taskId: 'task-stall-123',
-            phase: 'running',
-            errorName: 'TypeError',
-            online: true,
-            elapsedMs: 185_432.6,
-            streak: 3,
-            untrustedField: 'must-not-be-logged',
-          },
+it('correlates a cross-origin poll with the stall log without replacing the report id', async () => {
+  lines.length = 0
+  const pollRequestId = crypto.randomUUID()
+  const origin = 'https://app.example.com'
+  const poll = await handle(
+    new Request(
+      `http://localhost/v1/queue/requests/task-stall-123/status?pollRequestId=${pollRequestId}`,
+      { headers: { origin } },
+    ),
+  )
+  expect(poll.headers.get('access-control-allow-origin')).toBe(origin)
+  expect(poll.headers.get(REQUEST_ID_HEADER)).toBe(pollRequestId)
+  const response = await report({
+    deviceId: 'device-fixture-stall',
+    errors: [
+      {
+        kind: 'error',
+        message: 'queue poll-failing',
+        release: 'build-stall-1',
+        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+        context: {
+          operation: 'queue.stall',
+          stage: 'poll-failing',
+          taskId: 'task-stall-123',
+          phase: 'running',
+          errorName: 'TypeError',
+          online: true,
+          elapsedMs: 185_432.6,
+          streak: 3,
+          attempt: 1,
+          pollRequestId,
+          headersMs: 32.7,
+          bodyMs: 0,
+          visibility: 'visible',
+          httpStatus: 200,
+          failureKind: 'decode',
+          requestId: 'must-not-be-logged',
+          untrustedField: 'must-not-be-logged',
         },
-        {
-          kind: 'error',
-          message: 'queue image-timeout',
-          context: {
-            operation: 'queue.stall',
-            stage: 'image-timeout',
-            taskId: 'task-stall-456',
-            online: 'yes',
-            elapsedMs: -10,
-            attempt: 2,
-            index: 0,
-          },
+      },
+      {
+        kind: 'error',
+        message: 'queue poll-timeout',
+        context: {
+          operation: 'queue.stall',
+          stage: 'poll-timeout',
+          headersMs: 15000,
+          visibility: 'hidden',
+          errorName: 'TimeoutError',
+          failureKind: 'timeout',
         },
-        {
-          kind: 'error',
-          message: 'unrelated error',
-          context: { operation: 'canvas.scene.save', taskId: 'ignored' },
+      },
+      {
+        kind: 'error',
+        message: 'queue image-timeout',
+        context: {
+          operation: 'queue.stall',
+          stage: 'image-timeout',
+          taskId: 'task-stall-456',
+          online: 'yes',
+          elapsedMs: -10,
+          attempt: 2,
+          index: 0,
         },
-      ],
-    })
-    expect(response.status).toBe(204)
+      },
+      {
+        kind: 'error',
+        message: 'unrelated error',
+        context: { operation: 'canvas.scene.save', taskId: 'ignored' },
+      },
+    ],
+  })
+  expect(response.status).toBe(204)
+  const reportId = response.headers.get(REQUEST_ID_HEADER)
+  expect(reportId).toBeTruthy()
+  expect(reportId).not.toBe(pollRequestId)
+  // Elysia schedules onAfterResponse via setImmediate.
+  await setImmediate()
+  const records = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+  const stalls = records.filter((record) => record.event === 'client.queue_stall')
+  expect(stalls).toHaveLength(3)
+  expect(stalls[0]).toMatchObject({
+    level: 40,
+    requestId: reportId,
+    pollRequestId,
+    stage: 'poll-failing',
+    taskId: 'task-stall-123',
+    phase: 'running',
+    errorName: 'TypeError',
+    online: true,
+    elapsedMs: 185433,
+    streak: 3,
+    attempt: 1,
+    headersMs: 33,
+    bodyMs: 0,
+    visibility: 'visible',
+    httpStatus: 200,
+    failureKind: 'decode',
+    deviceId: 'device-fixture-stall',
+    release: 'build-stall-1',
+    clientTraceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+  })
+  expect(lines.join('')).not.toContain('must-not-be-logged')
+  const access = records.find(
+    (record) => record.event === 'http.request' && record.requestId === stalls[0]?.pollRequestId,
+  )
+  expect(access?.route).toBe('GET /v1/queue/requests/:id/status')
+  expect(stalls[1]).toMatchObject({
+    stage: 'poll-timeout',
+    headersMs: 15000,
+    visibility: 'hidden',
+    errorName: 'TimeoutError',
+    failureKind: 'timeout',
+  })
+  expect(stalls[1]).not.toHaveProperty('bodyMs')
+  expect(stalls[1]).not.toHaveProperty('httpStatus')
+  expect(stalls[2]).toMatchObject({
+    stage: 'image-timeout',
+    taskId: 'task-stall-456',
+    attempt: 2,
+    index: 0,
+    deviceId: 'device-fixture-stall',
+  })
+  expect(stalls[2]).not.toHaveProperty('online')
+  expect(stalls[2]).not.toHaveProperty('elapsedMs')
+})
 
-    const stallCalls = warn.mock.calls.filter(
-      (call) =>
-        typeof call[0] === 'object' &&
-        call[0] !== null &&
-        (call[0] as Record<string, unknown>).event === 'client.queue_stall',
-    )
-    expect(stallCalls).toHaveLength(2)
-    expect(stallCalls[0]?.[0]).toEqual({
-      event: 'client.queue_stall',
-      stage: 'poll-failing',
-      taskId: 'task-stall-123',
-      phase: 'running',
-      errorName: 'TypeError',
-      online: true,
-      elapsedMs: 185433,
-      streak: 3,
-      attempt: undefined,
-      index: undefined,
-      userId: undefined,
-      deviceId: 'device-fixture-stall',
-      release: 'build-stall-1',
-      clientTraceId: '4bf92f3577b34da6a3ce929d0e0e4736',
-    })
-    expect(stallCalls[0]?.[0]).not.toHaveProperty('untrustedField')
-    expect(stallCalls[1]?.[0]).toMatchObject({
-      event: 'client.queue_stall',
-      stage: 'image-timeout',
-      taskId: 'task-stall-456',
-      online: undefined,
-      elapsedMs: undefined,
-      attempt: 2,
-      index: 0,
-      deviceId: 'device-fixture-stall',
-    })
-  } finally {
-    warn.mockRestore()
+it('omits invalid stall diagnostics and never logs client messages, URLs or credentials', async () => {
+  lines.length = 0
+  const untrusted = 'https://example.com/?token=private-value'
+  const response = await report({
+    errors: [
+      {
+        kind: 'error',
+        message: untrusted,
+        url: untrusted,
+        release: untrusted,
+        context: {
+          operation: 'queue.stall',
+          stage: untrusted,
+          taskId: untrusted,
+          phase: untrusted,
+          pollRequestId: `${crypto.randomUUID()}-extra`,
+          errorName: untrusted,
+          visibility: 'prerender',
+          failureKind: 'other',
+          attempt: 0,
+          httpStatus: 600,
+          headersMs: -1,
+          bodyMs: '15',
+          authorization: untrusted,
+        },
+      },
+    ],
+  })
+  expect(response.status).toBe(204)
+  expect(lines.join('')).not.toContain('private-value')
+  const stall = lines
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .find((line) => line.event === 'client.queue_stall')
+  expect(stall).toBeDefined()
+  for (const key of [
+    'pollRequestId',
+    'visibility',
+    'failureKind',
+    'attempt',
+    'httpStatus',
+    'headersMs',
+    'bodyMs',
+  ]) {
+    expect(stall).not.toHaveProperty(key)
   }
 })

@@ -451,6 +451,18 @@ it.each([
   expect(reports[0].context).toMatchObject({ status: 422, errorCode: code })
 })
 
+it('never attributes a queue timeout or recovery to another failed request', async () => {
+  configureErrorReporting('')
+  noteFailedTrace('0af7651916cd43dd8448eb211c80319c')
+  const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
+  const context = { operation: 'queue.stall', pollRequestId: crypto.randomUUID() }
+  reportClientError('error', new Error('queue poll-timeout'), context)
+  reportClientError('error', new Error('queue watchdog-result'), { ...context, traceId })
+  flushClientErrors()
+  const reports = (await sentBodies()).flatMap((sent) => sent.body.errors)
+  expect(reports.map((report) => report.traceId)).toEqual([undefined, traceId])
+})
+
 it('carries the trace id the error names, else the BFF request that just failed', async () => {
   configureErrorReporting('')
   const own = '4bf92f3577b34da6a3ce929d0e0e4736'

@@ -40,6 +40,7 @@ import { uploadMediaSource } from '../mediaUpload'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { taskCancelled, taskFailure } from '../taskError'
+import { traceIdOf } from '../traceContext'
 import type { BuiltinEdgeProfile, ProviderKind, PublicChannel } from './types'
 
 /**
@@ -713,22 +714,64 @@ function createPollWake() {
 
 type PollWake = ReturnType<typeof createPollWake>
 
-async function classifyPollResponse(url: string, wake?: PollWake): Promise<PollOutcome> {
-  const controller = wake?.beginRequest()
+/** 每次状态查询和兜底探测各用一个 ID。放在查询参数里，避免给跨域 GET 增加预检。 */
+class PollRequest {
+  private readonly id = crypto.randomUUID()
+  private readonly startedAt = performance.now()
+  private headersAt?: number
+  private response?: Response
+
+  async fetch(url: string, signal: AbortSignal, touch: () => void): Promise<Response> {
+    const res = await authenticatedBffFetch(`${url}?pollRequestId=${this.id}`, { signal })
+    signal.throwIfAborted()
+    this.headersAt = performance.now()
+    this.response = res
+    touch()
+    return res
+  }
+
+  diagnostics(attempt: number, outcome?: PollOutcome) {
+    const now = performance.now()
+    const timeout = outcome?.kind === 'timeout'
+    const error = outcome?.kind === 'transient' ? outcome.error : undefined
+    let failureKind: 'timeout' | 'http' | 'decode' | 'network' | undefined
+    if (timeout) failureKind = 'timeout'
+    else if (outcome?.kind === 'transient') {
+      if (this.response && !this.response.ok) failureKind = 'http'
+      else failureKind = error instanceof SyntaxError ? 'decode' : 'network'
+    }
+    return {
+      pollRequestId: this.id,
+      attempt,
+      headersMs: Math.round((this.headersAt ?? now) - this.startedAt),
+      bodyMs: this.headersAt === undefined ? undefined : Math.round(now - this.headersAt),
+      visibility: typeof document === 'undefined' ? undefined : document.visibilityState,
+      httpStatus: this.response?.status,
+      traceId: this.response && traceIdOf(this.response),
+      failureKind,
+      errorName: timeout ? 'TimeoutError' : errorNameOf(error),
+    }
+  }
+}
+
+async function classifyPollResponse(
+  url: string,
+  request: PollRequest,
+  wake: PollWake,
+): Promise<PollOutcome> {
+  const controller = wake.beginRequest()
   try {
     return await withStallTimeout(
       POLL_REQUEST_TIMEOUT_MS,
-      controller?.signal,
+      controller.signal,
       async (signal, touch) => {
         let res: Response
         try {
-          res = await authenticatedBffFetch(url, { signal })
+          res = await request.fetch(url, signal, touch)
         } catch (err) {
           if (signal.aborted) throw err
           return { kind: 'transient', error: err } satisfies PollOutcome
         }
-        // 响应头到了就重新计时：header 与 body 各给一个完整的超时窗口，body 慢一点不会被当成挂住。
-        touch()
         if (!res.ok) {
           if (!POLL_FATAL_STATUSES.has(res.status))
             return { kind: 'transient', error: new Error(`BFF status ${res.status}`) } as const
@@ -752,7 +795,7 @@ async function classifyPollResponse(url: string, wake?: PollWake): Promise<PollO
     if (isAbortError(err)) return { kind: 'timeout', woken: true }
     return { kind: 'transient', error: err }
   } finally {
-    wake?.endRequest()
+    wake.endRequest()
   }
 }
 
@@ -763,12 +806,12 @@ async function classifyPollResponse(url: string, wake?: PollWake): Promise<PollO
 async function probeResultMeta(
   base: string,
   requestId: string,
+  request: PollRequest,
 ): Promise<ResultResponse | undefined> {
   let json: ResultResponse
   try {
     json = await withStallTimeout(POLL_REQUEST_TIMEOUT_MS, undefined, async (signal, touch) => {
-      const res = await authenticatedBffFetch(`${base}/v1/queue/requests/${requestId}`, { signal })
-      touch()
+      const res = await request.fetch(`${base}/v1/queue/requests/${requestId}`, signal, touch)
       if (!res.ok) throw new Error(`BFF result ${res.status}`)
       return (await res.json()) as ResultResponse
     })
@@ -811,7 +854,8 @@ async function poll(
       const backoff = POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]!
       // 「结果确认中」只剩入库几秒：退避已涨到 5 s 的话，图早好了还要干等一轮，这一段按 1 s 看。
       await wake.sleep(phase === 'confirming' ? Math.min(backoff, CONFIRMING_POLL_MS) : backoff)
-      const outcome = await classifyPollResponse(url, wake)
+      const request = new PollRequest()
+      const outcome = await classifyPollResponse(url, request, wake)
 
       switch (outcome.kind) {
         case 'done':
@@ -829,6 +873,7 @@ async function poll(
           if (!outcome.woken) {
             failingStreak++
             reportQueueStall('poll-timeout', requestId, {
+              ...request.diagnostics(attempt + 1, outcome),
               phase,
               elapsedMs: Date.now() - startedAt,
             })
@@ -861,7 +906,7 @@ async function poll(
           phase,
           elapsedMs: Date.now() - startedAt,
           streak: failingStreak,
-          errorName: errorNameOf(lastTransientError),
+          ...request.diagnostics(attempt + 1, outcome),
         })
       }
 
@@ -873,9 +918,14 @@ async function poll(
         now - startedAt >= WATCHDOG_ELAPSED_MS
       if (stalled && now - lastProbeAt >= WATCHDOG_REPEAT_MS) {
         lastProbeAt = now
-        const meta = await probeResultMeta(base, requestId)
+        const probe = new PollRequest()
+        const meta = await probeResultMeta(base, requestId, probe)
         if (meta) {
-          reportQueueStall('watchdog-result', requestId, { phase, elapsedMs: now - startedAt })
+          reportQueueStall('watchdog-result', requestId, {
+            ...probe.diagnostics(attempt + 1),
+            phase,
+            elapsedMs: Date.now() - startedAt,
+          })
           return meta
         }
       }
