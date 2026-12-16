@@ -32,6 +32,7 @@
     "clearSearch": "Clear search"
   },
   "card": {
+    "coverFailed": "Cover could not load",
     "pin": "Favorite",
     "unpin": "Remove favorite",
     "imageEdit": "Image edit",

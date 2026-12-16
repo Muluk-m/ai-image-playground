@@ -9,6 +9,7 @@ import {
   trace,
 } from '@opentelemetry/api'
 import { tracer } from './telemetry'
+import { isUuidV4 } from './uuid'
 
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** 本次请求所在的 trace id。前端没带 traceparent 的请求靠它把错误上报和服务端链路对上。 */
@@ -16,6 +17,18 @@ export const TRACE_ID_HEADER = 'x-trace-id'
 
 /** 调用方（网关、前端）带来的 id 只在长得像 id 时沿用，免得把任意内容写进日志和响应头。 */
 const ACCEPTED_ID = /^[A-Za-z0-9._-]{8,128}$/
+const POLL_PATH = /^\/v1\/queue\/requests\/[^/]+(?:\/status)?$/
+
+function resolveRequestId(request: Request, url: URL): string {
+  const incoming = request.headers.get(REQUEST_ID_HEADER)
+  if (incoming && ACCEPTED_ID.test(incoming)) return incoming
+  // 跨域轮询用查询参数保持简单 GET，避免每次加自定义请求头触发预检。
+  if (request.method === 'GET' && POLL_PATH.test(url.pathname)) {
+    const pollRequestId = url.searchParams.get('pollRequestId')
+    if (isUuidV4(pollRequestId)) return pollRequestId
+  }
+  return crypto.randomUUID()
+}
 
 const context = new AsyncLocalStorage<{ readonly requestId: string }>()
 
@@ -33,9 +46,9 @@ export function withRequestContext<T extends Response | undefined>(
   handle: (request: Request) => T | Promise<T>,
 ): (request: Request) => Promise<T | Response> {
   return (request) => {
-    const incoming = request.headers.get(REQUEST_ID_HEADER)
-    const requestId = incoming && ACCEPTED_ID.test(incoming) ? incoming : crypto.randomUUID()
-    const pathname = new URL(request.url).pathname
+    const url = new URL(request.url)
+    const requestId = resolveRequestId(request, url)
+    const { pathname } = url
     // 健康检查、内部接口（采集容器每 2 秒一次）和静态资源不建 span，口径与访问日志一致。
     if (!isTracedPath(pathname))
       return context.run({ requestId }, async () =>

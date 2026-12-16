@@ -32,6 +32,7 @@
     "clearSearch": "清除搜索"
   },
   "card": {
+    "coverFailed": "封面加载失败",
     "pin": "收藏",
     "unpin": "取消收藏",
     "imageEdit": "图生图",

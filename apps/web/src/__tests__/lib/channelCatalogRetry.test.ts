@@ -53,7 +53,7 @@ it('does not report a missing channel while discovery is retrying, then generate
       if (url.endsWith('/submit')) {
         return Response.json({ request_id: 'rid-1', status: 'queued', submitted_at: 0 })
       }
-      if (url.endsWith('/status')) {
+      if (new URL(url, 'https://example.test').pathname.endsWith('/status')) {
         return Response.json({
           request_id: 'rid-1',
           status: 'completed',
@@ -100,7 +100,7 @@ function queueFetch(channels: PublicChannel[], urls: string[]) {
     if (url.endsWith('/submit')) {
       return Response.json({ request_id: 'rid-1', status: 'queued', submitted_at: 0 })
     }
-    if (url.endsWith('/status')) {
+    if (new URL(url, 'https://example.test').pathname.endsWith('/status')) {
       return Response.json({
         request_id: 'rid-1',
         status: 'completed',

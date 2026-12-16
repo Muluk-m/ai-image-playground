@@ -39,6 +39,40 @@ describe('request context', () => {
     }
   })
 
+  it('uses a UUIDv4 query id for queue reads only, giving valid headers precedence', async () => {
+    const seen: unknown[] = []
+    const handle = handlerRecordingLogFields(seen)
+    const pollId = crypto.randomUUID()
+    const task = '/v1/queue/requests/task-123'
+    const request = async (path: string, id: string, init?: RequestInit) => {
+      const url = new URL(path, 'http://localhost')
+      url.searchParams.set('pollRequestId', id)
+      const response = await handle(new Request(url, init))
+      const requestId = response.headers.get(REQUEST_ID_HEADER)
+      expect(seen.at(-1)).toEqual({ requestId })
+      return requestId
+    }
+
+    expect(await request(task, pollId)).toBe(pollId)
+    expect(await request(`${task}/status`, pollId)).toBe(pollId)
+    expect(await request(task, pollId, { headers: { [REQUEST_ID_HEADER]: 'bad' } })).toBe(pollId)
+    const headers = { [REQUEST_ID_HEADER]: 'edge-7f3a9c21' }
+    expect(await request(`${task}/status`, pollId, { headers })).toBe('edge-7f3a9c21')
+
+    expect(await request(task, pollId, { method: 'POST' })).not.toBe(pollId)
+    for (const path of ['/api/channels', `${task}/image/0`, `${task}/status/extra`]) {
+      expect(await request(path, pollId)).not.toBe(pollId)
+    }
+    const invalidIds = [
+      'arbitrary-value',
+      `${pollId} trailing`,
+      '00000000-0000-0000-0000-000000000000',
+    ]
+    for (const bad of invalidIds) {
+      expect(await request(`${task}/status`, bad)).not.toBe(bad)
+    }
+  })
+
   it('preserves the empty response after a WebSocket upgrade', async () => {
     const handle = withRequestContext(() => undefined)
     expect(await handle(new Request('http://localhost/ws'))).toBeUndefined()
