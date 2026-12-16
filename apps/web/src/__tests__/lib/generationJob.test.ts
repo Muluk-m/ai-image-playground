@@ -44,7 +44,7 @@ function stubQueueFlow(): void {
     const url = typeof input === 'string' ? input : (input as Request).url
     if (url.endsWith('/submit'))
       return Response.json({ request_id: 'rid-1', status: 'queued', submitted_at: 0 })
-    if (url.endsWith('/status'))
+    if (new URL(url, 'https://example.test').pathname.endsWith('/status'))
       return Response.json({ request_id: 'rid-1', status: 'completed', submitted_at: 0 })
     if (/\/image\/\d+$/.test(url))
       return new Response(Uint8Array.from([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } })
@@ -253,7 +253,7 @@ describe('受理与结算通知', () => {
       const url = input instanceof Request ? input.url : String(input)
       if (url.endsWith('/submit'))
         return Response.json({ request_id: 'rid-multi', status: 'queued' })
-      if (url.endsWith('/status'))
+      if (new URL(url, 'https://example.test').pathname.endsWith('/status'))
         return Response.json({
           status: 'completed',
           result: { images: [0, 1, 2, 3].map((index) => ({ index, mime: 'image/png' })) },
@@ -389,7 +389,8 @@ describe('刷新后续跑与首次提交同一套收尾', () => {
   function stubResumeStatus(status: Record<string, unknown>): void {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : (input as Request).url
-      if (url.endsWith('/status')) return Response.json({ request_id: 'rid-1', ...status })
+      if (new URL(url, 'https://example.test').pathname.endsWith('/status'))
+        return Response.json({ request_id: 'rid-1', ...status })
       throw new Error(`unexpected fetch in test: ${url}`)
     })
   }
