@@ -590,6 +590,16 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   const mediaId = detail.outputs[0].mediaId
   expect(detail.outputs[0]).toMatchObject({ index: 0, width: 8, height: 6 })
   const { objectStore } = await import('../../lib/objectStore')
+  const read = spyOn(durable, 'read')
+  try {
+    read.mockRejectedValueOnce(Object.assign(new Error('archive missing'), { code: 'NoSuchKey' }))
+    // The queue copy can still satisfy the original request if the durable copy is gone.
+    const fallback = await request(`/v1/queue/requests/${id}/output/0`, deviceB)
+    expect(fallback.status).toBe(200)
+    expect(new Uint8Array(await fallback.arrayBuffer())).toEqual(new Uint8Array(original))
+  } finally {
+    read.mockRestore()
+  }
   await objectStore().deletePrefix(`${id}/`)
   expect((await request(`/v1/queue/requests/${id}/output/0`, deviceB)).status).toBe(200)
   const { purgeOldTasks } = await import('../../lib/maintenance')
@@ -618,6 +628,26 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   const legacyImage = await request(`/v1/queue/requests/${id}/output/0`, deviceB)
   expect(legacyImage.status).toBe(200)
   expect(new Uint8Array(await legacyImage.arrayBuffer())).toEqual(new Uint8Array(original))
+
+  const readAfterPurge = spyOn(durable, 'read')
+  try {
+    readAfterPurge.mockRejectedValueOnce(new Error('temporary storage outage'))
+    const temporary = await request(`/v1/queue/requests/${id}/image/0`, deviceB)
+    expect(temporary.status).toBe(502)
+    expect(await temporary.json()).toEqual({ error: 'object_storage_error' })
+    const recovered = await request(`/v1/queue/requests/${id}/image/0`, deviceB)
+    expect(recovered.status).toBe(200)
+    expect(new Uint8Array(await recovered.arrayBuffer())).toEqual(new Uint8Array(original))
+
+    readAfterPurge.mockRejectedValueOnce(
+      Object.assign(new Error('archive missing'), { code: 'NoSuchKey' }),
+    )
+    const missing = await request(`/v1/queue/requests/${id}/image/0`, deviceB)
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toEqual({ error: 'image_not_found' })
+  } finally {
+    readAfterPurge.mockRestore()
+  }
   expect((await request(`/v1/queue/requests/${id}/image/0`, stranger)).status).toBe(404)
   expect(calls).toBe(1)
 })
