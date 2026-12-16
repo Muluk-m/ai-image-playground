@@ -5,6 +5,7 @@ import type {
 } from '@image-playground/shared'
 import Konva from 'konva'
 import type { GenerationActivity } from '../../../lib/generationActivity'
+import type { ImageDeliveryStatus } from '../../../lib/taskError'
 import type { CanvasProfileSnapshot } from '../../../store'
 import type { TaskParams } from '../../../types'
 import {
@@ -41,7 +42,7 @@ export interface CanvasTaskMeta {
   /** BFF submit 成功后经 onQueueSubmitted 回填；有它才能 resume 续 poll。 */
   bffRequestId?: string
   /** 生成已完成，原占位框可按队列号重新取图。 */
-  deliveryPending?: true
+  deliveryStatus?: ImageDeliveryStatus
   /** 发起时的 profile 来源，决定重开后能否恢复（仅 builtin-edge 可恢复）。 */
   source: 'builtin-edge' | 'user-byok'
   /** 人话需求（不含指令样板），供失效 / 错误态「重试」与落历史复用。 */

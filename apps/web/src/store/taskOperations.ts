@@ -21,6 +21,7 @@ import {
 } from '../lib/db'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
+import { confirmNewGeneration } from '../lib/generationRetryConfirmation'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,
@@ -148,7 +149,22 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
  * 重试失败的任务：创建新任务并执行。像素只在平台上的记录先搬回本机，重试和本机记录走同一条路。
  */
 export async function retryTask(task: TaskRecord) {
-  if (task.deliveryPending && task.status !== 'done') return retryImageDelivery(task)
+  const state = useStore.getState()
+  task = state.tasks.find((row) => row.id === task.id) ?? task
+  if (task.status !== 'done' && task.deliveryStatus === 'retryable') return retryImageDelivery(task)
+  if (task.status !== 'done' && task.deliveryStatus === 'unavailable') {
+    if (state.confirmDialog) return
+    const taskId = task.id
+    state.setConfirmDialog(
+      confirmNewGeneration(() => {
+        const latest = useStore.getState().tasks.find((row) => row.id === taskId)
+        if (latest?.status === 'error' && latest.deliveryStatus === 'unavailable') {
+          void retryLocalTask(latest)
+        }
+      }),
+    )
+    return
+  }
   if (isVideoTask(task)) {
     if (!task.remoteOnly) return retryVideoTask(task)
     const { showToast } = useStore.getState()

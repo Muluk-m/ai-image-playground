@@ -3,6 +3,7 @@ import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/api
 import { reloadQueueImages } from '../../../lib/channels/queueClient'
 import { activityFromCanvas, applyGenerationActivity } from '../../../lib/generationActivity'
 import { startGeneration, superviseGeneration } from '../../../lib/generationJob'
+import { confirmNewGeneration } from '../../../lib/generationRetryConfirmation'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
 import { useStore } from '../../../store'
 import type { TaskParams } from '../../../types'
@@ -254,10 +255,28 @@ export async function submitFromCanvas(
 export function retryCanvasTask(editor: CanvasEditor, placeholder: PlaceholderView): void {
   const meta = placeholder.meta
   if (meta.video) return retryCanvasVideo(editor, placeholder)
-  if (meta.deliveryPending && meta.bffRequestId) {
+  if (meta.deliveryStatus === 'unavailable') {
+    const state = useStore.getState()
+    if (state.confirmDialog) return
+    state.setConfirmDialog(
+      confirmNewGeneration(() => {
+        const current = editor.getPlaceholder(placeholder.id)
+        if (current?.status === 'error' && current.meta.deliveryStatus === 'unavailable') {
+          resubmitCanvasTask(editor, current)
+        }
+      }),
+    )
+    return
+  }
+  if (meta.deliveryStatus === 'retryable' && meta.bffRequestId) {
     const current = editor.getPlaceholder(placeholder.id)
     const requestId = meta.bffRequestId
-    if (current?.status !== 'error' || current.meta.bffRequestId !== requestId) return
+    if (
+      current?.status !== 'error' ||
+      current.meta.bffRequestId !== requestId ||
+      current.meta.deliveryStatus !== 'retryable'
+    )
+      return
     const activity = applyGenerationActivity(activityFromCanvas(current), 'retry')
     editor.updatePlaceholder(current.id, { status: 'loading', message: '', meta: { activity } })
     void superviseGeneration(
@@ -267,6 +286,11 @@ export function retryCanvasTask(editor: CanvasEditor, placeholder: PlaceholderVi
     )
     return
   }
+  resubmitCanvasTask(editor, placeholder)
+}
+
+function resubmitCanvasTask(editor: CanvasEditor, placeholder: PlaceholderView): void {
+  const meta = placeholder.meta
   const retained = recallCanvasInputs(meta.taskId)
   const inputImageDataUrls = retained?.inputImageDataUrls ?? []
 

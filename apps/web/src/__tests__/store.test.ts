@@ -957,14 +957,14 @@ describe('startup task migration', () => {
       id: 'delivery-running',
       status: 'running',
       bffRequestId: 'rid-active',
-      deliveryPending: true,
+      deliveryStatus: 'retryable',
       activity: { phase: 'submitting' },
     })
     const failed = task({
       id: 'delivery-error',
       status: 'error',
       bffRequestId: 'rid-failed',
-      deliveryPending: true,
+      deliveryStatus: 'retryable',
       activity: { phase: 'failed' },
     })
     await putTask(pending)
@@ -986,7 +986,7 @@ describe('startup task migration', () => {
       const lookup = (id: string) => useStore.getState().tasks.find((row) => row.id === id)
       await vi.waitFor(() => expect(lookup(pending.id)?.status).toBe('done'))
       expect(lookup(pending.id)?.outputImages).toHaveLength(1)
-      expect(lookup(failed.id)).toMatchObject({ status: 'error', deliveryPending: true })
+      expect(lookup(failed.id)).toMatchObject({ status: 'error', deliveryStatus: 'retryable' })
       expect(urls.filter((url) => url.includes('/v1/queue/'))).toEqual([
         expect.stringMatching(/\/requests\/rid-active$/),
         expect.stringMatching(/\/requests\/rid-active\/image\/0$/),
@@ -2749,7 +2749,7 @@ describe('submitPrepared 显式参数提交接缝', () => {
       useStore.setState({ prompt: '保存失败后恢复' })
       await submitTask()
       await waitUntil(
-        () => useStore.getState().tasks[0]?.deliveryPending,
+        () => useStore.getState().tasks[0]?.deliveryStatus === 'retryable',
         'missing delivery failure',
       )
       const original = useStore.getState().tasks[0]!
@@ -2767,6 +2767,53 @@ describe('submitPrepared 显式参数提交接缝', () => {
     } finally {
       fetch.mockRestore()
       store.mockRestore()
+    }
+  })
+
+  it.each([
+    ['missing metadata', 404, { error: 'task_not_found' }],
+    ['gone', 410, {}],
+    ['completed without images', 200, { status: 'completed', images: [] }],
+  ] as const)('%s stops recovery and requires confirmation before a new task', async (_, status, body) => {
+    const original = task({
+      id: 'delivery-unavailable',
+      status: 'error',
+      platformTask: true,
+      bffRequestId: 'rid-unavailable',
+      deliveryStatus: 'retryable',
+      prompt: '从原提示词重新生成',
+    })
+    useStore.setState({ tasks: [original], confirmDialog: null })
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json(body, { status }))
+    try {
+      await retryTask(original)
+      expect(useStore.getState().tasks[0]).toMatchObject({
+        id: original.id,
+        status: 'error',
+        error: '原结果已无法取回',
+      })
+      expect(useStore.getState().confirmDialog).toBeNull()
+      // A stale card must not resume an unavailable result or directly create a new order.
+      await retryTask(original)
+      const dialog = useStore.getState().confirmDialog
+      expect(dialog?.confirmText).toBe('重新生成')
+      expect(dialog?.showCancel).toBe(true)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(callImageApi).not.toHaveBeenCalled()
+      useStore.getState().setConfirmDialog(null)
+      expect(callImageApi).not.toHaveBeenCalled()
+      await retryTask(original)
+      const confirm = useStore.getState().confirmDialog?.action
+      confirm?.()
+      confirm?.()
+      await vi.waitFor(() => expect(callImageApi).toHaveBeenCalledOnce())
+      expect(useStore.getState().tasks.some((row) => row.id === original.id)).toBe(true)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      fetch.mockRestore()
+      useStore.getState().setConfirmDialog(null)
     }
   })
 

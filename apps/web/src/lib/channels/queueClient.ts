@@ -312,11 +312,16 @@ async function fetchCompletedImages(
   const downloadController = new AbortController()
   const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
   try {
-    const meta = inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal))
-    if (!meta.images?.length) throw new UserFacingError(i18next.t('queue.noOutput', { ns: 'lib' }))
+    const meta =
+      inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
+    if (Array.isArray(meta.images) && meta.images.length === 0) {
+      throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
+    }
     const images = await Promise.all(
       meta.images.map((m) =>
-        fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal),
+        fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal, {
+          completedResult: true,
+        }),
       ),
     )
     const revisedPrompts = meta.images.map((m) => m.revised_prompt)
@@ -332,6 +337,7 @@ async function fetchCompletedImages(
     }
   } catch (cause) {
     downloadController.abort()
+    if (cause instanceof ImageDeliveryError) throw cause
     throw new ImageDeliveryError(cause)
   } finally {
     clearTimeout(timer)
@@ -905,14 +911,26 @@ async function poll(
   })
 }
 
+/** Route's definitive absence, not a proxy 404 or the image route's temporary not_ready. */
+async function isMissingQueueResult(res: Response, code: 'task_not_found' | 'image_not_found') {
+  if (res.status === 410) return true
+  if (res.status !== 404) return false
+  const body: unknown = await res.json().catch(() => null)
+  return typeof body === 'object' && body !== null && 'error' in body && body.error === code
+}
+
 async function fetchResultMeta(
   base: string,
   requestId: string,
   signal?: AbortSignal,
+  completedImageResult = false,
 ): Promise<ResultResponse> {
   const url = `${base}/v1/queue/requests/${requestId}`
   const res = await authenticatedBffFetch(url, { signal })
   if (!res.ok) {
+    if (completedImageResult && (await isMissingQueueResult(res, 'task_not_found'))) {
+      throw new ImageDeliveryError(new Error('missing_result_meta'), 'unavailable')
+    }
     throw new UserFacingError(i18next.t('queue.resultMetaFailed', { ns: 'lib' }))
   }
   const json = (await res.json()) as ResultResponse
@@ -990,6 +1008,7 @@ export async function fetchImageDataUrl(
     readonly stallTimeoutMs?: number
     readonly attempts?: number
     readonly maxBytes?: number
+    readonly completedResult?: true
   },
 ): Promise<string> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
@@ -1001,7 +1020,12 @@ export async function fetchImageDataUrl(
       const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
         const res = await authenticatedBffFetch(url, { signal: inner })
         touch()
-        if (!res.ok) return { ok: false } as const
+        if (!res.ok) {
+          if (options?.completedResult && (await isMissingQueueResult(res, 'image_not_found'))) {
+            throw new ImageDeliveryError(new Error('missing_result_image'), 'unavailable')
+          }
+          return { ok: false } as const
+        }
         const mime = res.headers.get('content-type') ?? fallbackMime
         return { ok: true, mime, bytes: await readBodyWithProgress(res, touch, maxBytes) } as const
       })

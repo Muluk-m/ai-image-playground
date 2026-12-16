@@ -35,7 +35,7 @@ export function recoverCanvasTasks(editor: CanvasEditor): void {
     } else if (meta.source === 'builtin-edge' && meta.bffRequestId) {
       // 参数优先用发起时的快照（随 meta 持久化），跨会话恢复保真；旧占位框无快照则当前参数兜底。
       const params = meta.params ?? snapshotParams()
-      if (meta.deliveryPending) {
+      if (meta.deliveryStatus === 'retryable') {
         const requestId = meta.bffRequestId
         void superviseGeneration(resumedCanvasJob(placeholder, params), sink, () =>
           reloadQueueImages(requestId),

@@ -677,7 +677,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
               ? revisedPromptByImage
               : undefined,
           ...generationPatch(latest, 'succeed'),
-          deliveryPending: undefined,
+          deliveryStatus: undefined,
           error: null,
           errorCode: undefined,
           finishedAt: Date.now(),
@@ -733,7 +733,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         }
         updateTaskInStore(job.taskId, {
           ...generationPatch(latestTask, event),
-          deliveryPending: latestTask.bffRequestId && failure.deliveryFailed ? true : undefined,
+          deliveryStatus: latestTask.bffRequestId ? failure.deliveryStatus : undefined,
           error: errorMessage,
           errorCode: failure.code,
           ...getRawErrorPayload(failure.error),
@@ -873,7 +873,7 @@ const activeGenerationTaskIds = new Set<string>()
 export async function retryImageDelivery(task: TaskRecord): Promise<void> {
   const current = useStore.getState().tasks.find((row) => row.id === task.id)
   if (
-    !current?.deliveryPending ||
+    current?.deliveryStatus !== 'retryable' ||
     current.status !== 'error' ||
     !current.bffRequestId ||
     current.bffRequestId !== task.bffRequestId ||
@@ -913,7 +913,7 @@ async function resumePlatformTasksAfterCatalog(): Promise<void> {
   for (const task of useStore.getState().tasks) {
     // 只续刷新前正在取图的任务。历史失败仍由用户点重试，避免每次启动都下载过期结果。
     if (!isResumablePlatformTask(task)) continue
-    if (task.deliveryPending && task.bffRequestId) void resumeStoredTask(task)
+    if (task.deliveryStatus === 'retryable' && task.bffRequestId) void resumeStoredTask(task)
     else pendingCatalogResumeIds.add(task.id)
   }
   if (pendingCatalogResumeIds.size === 0) return
@@ -933,7 +933,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     return
   }
   // 清单还没到时先留在待恢复集合里。Gemini 档案这时会被暂时看成 openai。
-  if (!channelsSettled() && !task.deliveryPending) return
+  if (!channelsSettled() && task.deliveryStatus !== 'retryable') return
   if (activeGenerationTaskIds.has(task.id)) return
   activeGenerationTaskIds.add(task.id)
   try {
@@ -943,7 +943,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     }
     const { settings } = useStore.getState()
     const taskProfile = getTaskApiProfile(settings, task)
-    if (!taskProfile && task.apiProfileId && !task.deliveryPending) {
+    if (!taskProfile && task.apiProfileId && task.deliveryStatus !== 'retryable') {
       updateTaskInStore(task.id, {
         ...generationPatch(task, 'fail'),
         error: i18next.t('task.profileMissing', { ns: 'store' }),
@@ -969,7 +969,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
       stored: Promise.resolve(),
     }
 
-    if (task.deliveryPending && task.bffRequestId) {
+    if (task.deliveryStatus === 'retryable' && task.bffRequestId) {
       const requestId = task.bffRequestId
       await superviseGeneration(job, report, () => reloadQueueImages(requestId))
       return

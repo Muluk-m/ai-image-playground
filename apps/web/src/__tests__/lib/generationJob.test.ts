@@ -271,7 +271,7 @@ describe('受理与结算通知', () => {
       },
       sink,
     )
-    await vi.waitFor(() => expect(failures[0]?.deliveryFailed).toBe(true))
+    await vi.waitFor(() => expect(failures[0]?.deliveryStatus).toBe('retryable'))
     expect(references).toEqual([{ kind: 'queue', requestId: 'rid-multi' }])
     expect(delivered).toEqual([])
     expect(overlay.errored).not.toHaveBeenCalled()
