@@ -70,7 +70,7 @@ describe('callImageApi', () => {
           },
         )
       }
-      if (url.endsWith('/status')) {
+      if (new URL(url, 'https://example.test').pathname.endsWith('/status')) {
         return new Response(
           JSON.stringify({ request_id: 'rid-1', status: 'completed', submitted_at: 0 }),
           {

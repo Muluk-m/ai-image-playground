@@ -77,17 +77,21 @@ function routeFetch(routes: { status?: Handler; result?: Handler; image?: Handle
     result: [],
     image: [],
   }
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input)
+  const requests: { id: string | null; headers: Headers }[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const { pathname: url, searchParams } = new URL(String(input), 'https://app.example.com')
     if (url.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
     const key = url.endsWith('/status') ? 'status' : url.includes('/image/') ? 'image' : 'result'
+    if (key !== 'image') {
+      requests.push({ id: searchParams.get('pollRequestId'), headers: new Headers(init?.headers) })
+    }
     counts[key] += 1
     times[key].push(Date.now())
     const handler = routes[key]
     if (!handler) throw new Error(`unexpected ${key} request`)
     return await handler(counts[key])
   })
-  return { counts, times }
+  return { counts, times, requests }
 }
 
 async function load() {
@@ -127,6 +131,13 @@ describe('队列轮询与取图的超时、兜底', () => {
     // 第二次请求发生在第一次超时（10 s）并退避之后，而不是永远等下去。
     expect(times.status[1]! - times.status[0]!).toBeGreaterThanOrEqual(10_000)
     expect(stages()).toEqual(['poll-timeout'])
+    expect(reportClientError.mock.calls[0]![2]).toMatchObject({
+      attempt: 1,
+      headersMs: 10_000,
+      failureKind: 'timeout',
+      errorName: 'TimeoutError',
+    })
+    expect(reportClientError.mock.calls[0]![2].bodyMs).toBeUndefined()
   })
 
   it('连续超时不计入连续失败，不会因为超时放弃轮询', async () => {
@@ -154,13 +165,78 @@ describe('队列轮询与取图的超时、兜底', () => {
         { status: 200 },
       )
     const { counts } = routeFetch({
-      status: (n) => (n === 1 ? stuckBody() : json(completed)),
+      status: (n) => {
+        if (n !== 1) return json(completed)
+        vi.advanceTimersByTime(275)
+        return stuckBody()
+      },
       image: imageResponse,
     })
     const done = callQueueChannelApi(opts(), profile, channel)
     await vi.runAllTimersAsync()
     await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
     expect(counts.status).toBe(2)
+    expect(reportClientError.mock.calls[0]![2]).toMatchObject({
+      headersMs: 275,
+      bodyMs: 10_000,
+      httpStatus: 200,
+      failureKind: 'timeout',
+    })
+  })
+
+  it.each([
+    [
+      'network',
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+      undefined,
+      'TypeError',
+    ],
+    ['decode', () => new Response('{'), 200, 'SyntaxError'],
+    ['http', () => json({}, 503), 503, 'Error'],
+  ] as const)('区分 %s 失败和兜底查询，跨域 GET 不增加预检', async (failureKind, status, httpStatus, errorName) => {
+    const { callQueueChannelApi } = await load()
+    // 每例 resetModules 后要和 load() 使用同一个配置实例，静态导入会指向旧实例。
+    const { getRuntimeConfig, _setRuntimeConfigForTesting } = await import(
+      '../../../lib/runtimeConfig'
+    )
+    const config = getRuntimeConfig()
+    _setRuntimeConfigForTesting({
+      ...config,
+      bff: { ...config.bff, baseUrl: 'https://bff.example.com' },
+    })
+    vi.stubGlobal('location', new URL('https://app.example.com/'))
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'hidden' }))
+    const { requests } = routeFetch({
+      status,
+      result: () => json(resultCompleted),
+      image: imageResponse,
+    })
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    await done
+    expect(requests).toHaveLength(4)
+    expect(new Set(requests.map((r) => r.id)).size).toBe(4)
+    for (const { id, headers } of requests) {
+      expect(id).toMatch(/^[a-f0-9-]{36}$/)
+      expect(headers.has('x-request-id')).toBe(false)
+      expect(headers.has('traceparent')).toBe(false)
+    }
+    expect(reportClientError.mock.calls[0]![2]).toMatchObject({
+      stage: 'poll-failing',
+      attempt: 3,
+      pollRequestId: requests[2]!.id,
+      visibility: 'hidden',
+      failureKind,
+      httpStatus,
+      errorName,
+    })
+    expect(reportClientError.mock.calls[1]![2]).toMatchObject({
+      stage: 'watchdog-result',
+      pollRequestId: requests[3]!.id,
+      httpStatus: 200,
+    })
   })
 
   it('响应头与响应体各有一个超时窗口：头慢、体也慢但各自不超 10 s，不会被误判挂住', async () => {

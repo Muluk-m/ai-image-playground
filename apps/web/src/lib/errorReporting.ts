@@ -159,7 +159,11 @@ function boundedContext(
  * 错误或它的 cause 链上带的 trace id 优先（构造错误时从响应挂上，见 traceContext.tagTraceId）；
  * 都没有才取最近一次失败的 BFF 请求作兜底。
  */
-function reportTraceId(error: unknown): string | undefined {
+function reportTraceId(error: unknown, context?: Record<string, unknown>): string | undefined {
+  // 轮询已按请求精确关联。没收到响应头时不要借用其他并发任务最近失败的链路。
+  if (context?.operation === 'queue.stall' && context.pollRequestId) {
+    return isTraceId(context.traceId) ? context.traceId : undefined
+  }
   const seen = new Set<unknown>()
   let current = error
   for (let depth = 0; depth < 5 && current !== undefined && !seen.has(current); depth += 1) {
@@ -225,7 +229,7 @@ export function reportClientError(
   accepted += 1
   if (error instanceof Error) reportedErrors.add(error)
   const release = currentRelease()
-  const traceId = reportTraceId(error)
+  const traceId = reportTraceId(error, diagnosticContext)
   const safeName = clip(described.name, CLIENT_ERROR_LIMITS.name)
   const safeMessage = clip(described.message, CLIENT_ERROR_LIMITS.message) ?? 'Unknown error'
   const safeStack = clip(described.stack, CLIENT_ERROR_LIMITS.stack)

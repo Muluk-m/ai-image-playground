@@ -6,10 +6,12 @@ import {
   type ClientErrorRecovery,
   type ClientErrorReport,
   isClientErrorRecoveryOperation,
+  TASK_PROGRESS_PHASES,
 } from '@image-playground/shared'
 import { inArray, lt } from 'drizzle-orm'
 import { db, schema } from '../db/client'
 import { log } from './logger'
+import { isUuidV4 } from './uuid'
 
 export const CLIENT_ERROR_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -101,14 +103,7 @@ export function parseClientErrorBatch(raw: string): ParsedClientErrorBatch | nul
     for (const item of recoveries.slice(0, CLIENT_ERROR_LIMITS.batch)) {
       if (!item || typeof item !== 'object') continue
       const entry = item as Record<string, unknown>
-      if (
-        !isClientErrorRecoveryOperation(entry.operation) ||
-        typeof entry.incidentId !== 'string' ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-          entry.incidentId,
-        )
-      )
-        continue
+      if (!isClientErrorRecoveryOperation(entry.operation) || !isUuidV4(entry.incidentId)) continue
       recovered.push({ incidentId: entry.incidentId, operation: entry.operation })
     }
   }
@@ -165,6 +160,23 @@ export interface ClientErrorMeta {
   userAgent: string | null
 }
 
+const STALL_STAGES = ['poll-failing', 'poll-timeout', 'watchdog-result', 'image-timeout']
+const STALL_PHASES = [...TASK_PROGRESS_PHASES, 'running']
+const STALL_FAILURES = ['timeout', 'network', 'http', 'decode']
+const STALL_ERRORS = [
+  'Error',
+  'TypeError',
+  'SyntaxError',
+  'AbortError',
+  'NetworkError',
+  'SecurityError',
+  'TimeoutError',
+]
+
+function allowedValue(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === 'string' && allowed.includes(value) ? value : undefined
+}
+
 function finiteNonNegativeInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.round(value)
@@ -183,21 +195,38 @@ export function logClientQueueStalls(
   for (const report of reports) {
     const context = report.context
     if (!context || context.operation !== 'queue.stall') continue
+    const { attempt, httpStatus, pollRequestId, taskId, visibility } = context
     log.warn(
       {
         event: 'client.queue_stall',
-        stage: clip(context.stage, 64),
-        taskId: clip(context.taskId, 80),
-        phase: clip(context.phase, 64),
-        errorName: clip(context.errorName, 80),
+        stage: allowedValue(context.stage, STALL_STAGES),
+        taskId: typeof taskId === 'string' && /^[\w-]{1,80}$/.test(taskId) ? taskId : undefined,
+        phase: allowedValue(context.phase, STALL_PHASES),
+        errorName: allowedValue(context.errorName, STALL_ERRORS),
+        // requestId 属于上报请求。用 pollRequestId 关联被诊断的 http.request。
+        pollRequestId: isUuidV4(pollRequestId) ? pollRequestId : undefined,
+        headersMs: finiteNonNegativeInt(context.headersMs),
+        bodyMs: finiteNonNegativeInt(context.bodyMs),
+        visibility: visibility === 'visible' || visibility === 'hidden' ? visibility : undefined,
+        httpStatus:
+          typeof httpStatus === 'number' &&
+          Number.isInteger(httpStatus) &&
+          httpStatus >= 100 &&
+          httpStatus < 600
+            ? httpStatus
+            : undefined,
+        failureKind: allowedValue(context.failureKind, STALL_FAILURES),
         online: typeof context.online === 'boolean' ? context.online : undefined,
         elapsedMs: finiteNonNegativeInt(context.elapsedMs),
         streak: finiteNonNegativeInt(context.streak),
-        attempt: finiteNonNegativeInt(context.attempt),
+        attempt:
+          typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt >= 1
+            ? attempt
+            : undefined,
         index: finiteNonNegativeInt(context.index),
         userId: meta.userId ?? undefined,
         deviceId: meta.deviceId ?? undefined,
-        release: report.release,
+        release: report.release && /^[\w.-]+$/.test(report.release) ? report.release : undefined,
         clientTraceId: report.traceId,
       },
       'client reported queue stall',
