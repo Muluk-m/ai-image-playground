@@ -2783,7 +2783,11 @@ describe('submitPrepared 显式参数提交接缝', () => {
       deliveryStatus: 'retryable',
       prompt: '从原提示词重新生成',
     })
-    useStore.setState({ tasks: [original], confirmDialog: null })
+    useStore.setState({
+      tasks: [original],
+      confirmDialog: null,
+      setConfirmDialog: (confirmDialog) => useStore.setState({ confirmDialog }),
+    })
     const fetch = vi
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => Response.json(body, { status }))
