@@ -238,6 +238,7 @@ export default function SetHistoryCard({
     const phase = activityFromRecord(task).phase
     return phase === 'failed' || phase === 'stale'
   })
+  const bulkRetryable = failedTasks.filter((task) => task.deliveryStatus !== 'unavailable')
   const failed = failedTasks.length
   const previews = tasks.flatMap((task) => task.outputImages).slice(0, PREVIEW_LIMIT)
   // 失败的那几张单独列在下面，格子里只摆出了图的、在跑的和排队的。
@@ -316,13 +317,13 @@ export default function SetHistoryCard({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {batch && failedTasks.length > 1 && (
+          {batch && bulkRetryable.length > 1 && (
             <Button
               variant="ghost"
               size="xs"
               type="button"
-              disabled={failedTasks.every((task) => retryingIds.has(task.id))}
-              onClick={() => triggerRetry(failedTasks)}
+              disabled={bulkRetryable.every((task) => retryingIds.has(task.id))}
+              onClick={() => triggerRetry(bulkRetryable)}
               className="text-muted-foreground"
             >
               <Icon name="refresh" size="xs" />

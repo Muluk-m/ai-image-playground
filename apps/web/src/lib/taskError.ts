@@ -19,12 +19,34 @@ export function taskFailure(message: string, errorType?: TaskErrorType): Error {
   return error
 }
 
-/** 已看到服务端 completed。此后的错误只允许取回原结果。 */
+export type ImageDeliveryStatus = 'retryable' | 'unavailable'
+
+export interface StoredImageDelivery {
+  deliveryStatus?: ImageDeliveryStatus
+  /** Legacy marker in persisted tasks and canvases. Never written by the new delivery path. */
+  deliveryPending?: true
+}
+
+export function storedImageDeliveryStatus(
+  record: StoredImageDelivery,
+): ImageDeliveryStatus | undefined {
+  return record.deliveryStatus ?? (record.deliveryPending ? 'retryable' : undefined)
+}
+
+/** 服务端已完成：临时故障只取回原单；确认不可用时只能经用户确认另起新单。 */
 export class ImageDeliveryError extends UserFacingError {
   readonly cause: unknown
 
-  constructor(cause: unknown) {
-    super(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
+  constructor(
+    cause: unknown,
+    readonly deliveryStatus: ImageDeliveryStatus = 'retryable',
+  ) {
+    super(
+      i18next.t(
+        deliveryStatus === 'unavailable' ? 'queue.resultUnavailable' : 'queue.imageFetchFailed',
+        { ns: 'lib' },
+      ),
+    )
     this.cause = cause
   }
 }

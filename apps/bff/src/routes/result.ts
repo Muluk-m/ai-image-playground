@@ -171,8 +171,12 @@ async function serveOutput(
           'private, no-store',
           request.headers.get('range'),
         )
-      } catch {
-        return Response.json({ error: 'object_storage_error' }, { status: 502 })
+      } catch (error) {
+        if (!isMissingStoredImage(image.mime, error)) {
+          return Response.json({ error: 'object_storage_error' }, { status: 502 })
+        }
+        // A completed queue record can still have another copy of the image.
+        if (!task || task.status !== 'completed') return missingOutputImage()
       }
     }
   }
@@ -186,7 +190,7 @@ async function serveOutput(
     return Response.json({ error: 'bad_index' }, { status: 400 })
 
   const ref = resolveImageBytesRef(provider, task.result_payload, idx)
-  if (!ref) return Response.json({ error: 'image_not_found' }, { status: 404 })
+  if (!ref) return missingOutputImage()
 
   // Ownership is immutable. Owned bytes must not enter shared caches.
   const cacheControl = `${task.user_id === null ? 'public' : 'private'}, max-age=31536000, immutable`
@@ -212,7 +216,8 @@ async function serveOutput(
         cacheControl,
         range,
       )
-    } catch {
+    } catch (error) {
+      if (isMissingStoredImage(ref.mime, error)) return missingOutputImage()
       return Response.json({ error: 'object_storage_error' }, { status: 502 })
     }
   }
@@ -239,6 +244,21 @@ async function serveOutput(
     return Response.json({ error: `upstream_image_${upstream.status}` }, { status: 502 })
   }
   return new Response(upstream.body, { status: upstream.status === 206 ? 206 : 200, headers })
+}
+
+function missingOutputImage(): Response {
+  return Response.json({ error: 'image_not_found' }, { status: 404 })
+}
+
+/** Only a definitive key miss from the storage SDK; never infer from a generic 404 or read failure. */
+function isMissingStoredImage(mime: string, error: unknown): boolean {
+  return (
+    mime.startsWith('image/') &&
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'NoSuchKey'
+  )
 }
 
 /** `<video>` 拖进度条要靠 Range；图片全量返回即可，不必声明可寻址。 */

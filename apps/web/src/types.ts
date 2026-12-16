@@ -16,6 +16,7 @@ import {
 } from '@image-playground/shared'
 import type { ClientProfile } from './lib/channels/types'
 import type { GenerationActivity } from './lib/generationActivity'
+import type { StoredImageDelivery } from './lib/taskError'
 
 // ===== 设置 =====
 
@@ -152,7 +153,7 @@ export interface TaskVideoMeta {
   sourceOutputIndex?: number
 }
 
-export interface TaskRecord {
+export interface TaskRecord extends StoredImageDelivery {
   id: string
   /** 媒体类型：缺席按 'image' 处理，向后兼容既有本地与云端图片记录。 */
   mediaKind?: 'image' | 'video'
@@ -181,8 +182,6 @@ export interface TaskRecord {
   platformTask?: true
   /** BFF queue 模式的 request_id，刷新页面后用于恢复轮询 */
   bffRequestId?: string
-  /** 服务端已完成但交付未完成。重试只能读取原队列结果。 */
-  deliveryPending?: true
   /** BFF 队列报上来的阶段。新写入以 `activity` 为准，这个字段只是它的投影。 */
   queuePhase?: TaskProgressPhase
   /** `activity.phase === 'cancelled'` 的投影。 */

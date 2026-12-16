@@ -21,6 +21,7 @@ import {
 } from '../lib/db'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
+import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,
@@ -45,6 +46,7 @@ import {
   readRemoteGeneration,
 } from '../lib/remoteGenerations'
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
+import { storedImageDeliveryStatus } from '../lib/taskError'
 import {
   captureTaskVideoPoster,
   fallbackVideoPoster,
@@ -64,7 +66,13 @@ import {
   type WorkbenchVariant,
   workbenchSink,
 } from './generation'
-import { imageIdsInUse, referencedNow, updateTaskInStore, useStore } from './state'
+import {
+  confirmDialogAsync,
+  imageIdsInUse,
+  referencedNow,
+  updateTaskInStore,
+  useStore,
+} from './state'
 import {
   builtinProfileId,
   createSettingsForApiProfile,
@@ -148,7 +156,13 @@ export async function materializeRemoteTask(task: TaskRecord): Promise<TaskRecor
  * 重试失败的任务：创建新任务并执行。像素只在平台上的记录先搬回本机，重试和本机记录走同一条路。
  */
 export async function retryTask(task: TaskRecord) {
-  if (task.deliveryPending && task.status !== 'done') return retryImageDelivery(task)
+  const state = useStore.getState()
+  task = state.tasks.find((row) => row.id === task.id) ?? task
+  if (task.status !== 'done') {
+    const delivery = storedImageDeliveryStatus(task)
+    if (delivery === 'retryable') return retryImageDelivery(task)
+    if (delivery === 'unavailable') return retryUnavailableDelivery(task)
+  }
   if (isVideoTask(task)) {
     if (!task.remoteOnly) return retryVideoTask(task)
     const { showToast } = useStore.getState()
@@ -208,6 +222,26 @@ export async function retryTask(task: TaskRecord) {
     return
   }
   if (current()) return retryLocalTask(local)
+}
+
+const replacingUnavailableTasks = new Set<string>()
+
+/** Keep the original row locked across the dialog, input reads and the new submission receipt. */
+async function retryUnavailableDelivery(task: TaskRecord): Promise<void> {
+  if (replacingUnavailableTasks.has(task.id) || useStore.getState().confirmDialog) return
+  const current = accountScope()
+  replacingUnavailableTasks.add(task.id)
+  try {
+    if (!(await confirmDialogAsync(newGenerationConfirmation())) || !current()) return
+    const latest = useStore.getState().tasks.find((row) => row.id === task.id)
+    if (latest?.status === 'error' && storedImageDeliveryStatus(latest) === 'unavailable') {
+      await retryLocalTask(latest)
+    }
+  } catch (error) {
+    if (current()) useStore.getState().showToast(describeError(error), 'error')
+  } finally {
+    replacingUnavailableTasks.delete(task.id)
+  }
 }
 
 async function readHistoryInputs(task: TaskRecord) {

@@ -3,11 +3,61 @@ import { useEffect, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../lib/clipboard'
 import { Button, Dialog, DialogSurface, Icon, Overlay } from '../../lib/privateHost'
 import { subscribeUserEvent } from '../../lib/userEvents'
+import alipayPaymentQrUrl from './alipay-qr.jpg'
 import { formatCredits, formatMoney, refreshBillingAfterSettlement } from './billing-store'
+import { type QrTileData, QrZoom } from './ContactModal'
 import { tBilling, useTranslation } from './i18n'
 import { orderRequest } from './orders-client'
 
 type PendingPaymentAction = 'claim' | 'cancel' | 'refresh-code' | null
+
+function PaymentQrFigure({
+  src,
+  scan,
+  label,
+  compact,
+  onZoom,
+}: {
+  src: string
+  scan: string
+  label: string
+  compact: boolean
+  onZoom: (tile: QrTileData) => void
+}) {
+  return (
+    <figure
+      className={
+        compact ? 'min-w-0 flex-1 basis-0 text-center sm:w-52 sm:flex-none' : 'text-center'
+      }
+    >
+      <Button
+        variant="ghost"
+        type="button"
+        onClick={() =>
+          onZoom({
+            src,
+            alt: label,
+            label,
+            layout: src === alipayPaymentQrUrl ? 'natural' : 'square',
+          })
+        }
+        aria-label={tBilling('contact.zoomIn', { label })}
+        className="h-auto w-full cursor-zoom-in p-0"
+      >
+        <img
+          src={src}
+          alt={label}
+          className={
+            compact
+              ? 'h-auto w-full rounded-2xl bg-on-media object-contain'
+              : 'mx-auto h-52 w-52 rounded-2xl bg-on-media p-2 object-contain'
+          }
+        />
+      </Button>
+      <figcaption className="mt-2 text-xs text-muted-foreground">{scan}</figcaption>
+    </figure>
+  )
+}
 
 export function PaymentSurface({
   order,
@@ -34,6 +84,7 @@ export function PaymentSurface({
 }) {
   useTranslation()
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const [zoomedQr, setZoomedQr] = useState<QrTileData | null>(null)
   const copyTimer = useRef<number | null>(null)
   useEffect(
     () => () => {
@@ -54,6 +105,11 @@ export function PaymentSurface({
   const pending = order.status === 'pending' && order.expires_at > now
   const payable = pending && order.payment_available
   const status = order.status === 'pending' && !pending ? 'expired' : order.status
+  const configuredScan =
+    order.payment_code.channel === 'wechat' ? 'orders.scanWechat' : 'orders.scanAlipay'
+  useEffect(() => {
+    setZoomedQr(null)
+  }, [payable, order.payment_code.url])
   return (
     <DialogSurface
       title={
@@ -107,16 +163,33 @@ export function PaymentSurface({
               </span>
             </Button>
           </div>
-          <img
-            src={order.payment_code.url}
-            alt={tBilling('contact.paymentQr')}
-            className="mx-auto mt-2 h-52 w-52 rounded-2xl bg-on-media p-2 object-contain"
-          />
-          <p className="mt-2 text-center text-sm text-muted-foreground">
-            {tBilling(
-              order.payment_code.channel === 'wechat' ? 'orders.scanWechat' : 'orders.scanAlipay',
-            )}
-          </p>
+          <div className="mt-2 flex items-start justify-center gap-3">
+            <PaymentQrFigure
+              src={order.payment_code.url}
+              scan={tBilling(configuredScan)}
+              label={tBilling(
+                order.payment_code.channel === 'wechat' ? 'orders.wechatQr' : 'orders.alipayQr',
+              )}
+              compact={order.payment_code.channel === 'wechat'}
+              onZoom={setZoomedQr}
+            />
+            {/* 后台只有一张收款码。微信订单再附这张支付宝原图，不写入订单快照，也不改核款渠道。 */}
+            {order.payment_code.channel === 'wechat' ? (
+              <PaymentQrFigure
+                src={alipayPaymentQrUrl}
+                scan={tBilling('orders.scanAlipay')}
+                label={tBilling('orders.alipayQr')}
+                compact
+                onZoom={setZoomedQr}
+              />
+            ) : null}
+          </div>
+          {zoomedQr ? <QrZoom tile={zoomedQr} onClose={() => setZoomedQr(null)} /> : null}
+          {order.payment_code.channel === 'wechat' ? (
+            <p className="mt-2 text-center text-xs text-muted-foreground">
+              {tBilling('orders.payOnce')}
+            </p>
+          ) : null}
           <p data-payment-countdown className="mt-1 text-center text-xs text-muted-foreground">
             {tBilling('orders.remaining', { n: Math.ceil((order.expires_at - now) / 60_000) })}
           </p>

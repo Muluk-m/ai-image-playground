@@ -22,7 +22,13 @@ import {
   notifyPrivateSubmissionError,
   notifyPrivateSubmissionSettled,
 } from './privateOverlay'
-import { ImageDeliveryError, isTaskCancelled, taskErrorText, taskErrorTypeOf } from './taskError'
+import {
+  ImageDeliveryError,
+  type ImageDeliveryStatus,
+  isTaskCancelled,
+  taskErrorText,
+  taskErrorTypeOf,
+} from './taskError'
 
 /**
  * 生成任务的生命周期：门禁 → 扇出 → 幂等键 → 受理 → 队列 → 出片 / 失败 → 结算通知。
@@ -51,7 +57,7 @@ export interface GenerationFailure {
   /** 平台上被取消，不算失败。 */
   cancelled?: true
   /** 服务端已完成，下载或宿主写入失败。 */
-  deliveryFailed?: true
+  deliveryStatus?: ImageDeliveryStatus
 }
 
 /** 这次提交里的一份变体：一句**要发出去的**提示词配一组输入图。 */
@@ -403,7 +409,8 @@ export async function superviseGeneration<H, R>(
     await report.delivered(handle, result)
   } catch (err) {
     const failure = generationFailure(err)
-    if (received || err instanceof ImageDeliveryError) failure.deliveryFailed = true
+    if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus
+    else if (received) failure.deliveryStatus = 'retryable'
     else notifyPrivateSubmissionError(err)
     report.failed(handle, failure)
   } finally {
