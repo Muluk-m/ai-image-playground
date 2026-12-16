@@ -5,6 +5,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
+import alipayPaymentQrUrl from '../../../features/billing/alipay-qr.jpg'
 import { PaymentSurface } from '../../../features/billing/PaymentPanel'
 
 const order: PurchaseOrder = {
@@ -47,17 +48,36 @@ it('shows an exact whole-yuan amount and short remark with payment and support c
   expect(html).toContain('ABC234')
   expect(html).toContain('/pay.png')
   expect(html).toContain('/contact.png')
+  expect(html).toContain(alipayPaymentQrUrl)
+  expect(html).toContain('请用微信扫码支付')
+  expect(html).toContain('请用支付宝扫码支付')
+  expect(html).toContain('aria-label="放大微信收款码"')
+  expect(html).toContain('aria-label="放大支付宝收款码"')
+  expect(html).toContain('两码付一笔即可')
+})
+it('keeps the configured Alipay code and does not add the bundled poster', () => {
+  const html = render({
+    payment_code: { id: 'qr-ali', channel: 'alipay', account: 'ali', url: '/ali.png' },
+  })
+  expect(html).toContain('/ali.png')
+  expect(html).not.toContain(alipayPaymentQrUrl)
+  expect(html).toContain('请用支付宝扫码支付')
+  expect(html).not.toContain('请用微信扫码支付')
+  expect(html).not.toContain('两码付一笔即可')
 })
 it('stops showing payment instructions and countdown while awaiting review', () => {
   const html = render({ status: 'review' })
   expect(html).not.toContain('/pay.png')
+  expect(html).not.toContain(alipayPaymentQrUrl)
   expect(html).not.toContain('data-payment-countdown')
   expect(html).not.toContain('我已付款')
   expect(html).toContain('等待核款')
 })
 it('hides an unavailable or expired payment code', () => {
   expect(render({ payment_available: false })).not.toContain('/pay.png')
+  expect(render({ payment_available: false })).not.toContain(alipayPaymentQrUrl)
   expect(render({ expires_at: 0 })).not.toContain('/pay.png')
+  expect(render({ expires_at: 0 })).not.toContain(alipayPaymentQrUrl)
 })
 
 let root: Root | undefined
@@ -125,6 +145,44 @@ it('asks for the remark before submitting a payment claim and lets the user clos
   expect(action).toHaveBeenCalledWith('confirm-cancel')
   await click('关闭')
   expect(close).toHaveBeenCalledOnce()
+})
+
+it('zooms the Alipay poster and leaves the WeChat code in place', async () => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () =>
+    root!.render(
+      <PaymentSurface
+        order={order}
+        busy={false}
+        onAction={() => {}}
+        onClose={() => {}}
+        now={Date.now()}
+      />,
+    ),
+  )
+  const zoom = [...document.body.querySelectorAll('button')].find(
+    (button) => button.getAttribute('aria-label') === '放大支付宝收款码',
+  )
+  expect(zoom).toBeDefined()
+  await act(async () => zoom!.click())
+  const zoomed = document.body.querySelector('[aria-label="支付宝收款码放大图"]')
+  expect(zoomed?.querySelector('img')?.getAttribute('src')).toBe(alipayPaymentQrUrl)
+  expect(zoomed?.innerHTML).toContain('max-h-[85dvh]')
+  expect(container.innerHTML).toContain('/pay.png')
+  await act(async () =>
+    root!.render(
+      <PaymentSurface
+        order={{ ...order, payment_available: false }}
+        busy={false}
+        onAction={() => {}}
+        onClose={() => {}}
+        now={Date.now()}
+      />,
+    ),
+  )
+  expect(document.body.querySelector('[aria-label="支付宝收款码放大图"]')).toBeNull()
 })
 
 it('tells a plan change it starts next cycle and keeps the current plan until then', () => {
