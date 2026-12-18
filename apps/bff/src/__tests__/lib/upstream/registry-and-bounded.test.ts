@@ -206,7 +206,7 @@ describe('readBoundedErrorText and parseUpstreamResponse', () => {
     expect(pulls).toBeLessThanOrEqual(5)
   })
 
-  it('caps null-body non-2xx responses via text() fallback and exposes upstreamStatus/payload', async () => {
+  it('caps null-body non-2xx responses via text() fallback and preserves status, payload and route style', async () => {
     const huge = 'x'.repeat(UPSTREAM_ERROR_BODY_MAX_BYTES + 1024)
     const res: UpstreamResponse = {
       ok: false,
@@ -216,13 +216,18 @@ describe('readBoundedErrorText and parseUpstreamResponse', () => {
       arrayBuffer: async () => new ArrayBuffer(0),
     }
 
-    let caught: (Error & { upstreamStatus?: number; upstreamPayload?: unknown }) | undefined
-    try {
-      await parseUpstreamResponse(res)
-    } catch (err) {
-      caught = err as Error & { upstreamStatus?: number; upstreamPayload?: unknown }
+    type HttpError = Error & {
+      upstreamStatus?: number
+      upstreamPayload?: unknown
+      upstreamStyle?: UpstreamRoute['style']
     }
-    expect(caught?.upstreamStatus).toBe(503)
+    let caught: HttpError | undefined
+    try {
+      await parseUpstreamResponse(res, 'vertex-generate-content')
+    } catch (err) {
+      caught = err as HttpError
+    }
+    expect(caught).toMatchObject({ upstreamStatus: 503, upstreamStyle: 'vertex-generate-content' })
     expect(typeof caught?.upstreamPayload).toBe('string')
     expect((caught?.upstreamPayload as string).length).toBe(UPSTREAM_ERROR_BODY_MAX_BYTES)
   })

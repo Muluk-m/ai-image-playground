@@ -39,6 +39,28 @@ export function isRetryableError(err: unknown): boolean {
   return false
 }
 
+// Only caps scheduling a retry; it never aborts a healthy in-flight request.
+const VERTEX_SERVER_ERROR_RETRY_WINDOW_MS = 5 * 60_000
+
+export function vertexServerErrorRetryBefore(
+  err: unknown,
+  submittedAt: number,
+): number | undefined {
+  if (!(err instanceof Error)) return undefined
+  const { upstreamStatus, upstreamStyle } = err as {
+    upstreamStatus?: number
+    upstreamStyle?: string
+  }
+  if (
+    upstreamStyle !== 'vertex-generate-content' ||
+    typeof upstreamStatus !== 'number' ||
+    upstreamStatus < 500 ||
+    upstreamStatus >= 600
+  )
+    return undefined
+  return submittedAt + VERTEX_SERVER_ERROR_RETRY_WINDOW_MS
+}
+
 export type RetryPlan =
   | { shouldRetry: false }
   | { shouldRetry: true; nextRetryAt: number; delayMs: number }

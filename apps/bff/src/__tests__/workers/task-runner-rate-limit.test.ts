@@ -207,3 +207,119 @@ describe('Lite 限流（2026-10-29）', () => {
     })
   })
 })
+
+describe('Vertex 5xx 整单重试窗口', () => {
+  async function insertNanoTask(id: string, ageMs: number) {
+    await insertTestTasks(db, {
+      id,
+      provider: 'gemini',
+      model: FALLBACK,
+      status: 'queued',
+      request_payload: { prompt: id, n: 1 },
+      submitted_at: Date.now() - ageMs,
+    })
+  }
+
+  function failUpstream(status: number) {
+    calls = []
+    setUpstreamFetchForTesting((async (input: Parameters<TestFetch>[0]) => {
+      calls.push(String(input))
+      return Response.json({ error: { code: status, message: 'upstream error' } }, { status })
+    }) as unknown as TestFetch)
+  }
+
+  for (const [age, label] of [
+    [599_507, '503 after the production wait'],
+    [295_000, '503 whose backoff crosses the deadline'],
+  ] as const) {
+    it(`does not rerun Nano Banana for ${label}`, async () => {
+      failUpstream(503)
+      await insertNanoTask('nano-slow-503', age)
+
+      await runTask('nano-slow-503')
+
+      expect(await readTask('nano-slow-503')).toMatchObject({
+        status: 'failed',
+        error_type: 'upstream_error',
+        upstream_status: 503,
+        next_retry_at: null,
+        upstream_invocation_count: 1,
+      })
+      expect(calls).toHaveLength(1)
+      expect(hooks.settlements).toEqual([
+        expect.objectContaining({ taskId: 'nano-slow-503', outcome: 'failed' }),
+      ])
+    })
+  }
+
+  it('queues a quick Vertex 503 and settles the eventual success only once', async () => {
+    failUpstream(503)
+    await insertNanoTask('nano-quick-503', 1_000)
+
+    await runTask('nano-quick-503')
+
+    expect(await readTask('nano-quick-503')).toMatchObject({
+      status: 'queued',
+      attempt_count: 1,
+      upstream_invocation_count: 1,
+    })
+    expect(hooks.settlements).toHaveLength(0)
+    await db
+      .update(schema.tasks)
+      .set({ next_retry_at: Date.now() - 1 })
+      .where(eq(schema.tasks.id, 'nano-quick-503'))
+    vertex([])
+
+    await runTask('nano-quick-503')
+
+    expect(await readTask('nano-quick-503')).toMatchObject({
+      status: 'completed',
+      upstream_invocation_count: 2,
+    })
+    expect(hooks.settlements).toEqual([
+      expect.objectContaining({ taskId: 'nano-quick-503', outcome: 'completed' }),
+    ])
+  })
+
+  it('does not retry a Vertex 499 even within the retry window', async () => {
+    failUpstream(499)
+    await insertNanoTask('nano-499', 1_000)
+
+    await runTask('nano-499')
+
+    expect(await readTask('nano-499')).toMatchObject({
+      status: 'failed',
+      upstream_status: 499,
+      next_retry_at: null,
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('still delivers a successful response beyond the retry window', async () => {
+    vertex([])
+    await insertNanoTask('nano-late-success', 599_507)
+
+    await runTask('nano-late-success')
+
+    expect(await readTask('nano-late-success')).toMatchObject({
+      status: 'completed',
+      upstream_invocation_count: 1,
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('does not apply the Vertex cutoff to a different upstream route', async () => {
+    _setChannelsForTesting([])
+    failUpstream(503)
+    await insertNanoTask('nano-gateway-503', 599_507)
+
+    await runTask('nano-gateway-503')
+
+    expect(await readTask('nano-gateway-503')).toMatchObject({
+      status: 'queued',
+      attempt_count: 1,
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('localhost:9999')
+  })
+})

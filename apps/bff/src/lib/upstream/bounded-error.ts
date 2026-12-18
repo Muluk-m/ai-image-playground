@@ -1,6 +1,6 @@
 import { log } from '../logger'
 import { extractErrorMessage, stringifyUpstreamPayload } from './errors'
-import type { UpstreamCallResult } from './shared'
+import type { ChannelRouteStyle, UpstreamCallResult } from './shared'
 import type { UpstreamResponse } from './types'
 
 /**
@@ -47,7 +47,10 @@ export async function readBoundedErrorText(
   return new TextDecoder().decode(bytes)
 }
 
-export async function parseUpstreamResponse(res: UpstreamResponse): Promise<UpstreamCallResult> {
+export async function parseUpstreamResponse(
+  res: UpstreamResponse,
+  style: ChannelRouteStyle,
+): Promise<UpstreamCallResult> {
   if (!res.ok) {
     const text = await readBoundedErrorText(res)
     let payload: unknown = text
@@ -69,10 +72,11 @@ export async function parseUpstreamResponse(res: UpstreamResponse): Promise<Upst
       },
       'upstream returned non-2xx',
     )
-    const err = new Error(message) as Error & { upstreamStatus: number; upstreamPayload: unknown }
-    err.upstreamStatus = res.status
-    err.upstreamPayload = payload
-    throw err
+    throw Object.assign(new Error(message), {
+      upstreamStatus: res.status,
+      upstreamPayload: payload,
+      upstreamStyle: style,
+    })
   }
   const text = await res.text()
   let payload: unknown = text
