@@ -428,6 +428,45 @@ describe('Gemini direct key pool & stats', () => {
     expect(audits.some((row) => row.action === 'gemini_direct_key.restore')).toBe(true)
   })
 
+  it('falls back to a cooled key for 429 retry instead of exhausting the pool when backup key returns 403', async () => {
+    await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 100 })
+    await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_B, budgetUsd: 100 })
+    await refreshGeminiDirectKeys()
+
+    const seenKeys: string[] = []
+    let keyAAttempts = 0
+    setUpstreamFetchForTesting(async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      const usedKey = headers['x-goog-api-key'] ?? ''
+      seenKeys.push(usedKey)
+      if (usedKey === KEY_A) {
+        keyAAttempts += 1
+        if (keyAAttempts === 1) {
+          return Response.json(
+            { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'rate limit' } },
+            { status: 429 },
+          )
+        }
+        return okVertexResponse()
+      }
+      return Response.json(
+        { error: { code: 403, status: 'PERMISSION_DENIED', message: 'permission denied' } },
+        { status: 403 },
+      )
+    })
+
+    const result = await callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'draw a leaf', n: 1, image_size: '1K' },
+      taskId: 'task-gemini-429-403',
+    })
+    expect(result.payload).toBeTruthy()
+    expect(seenKeys).toEqual([KEY_A, KEY_B, KEY_A])
+    expect(await geminiPoolFailures()).toEqual([])
+    expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
+  })
+
   it('disables invalid keys, enforces monthly budget cap, and throws non-retryable exhausted error', async () => {
     await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 1 })
     await refreshGeminiDirectKeys()
