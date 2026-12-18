@@ -340,6 +340,27 @@ it('真实内容、字节数和摘要必须全部匹配，失败不能让另一�
   ])
 })
 
+it('转正后删除 staging 原件失败只记日志，上传仍然成功，残留留给存储清扫', async () => {
+  const bytes = await sharp({ create: { width: 8, height: 6, channels: 3, background: '#654321' } })
+    .png()
+    .toBuffer()
+  const upload = await (
+    await request('media/uploads', deviceA, {
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+      contentType: 'image/png',
+    })
+  ).json()
+  await storage.write(key(upload.uploadUrl), bytes, 'image/png')
+  storage.deleteFailuresRemaining = 1
+  const completed = await request(`media/${upload.id}/complete`, deviceA, {})
+  expect(completed.status).toBe(200)
+  expect(await completed.json()).toMatchObject({ status: 'ready' })
+  expect(storage.deleteFailuresRemaining).toBe(0)
+  expect(storage.objects.has(key(upload.uploadUrl))).toBe(true)
+  expect((await request(`media/${upload.id}/access`, deviceA)).status).toBe(200)
+})
+
 it('EXIF 方向 6 的照片按显示宽高入库', async () => {
   const bytes = await sharp({ create: { width: 8, height: 6, channels: 3, background: '#123456' } })
     .jpeg()

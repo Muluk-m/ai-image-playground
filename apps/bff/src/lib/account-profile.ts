@@ -7,7 +7,7 @@ import {
   bioError,
   nicknameError,
 } from '@image-playground/shared'
-import { eq, inArray, or } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, notLike, or } from 'drizzle-orm'
 import sharp from 'sharp'
 import { db, schema } from '../db/client'
 import { accountProfileView } from './account-profile-view'
@@ -217,6 +217,88 @@ export async function readAccountAvatar(userId: string): Promise<Uint8Array<Arra
   } catch {
     return null
   }
+}
+
+const LEGACY_AVATAR_MIGRATION_LIMIT = 100
+let legacyAvatarCursor: string | undefined
+
+export function resetLegacyAvatarMigrationCursorForTesting() {
+  legacyAvatarCursor = undefined
+}
+
+/** 把一个仍在 45 天过期前缀下的头像复制进 durable 并切换 `avatar_key`；返回是否迁成。 */
+async function migrateLegacyAvatar(userId: string, legacyKey: string): Promise<boolean> {
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = await objectStore().read(legacyKey)
+  } catch {
+    // 对象已过期或暂时读不到：留给下一轮，不改库。
+    return false
+  }
+  const key = avatarObjectKey(userId)
+  const migrated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ avatar_key: schema.users.avatar_key })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId))
+      .for('update')
+    // 读完之后用户已重新上传或删号：以库里现在的头像为准，不覆盖。
+    if (!row || row.avatar_key !== legacyKey) return false
+    const alreadyThere = await durableMediaStore()
+      .read(key)
+      .then(
+        () => true,
+        () => false,
+      )
+    if (!alreadyThere) await durableMediaStore().write(key, bytes, 'image/webp')
+    // 图没变，不动 updated_at，头像地址的 `?v=` 缓存参数保持不变。
+    await tx.update(schema.users).set({ avatar_key: key }).where(eq(schema.users.id, userId))
+    return true
+  })
+  if (migrated) {
+    await objectStore()
+      .deleteObject(legacyKey)
+      .catch(() => {})
+  }
+  return migrated
+}
+
+/**
+ * 一次性迁移存量头像：#2085 之前上传的头像落在 45 天过期的 objectStore 下，到期后会掉回默认头像。
+ * 每轮最多处理一批（按用户 id 游标推进，读不到的对象不会卡住后面的用户），迁完的用户不会再被选中。
+ */
+export async function migrateLegacyAvatars(
+  signal?: AbortSignal,
+  limit = LEGACY_AVATAR_MIGRATION_LIMIT,
+): Promise<number> {
+  if (signal?.aborted) return 0
+  const rows = await db
+    .select({ id: schema.users.id, avatar_key: schema.users.avatar_key })
+    .from(schema.users)
+    .where(
+      and(
+        isNotNull(schema.users.avatar_key),
+        notLike(schema.users.avatar_key, 'avatars/%'),
+        legacyAvatarCursor ? gt(schema.users.id, legacyAvatarCursor) : undefined,
+      ),
+    )
+    .orderBy(asc(schema.users.id))
+    .limit(limit)
+  legacyAvatarCursor = rows.length === limit ? rows.at(-1)?.id : undefined
+  let migrated = 0
+  for (const row of rows) {
+    if (signal?.aborted) break
+    if (!row.avatar_key) continue
+    try {
+      if (await migrateLegacyAvatar(row.id, row.avatar_key)) migrated += 1
+    } catch (error) {
+      log.warn(
+        { event: 'account.avatar_migration_failed', userId: row.id, err: String(error) },
+        'legacy avatar left for the next sweep',
+      )
+    }
+  }
+  return migrated
 }
 
 async function removeAccountObjects(userId: string, taskIds: readonly string[]): Promise<void> {
