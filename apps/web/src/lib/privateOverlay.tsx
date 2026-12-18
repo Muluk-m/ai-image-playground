@@ -37,7 +37,7 @@ export interface PrivateHeaderActionsProps {
 
 /**
  * 右上角账号簇里那一格会员位的**渲染契约**。公开树不认识「等级」这个概念——等级、配色、
- * 徽标画法全是收费版独有的，按 `docs/dual-edition-isolation.md` 第 (i) 条它们得留在 overlay
+ * 徽标画法全是收费版独有的，按当时的双版本隔离约定（调研文档已删除，现状见 ADR 0034）它们得留在 overlay
  * 里真删掉。所以这里只留展示所需的最小面：一个徽标组件、一个强调色、一句文案、一个动作。
  */
 export interface PrivateMembershipView {
