@@ -274,7 +274,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
         let usedCooldownFallback = false
         if (!reserved) {
           // 常规选钥无可用（含前一把刚失效/冷却后其余都在 429 冷却，或首把 429 切去备钥后备钥报 403/失效）时，
-          // 仅排除硬拒绝或已跑过冷却回退的 key，允许借冷却中且未超预算、未停用的 key 继续走退避与模型回落；
+          // 仅排除硬拒绝（401/quota/403）的 key，借冷却中且未超预算、未停用的 key 直接走退避与模型回落；
           // 全部超预算、停用或硬拒绝则仍返回 null。
           reserved = await reserveGeminiDirectKey({
             estimateMicroUsd: estimate,
@@ -294,19 +294,20 @@ export const geminiImageExecutor: UpstreamExecutor = {
         }
         const { key: activeKey, reservationId } = reserved
         tried.add(activeKey.fingerprint)
-        if (usedCooldownFallback) rejected.add(activeKey.fingerprint)
 
         let reservationSettled = false
         let hasDispatched = false
         let unresolvedDispatch = false
         let hasNextKey = false
         try {
-          const another = await selectGeminiDirectKey({
-            estimateMicroUsd: estimate,
-            exclude: usedCooldownFallback ? rejected : tried,
-            allowCooldown: usedCooldownFallback,
-          })
-          hasNextKey = another !== null
+          if (!usedCooldownFallback) {
+            const another = await selectGeminiDirectKey({
+              estimateMicroUsd: estimate,
+              exclude: tried,
+              allowCooldown: false,
+            })
+            hasNextKey = another !== null
+          }
 
           const result = await executeSingleFetch(
             target,
