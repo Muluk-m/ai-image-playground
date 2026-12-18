@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, Component, createElement, type JSX, type ReactNode } from 'react'
+import { act, Component, createElement, type JSX, type ReactNode, Suspense } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PRELOAD_RELOAD_STORAGE_KEY } from '../../boot/constants'
 import RouteChunkBoundary, { RouteLoading } from '../../components/RouteChunkBoundary'
 import * as chunkLoad from '../../lib/chunkLoad'
 import * as errorReporting from '../../lib/errorReporting'
@@ -258,6 +259,45 @@ describe('RouteChunkBoundary', () => {
       reportSpy.mockRestore()
       reloadSpy.mockRestore()
       consoleSpy.mockRestore()
+    }
+  })
+  it('reports a lazy chunk failure once when the boundary receives the same error after the reload budget is spent', async () => {
+    sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|`)
+    const reportSpy = vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const Lazy = chunkLoad.lazyWithReload(() =>
+      Promise.reject(
+        new TypeError('Failed to fetch dynamically imported module: /assets/Page-old.js'),
+      ),
+    )
+    try {
+      await act(async () => {
+        root.render(
+          createElement(RouteChunkBoundary, {
+            title: 'Page unavailable',
+            description: 'Try again',
+            retryLabel: 'Reload',
+            children: createElement(
+              Suspense,
+              { fallback: createElement('p', null, 'loading') },
+              createElement(Lazy),
+            ),
+          }),
+        )
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe('Page unavailable')
+      const chunkReports = reportSpy.mock.calls.filter(
+        ([, , context]) => (context as { operation?: string })?.operation === 'route.chunk',
+      )
+      expect(chunkReports).toHaveLength(1)
+      expect(chunkReports[0]?.[2]).toEqual({ operation: 'route.chunk', stage: 'failed' })
+    } finally {
+      reportSpy.mockRestore()
+      consoleSpy.mockRestore()
+      sessionStorage.clear()
     }
   })
 })

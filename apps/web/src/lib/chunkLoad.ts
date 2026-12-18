@@ -27,6 +27,20 @@ function replaceWithCacheBust(): void {
   window.location.replace(next.href)
 }
 
+const reportedChunkErrors = new WeakSet<object>()
+
+/**
+ * 上报一次分片失败。同一个错误对象只报一次：`lazyWithReload` 报过之后把原错误抛给 `RouteChunkBoundary`，
+ * 两处的 `stage` 不同，`reportClientError` 的去重拦不住，会把一次失败记成两条。
+ */
+export function reportChunkFailureOnce(error: unknown, stage: 'failed' | 'boundary'): void {
+  if (typeof error === 'object' && error !== null) {
+    if (reportedChunkErrors.has(error)) return
+    reportedChunkErrors.add(error)
+  }
+  reportClientError('error', error, { operation: 'route.chunk', stage })
+}
+
 /** 与启动守卫的 `retry()` 共用预算：同一份 HTML 构建只自动刷新一次，避免循环刷新。 */
 export function reloadOnceForChunkFailure(): boolean {
   if (navigator.onLine === false) return false
@@ -68,7 +82,7 @@ export function lazyWithReload<T extends ComponentType<any>>(
       .then(load)
       .catch((error: unknown) => {
         if (isChunkFailure(error)) {
-          reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
+          reportChunkFailureOnce(error, 'failed')
           if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
         }
         throw error
