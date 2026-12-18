@@ -110,6 +110,12 @@ describe('GeminiDirectPanel', () => {
     expect(screen.getByText('Nano Banana 2.1')).toBeInTheDocument()
     expect(screen.getAllByText('42 次').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('2 次').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('columnheader', { name: '近 7 天调用 / 429' })).toHaveClass(
+      'whitespace-nowrap',
+    )
+    const callsCell = screen.getByText('429: 2 · 图 40').closest('td')
+    expect(callsCell).toHaveClass('whitespace-nowrap')
+    expect(callsCell).toHaveClass('min-w-[148px]')
 
     // Add key
     fireEvent.change(screen.getByLabelText('新 Gemini 密钥'), { target: { value: secret } })

@@ -306,14 +306,16 @@ export function GeminiDirectPanel({
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-24 pl-4">优先级</TableHead>
-                    <TableHead>密钥 / GCP 项目 / 备注</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead className="pr-6 text-right">本月估算</TableHead>
-                    <TableHead className="text-right">近 {view.days} 天调用 / 429</TableHead>
-                    <TableHead>月预算（$）</TableHead>
-                    <TableHead>最近异常</TableHead>
-                    <TableHead className="pr-4 text-right">操作</TableHead>
+                    <TableHead className="w-24 pl-4 whitespace-nowrap">优先级</TableHead>
+                    <TableHead className="whitespace-nowrap">密钥 / GCP 项目 / 备注</TableHead>
+                    <TableHead className="whitespace-nowrap">状态</TableHead>
+                    <TableHead className="pr-6 text-right whitespace-nowrap">本月估算</TableHead>
+                    <TableHead className="pr-6 text-right whitespace-nowrap">
+                      近 {view.days} 天调用 / 429
+                    </TableHead>
+                    <TableHead className="whitespace-nowrap">月预算（$）</TableHead>
+                    <TableHead className="whitespace-nowrap">最近异常</TableHead>
+                    <TableHead className="pr-4 text-right whitespace-nowrap">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -849,10 +851,10 @@ function GeminiKeyRow({
           <p className="mt-0.5 text-xs text-muted-foreground">{row.note}</p>
         ) : null}
       </TableCell>
-      <TableCell className="py-2.5">
+      <TableCell className="py-2.5 whitespace-nowrap">
         <KeyStatus status={row.status} />
       </TableCell>
-      <TableCell className="min-w-[160px] py-2.5 pr-6 text-right font-mono text-xs tabular-nums">
+      <TableCell className="min-w-[160px] py-2.5 pr-6 text-right font-mono text-xs tabular-nums whitespace-nowrap">
         <div>
           {usd(row.spent_micro_usd)}
           <span className="text-muted-foreground"> / {usd(row.budget_micro_usd)}</span>
@@ -867,7 +869,7 @@ function GeminiKeyRow({
           />
         </div>
       </TableCell>
-      <TableCell className="py-2.5 text-right font-mono text-xs tabular-nums">
+      <TableCell className="min-w-[148px] py-2.5 pr-6 text-right font-mono text-xs tabular-nums whitespace-nowrap">
         <div>
           <span>{row.requests} 次</span>
           <span className="text-muted-foreground">
