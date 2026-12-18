@@ -264,19 +264,21 @@ export const geminiImageExecutor: UpstreamExecutor = {
         estimatedInputTokens,
       )
       const probe = await beginGeminiProbe()
-      const exclude = new Set<string>()
+      const tried = new Set<string>()
+      const rejected = new Set<string>()
       let lastError: unknown
 
       while (true) {
         throwIfAborted()
-        let reserved = await reserveGeminiDirectKey({ estimateMicroUsd: estimate, exclude })
+        let reserved = await reserveGeminiDirectKey({ estimateMicroUsd: estimate, exclude: tried })
         let usedCooldownFallback = false
         if (!reserved) {
-          // 常规选钥无可用（含前一把刚失效/冷却后其余都在 429 冷却）时，在未排除集合内允许借冷却中
-          // 且未超预算、未停用的 key 继续走退避与模型回落；全部超预算或停用则仍返回 null。
+          // 常规选钥无可用（含前一把刚失效/冷却后其余都在 429 冷却，或首把 429 切去备钥后备钥报 403/失效）时，
+          // 仅排除硬拒绝或已跑过冷却回退的 key，允许借冷却中且未超预算、未停用的 key 继续走退避与模型回落；
+          // 全部超预算、停用或硬拒绝则仍返回 null。
           reserved = await reserveGeminiDirectKey({
             estimateMicroUsd: estimate,
-            exclude,
+            exclude: rejected,
             allowCooldown: true,
           })
           usedCooldownFallback = reserved !== null
@@ -291,7 +293,8 @@ export const geminiImageExecutor: UpstreamExecutor = {
           throw new GeminiDirectKeysExhaustedError(lastError)
         }
         const { key: activeKey, reservationId } = reserved
-        exclude.add(activeKey.fingerprint)
+        tried.add(activeKey.fingerprint)
+        if (usedCooldownFallback) rejected.add(activeKey.fingerprint)
 
         let reservationSettled = false
         let hasDispatched = false
@@ -300,7 +303,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
         try {
           const another = await selectGeminiDirectKey({
             estimateMicroUsd: estimate,
-            exclude,
+            exclude: usedCooldownFallback ? rejected : tried,
             allowCooldown: usedCooldownFallback,
           })
           hasNextKey = another !== null
@@ -385,6 +388,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
           }
           if (failure === 'cooldown') await reportGeminiPoolAvailability(target.model, false, probe)
           if (failure === 'invalid' || failure === 'quota' || failure === 'permission') {
+            rejected.add(activeKey.fingerprint)
             await recordGeminiKeyRejection(activeKey, failure, error)
             reservationSettled = await recordGeminiUsage({
               ...(params.taskId ? { taskId: params.taskId } : {}),
