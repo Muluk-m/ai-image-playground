@@ -151,6 +151,53 @@ describe('deploy config catalog', () => {
     expect(shapeOk).toContain('/database/users: app, admin and migrator must be different roles')
   })
 
+  it('only accepts bare origins for the PostHog api and ui hosts', () => {
+    const test = descriptor('test')
+    const posthog = test.analytics?.posthog
+    if (!posthog) throw new Error('test deployment should configure analytics.posthog')
+    const withPostHog = (patch: Partial<typeof posthog>) =>
+      deploymentProblems({ ...test, analytics: { posthog: { ...posthog, ...patch } } })
+
+    for (const key of ['apiHost', 'uiHost'] as const) {
+      // 带路径的地址在 schema 层就被拒；userinfo 与查询串能过 schema，靠 bare origin 校验兜住。
+      expect(withPostHog({ [key]: 'https://us.posthog.com/project' }).join('\n')).toContain(
+        `/analytics/posthog/${key}`,
+      )
+      expect(withPostHog({ [key]: 'https://user@us.posthog.com' })).toContain(
+        `/analytics/posthog/${key}: https://user@us.posthog.com is not a bare origin`,
+      )
+      expect(withPostHog({ [key]: 'https://us.posthog.com?x=1' })).toContain(
+        `/analytics/posthog/${key}: https://us.posthog.com?x=1 is not a bare origin`,
+      )
+      expect(withPostHog({ [key]: 'https://eu.posthog.com' })).toEqual([])
+    }
+  })
+
+  it('gives admin a PostHog project URL only when a projectId is configured', () => {
+    const test = descriptor('test')
+    const posthog = test.analytics?.posthog
+    if (!posthog) throw new Error('test deployment should configure analytics.posthog')
+    const adminEnv = (patch: Partial<typeof posthog>, drop: Array<keyof typeof posthog> = []) => {
+      const next = { ...posthog, ...patch }
+      for (const key of drop) delete next[key]
+      const deployment = { ...test, analytics: { posthog: next } }
+      const { rendered, problems } = renderDeployment(deployment, fakeSecrets(deployment))
+      expect(problems).toEqual([])
+      return rendered.env.admin ?? {}
+    }
+
+    expect(adminEnv({ projectId: '12345' }, ['uiHost']).POSTHOG_PROJECT_URL).toBe(
+      'https://us.posthog.com/project/12345',
+    )
+    expect(
+      adminEnv({ projectId: '12345', uiHost: 'https://eu.posthog.com' }).POSTHOG_PROJECT_URL,
+    ).toBe('https://eu.posthog.com/project/12345')
+    expect(adminEnv({}, ['projectId']).POSTHOG_PROJECT_URL).toBeUndefined()
+    // 只有 Admin 声明了这个变量，应用服务拿不到。
+    const { rendered } = renderDeployment(test, fakeSecrets(test))
+    expect(rendered.env.bff?.POSTHOG_PROJECT_URL).toBeUndefined()
+  })
+
   it('rejects tunnel routes off the hostname pattern, prototype keys and a bad tunnel id', () => {
     const test = descriptor('test')
     expect(
