@@ -56,14 +56,6 @@ function injectSwBuildVersion(): Plugin {
 
 export default defineConfig(() => {
   const enablePostHogSourcemaps = process.env.POSTHOG_SOURCEMAPS === 'true'
-  // posthog-cli sourcemap inject 会在打包后向 .js 末尾写入新的随机 chunkId。
-  // /assets/* 带 1 年 immutable 缓存且发布后会做逐字节校验，必须让本次构建产出全新 JS 文件名，
-  // 避免源码未变的 chunk（含 Worker）与线上旧 immutable 缓存发生同 URL 不同字节碰撞。
-  // 末尾追加恰好 8 位十六进制随机盐，保持与 scripts/retain-pages-assets.mjs 的 HASHED 规则兼容。
-  const jsFileName = enablePostHogSourcemaps
-    ? `assets/[name]-[hash]-${randomBytes(4).toString('hex')}.js`
-    : undefined
-
   return {
     plugins: [
       {
@@ -98,16 +90,7 @@ export default defineConfig(() => {
     },
     // jSquash 用 `new URL('*.wasm', import.meta.url)` 找自己的 wasm；预打包会把路径改坏。
     optimizeDeps: { exclude: ['@jsquash/webp', '@jsquash/avif', '@jsquash/oxipng'] },
-    worker: {
-      format: 'es' as const,
-      ...(jsFileName
-        ? {
-            rollupOptions: {
-              output: { entryFileNames: jsFileName, chunkFileNames: jsFileName },
-            },
-          }
-        : {}),
-    },
+    worker: { format: 'es' as const },
     test: {
       ...vitestGuard('apps/web', parseCLI),
       // i18n 初始化跟着 locale 走，测试里必须钉死，否则 jsdom 的 en-US 会把
@@ -121,13 +104,15 @@ export default defineConfig(() => {
       target: BROWSER_TARGET,
       // 仅在发布上传 PostHog Source Map 时产出 hidden sourcemap（不写 sourceMappingURL 注释），
       // 上传完成后由 scripts/upload-posthog-sourcemaps.sh 删除所有 .map，防止源码映射发布到公开站点。
+      // 文件名保持 Rollup 默认的 [name]-[hash]：posthog-cli inject 会改写每个 JS 的字节，
+      // 所以上传脚本在 inject 之后按最终内容重新命名并改写引用（scripts/stabilize-posthog-chunk-names.mjs），
+      // 没变的 chunk（如 react-vendor）因此保持同一个 URL，不再给每次构建的文件名加随机盐。
       sourcemap: enablePostHogSourcemaps ? 'hidden' : false,
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'index.html'),
         },
         output: {
-          ...(jsFileName ? { entryFileNames: jsFileName, chunkFileNames: jsFileName } : {}),
           // 拆出第三方依赖，缓解 500KB chunk warning + 让缓存复用率更高（首屏 vendor
           // 大概率不变，业务代码改动只 bust 业务 chunk）。用函数形式才能匹配
           // deep imports（react/jsx-runtime、react-dom/client 等）。规则与循环守卫见 src/lib/buildChunks.ts。
