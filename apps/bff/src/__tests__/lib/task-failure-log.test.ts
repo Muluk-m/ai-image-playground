@@ -7,6 +7,10 @@ describe('task failure log level', () => {
     expect(taskFailureLogLevel('content_policy')).toBe('warn')
   })
 
+  it('keeps a full cloud storage quota out of the error count too', () => {
+    expect(taskFailureLogLevel('storage_quota_exceeded')).toBe('warn')
+  })
+
   it('keeps every other failure as an error for operators, plan_required included', () => {
     // plan_required reaching a worker means direct routes are down or unconfigured: ours to fix.
     const operational: TaskErrorType[] = [

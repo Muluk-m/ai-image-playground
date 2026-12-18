@@ -62,6 +62,9 @@ export interface StoredImageRef {
  * - `interrupted`: BFF 重启时被打断（startup recovery 标记）
  * - `object_storage_error`: object storage read/write failed, or archiving could not fetch the
  *   upstream result URL, after the retry budget was spent
+ * - `storage_quota_exceeded`: 归档生成结果时用户云端存储空间已满（`media_quota_exceeded`）。
+ *   原因在用户一侧，出路是清理作品或素材，不是系统故障：不算「系统失败」，不进告警计数，
+ *   `task.failed` 日志按 warn 记。
  * - `plan_required`: strict CLI premium parameters cannot be fulfilled; terminal failure, no downgrade
  * - `invalid_request`: 提交被参数校验拒绝，任务没有建成。只出现在浏览器这次提交的失败分类里，
  *   不写入 `tasks.error_type`。
@@ -79,7 +82,22 @@ export type TaskErrorType =
   | 'upstream_no_image'
   | 'interrupted'
   | 'object_storage_error'
+  | 'storage_quota_exceeded'
   | 'unknown'
+
+/**
+ * 失败原因出在用户这次请求本身、不是系统出了故障的任务失败类型。
+ * 它们不算「系统失败」：`task.failed` 日志按 warn 记，告警与管理后台的系统失败计数把它们排除在外。
+ * 新增一类用户侧原因只改这里。
+ *
+ * `plan_required` 不在其中：用户没有会员就要 4K 这类请求，提交时就被 403 挡住、不会建任务；
+ * 任务走到 worker 再以 `plan_required` 结束，一定是直连没配置、直连密钥耗尽、严格模式下直连
+ * 路由失败或超时、调度名额抢不到——都是我们这一侧的问题，运维要看。
+ */
+export const USER_SIDE_TASK_FAILURES = [
+  'content_policy',
+  'storage_quota_exceeded',
+] as const satisfies readonly TaskErrorType[]
 
 /** 一次提交最多带几张参考图。前端的附件上限与 BFF 的请求校验共用这一个数。 */
 export const QUEUE_MAX_INPUT_IMAGES = 16

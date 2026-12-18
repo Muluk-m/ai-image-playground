@@ -36,6 +36,8 @@ const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   upstream_no_image: 'The model returned no image; credits were refunded',
   interrupted: 'The job was interrupted; credits were refunded',
   object_storage_error: 'The result could not be saved; credits were refunded',
+  storage_quota_exceeded:
+    'Your cloud storage is full, so the result could not be saved; free up space and retry. Credits were refunded',
   unknown: 'The job failed; credits were refunded',
 }
 const VIDEO_FAILURE_MESSAGES: Readonly<Record<string, string>> = {

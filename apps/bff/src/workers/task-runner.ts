@@ -481,21 +481,23 @@ async function executeTask(execution: TaskExecution): Promise<void> {
             err instanceof GeminiDirectKeysExhaustedError
           ? // 单个渠道或项目权限失败不能把整个模型自动下架。
             'upstream_error'
-          : isStorageError
-            ? 'object_storage_error'
-            : isUnknownResult
-              ? 'upstream_result_unknown'
-              : isContentPolicyRejection({
-                    status: upstreamFailure.status,
-                    message,
-                    payload: upstreamFailure.body,
-                  })
-                ? 'content_policy'
-                : isModelUnavailableRejection({ message, payload: upstreamFailure.body })
-                  ? 'model_unavailable'
-                  : upstreamFailure.status === 429
-                    ? 'rate_limited'
-                    : 'upstream_error'
+          : terminalArchiveMediaError && err.message === 'media_quota_exceeded'
+            ? 'storage_quota_exceeded'
+            : isStorageError
+              ? 'object_storage_error'
+              : isUnknownResult
+                ? 'upstream_result_unknown'
+                : isContentPolicyRejection({
+                      status: upstreamFailure.status,
+                      message,
+                      payload: upstreamFailure.body,
+                    })
+                  ? 'content_policy'
+                  : isModelUnavailableRejection({ message, payload: upstreamFailure.body })
+                    ? 'model_unavailable'
+                    : upstreamFailure.status === 429
+                      ? 'rate_limited'
+                      : 'upstream_error'
 
     const attemptJustFailed = task.attempt_count + 1
     if (

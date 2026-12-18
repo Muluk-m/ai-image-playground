@@ -81,6 +81,8 @@ describe('taskFailureCode', () => {
     expect(taskFailureCode('interrupted')).toBe('result_unknown')
     expect(taskFailureCode('upstream_result_unknown')).toBe('result_unknown')
     expect(taskFailureCode('object_storage_error')).toBe('upstream_error')
+    // 用户云端空间满了是用户侧原因：不显示成「生成服务异常」，也不是原样重试能好的。
+    expect(taskFailureCode('storage_quota_exceeded')).toBe('storage_full')
     expect(taskFailureCode(null)).toBe('upstream_error')
   })
 })
