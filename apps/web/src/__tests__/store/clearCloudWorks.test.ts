@@ -181,6 +181,23 @@ it('内存已完成而落盘仍是 running 时，保留完成态和产出图，�
   expect(await getImage('out-running')).toBeTruthy()
 })
 
+it('清除期间刚写入、尚未挂到任务上的产出图不会被当成无主图删掉', async () => {
+  await putTask(running)
+  await storeImage('ref-running')
+  await storeImage('mask-running')
+  await putImage({
+    id: 'fresh-output',
+    dataUrl: 'data:image/png;base64,ZnJlc2g=',
+    createdAt: Date.now() + 60_000,
+  })
+  useStore.setState({ tasks: [running] })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks.map((task) => task.id)).toEqual(['running-1'])
+  expect(await getImage('fresh-output')).toBeTruthy()
+})
+
 it('未登录时确认框不承诺保留生成中，本机任务和图片仍整表清空', async () => {
   setClientStorageScope(null)
   await clearTasks()

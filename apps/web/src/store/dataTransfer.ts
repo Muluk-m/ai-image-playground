@@ -8,7 +8,6 @@ import {
   clearTasks as dbClearTasks,
   deleteImage,
   deleteTask,
-  getAllImageIds,
   getAllImages,
   getAllTasks,
   getImageThumbnail,
@@ -148,26 +147,55 @@ async function readLocalTasks(): Promise<{ memory: TaskRecord[]; persisted: Task
   return { memory: useStore.getState().tasks, persisted: await getAllTasks() }
 }
 
+function settledIdsAtStart(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): Set<string> {
+  const running = collectRunningIds(memory, persisted)
+  const ids = new Set<string>()
+  for (const task of memory) {
+    if (!running.has(task.id)) ids.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!running.has(task.id)) ids.add(task.id)
+  }
+  return ids
+}
+
+function remainingTasks(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+  dropIds: ReadonlySet<string>,
+): TaskRecord[] {
+  const keepIds = new Set<string>()
+  for (const task of memory) {
+    if (!dropIds.has(task.id) || task.status === 'running') keepIds.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!dropIds.has(task.id) || task.status === 'running') keepIds.add(task.id)
+  }
+  return orderedKeptTasks(memory, persisted, keepIds)
+}
+
 async function clearSettledLocalWorks(): Promise<void> {
+  const clearStartedAt = Date.now()
   const started = await readLocalTasks()
-  // 清除开始时还在生成的，即使中途完成也留下，避免把刚写出的结果清掉。
-  const keepIds = collectRunningIds(started.memory, started.persisted)
-  const imageIdsAtStart = new Set(await getAllImageIds())
+  // 只删清除开始时已经结束的任务；开始后新写入的完成记录（例如画布）一律留下。
+  const dropIds = settledIdsAtStart(started.memory, started.persisted)
 
-  const afterRead = await readLocalTasks()
-  for (const id of collectRunningIds(afterRead.memory, afterRead.persisted)) keepIds.add(id)
-
-  const staleIds = new Set<string>()
-  for (const task of afterRead.memory) staleIds.add(task.id)
-  for (const task of afterRead.persisted) staleIds.add(task.id)
-  await Promise.all([...staleIds].filter((id) => !keepIds.has(id)).map((id) => deleteTask(id)))
+  const beforeDelete = await readLocalTasks()
+  const latestBeforeDelete = latestTasksById(beforeDelete.memory, beforeDelete.persisted)
+  await Promise.all(
+    [...dropIds]
+      .filter((id) => latestBeforeDelete.get(id)?.status !== 'running')
+      .map((id) => deleteTask(id)),
+  )
 
   const beforeWrite = await readLocalTasks()
-  for (const id of collectRunningIds(beforeWrite.memory, beforeWrite.persisted)) keepIds.add(id)
   const persistedById = new Map(beforeWrite.persisted.map((task) => [task.id, task]))
   // 只把内存里已经结束、或尚未落盘的保留任务写回去，避免用旧的 running 快照盖掉刚完成的记录。
   await Promise.all(
-    orderedKeptTasks(beforeWrite.memory, beforeWrite.persisted, keepIds).map((task) => {
+    remainingTasks(beforeWrite.memory, beforeWrite.persisted, dropIds).map((task) => {
       const current = useStore.getState().tasks.find((item) => item.id === task.id) ?? task
       const stored = persistedById.get(task.id)
       if (current.status !== 'running' || !stored) return putTask(current)
@@ -176,20 +204,22 @@ async function clearSettledLocalWorks(): Promise<void> {
   )
 
   const beforeImages = await readLocalTasks()
-  for (const id of collectRunningIds(beforeImages.memory, beforeImages.persisted)) keepIds.add(id)
   const referenced = new Set(
-    orderedKeptTasks(beforeImages.memory, beforeImages.persisted, keepIds).flatMap(
+    remainingTasks(beforeImages.memory, beforeImages.persisted, dropIds).flatMap(
       taskReferencedImageIds,
     ),
   )
-  // 只删清除开始时就在库里的图，生成过程中新写入的产出留给完成路径。
+  // 清除期间新写入、尚未挂到任务上的产出图 createdAt 不早于开始时刻，不能当无主图删掉。
+  const images = await getAllImages()
   await Promise.all(
-    [...imageIdsAtStart].filter((id) => !referenced.has(id)).map((id) => deleteImage(id)),
+    images
+      .filter((image) => !referenced.has(image.id) && (image.createdAt ?? 0) < clearStartedAt)
+      .map((image) => deleteImage(image.id)),
   )
 
-  const finished = await readLocalTasks()
-  for (const id of collectRunningIds(finished.memory, finished.persisted)) keepIds.add(id)
-  useStore.getState().setTasks(orderedKeptTasks(finished.memory, finished.persisted, keepIds))
+  const persisted = await getAllTasks()
+  const memory = useStore.getState().tasks
+  useStore.getState().setTasks(remainingTasks(memory, persisted, dropIds))
 }
 
 /** 从 dataUrl 解析出 MIME 扩展名和二进制数据 */
