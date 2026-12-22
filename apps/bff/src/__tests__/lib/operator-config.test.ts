@@ -309,20 +309,24 @@ it('client manifest promises a retention period only once retention actually del
   const manifest = (value: unknown) =>
     clientCapabilityManifest(loadOperatorConfig(temporaryFile(JSON.stringify(value))))
   const synced = { 'accounts:login': true, 'accounts:sync': true }
-  // 默认 dry-run：不对用户承诺保留天数。
-  expect(manifest({ capabilities: synced })).not.toHaveProperty('generationRetentionDays')
-  expect(
-    manifest({ capabilities: { ...synced, 'sync:media-retention': true } }).generationRetentionDays,
-  ).toBe(30)
+  const expiring = { ...synced, 'sync:media-cleanup': true, 'sync:media-retention': true }
+  // 默认 dry-run、或只清理已删作品：不对用户承诺保留天数。
+  for (const capabilities of [
+    synced,
+    { ...synced, 'sync:media-cleanup': true },
+    { ...synced, 'sync:media-retention': true },
+  ])
+    expect(manifest({ capabilities })).not.toHaveProperty('generationRetentionDays')
+  expect(manifest({ capabilities: expiring }).generationRetentionDays).toBe(30)
   expect(
     manifest({
-      capabilities: { ...synced, 'sync:media-retention': true },
+      capabilities: expiring,
       quotas: { 'sync:generation-retention-days': 45 },
     }).generationRetentionDays,
   ).toBe(45)
   expect(
     manifest({
-      capabilities: { ...synced, 'sync:media-retention': true },
+      capabilities: expiring,
       quotas: { 'sync:generation-retention-days': 0 },
     }),
   ).not.toHaveProperty('generationRetentionDays')

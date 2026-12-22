@@ -195,7 +195,7 @@ const stopMaintenance = startPeriodicSteps(
             },
           },
           {
-            // 生成记录保留期与孤儿媒体回收（#440）；`sync:media-retention` 关着时只统计（dry-run）。
+            // 生成记录保留期与孤儿媒体回收（#440）；`sync:media-cleanup` / `sync:media-retention` 关着的部分只统计（dry-run）。
             event: 'periodic.media_retention_failed',
             run: async (signal: AbortSignal) => {
               await runMediaRetention({ signal })

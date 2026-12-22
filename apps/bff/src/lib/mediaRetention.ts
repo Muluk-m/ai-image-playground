@@ -29,12 +29,14 @@ import { finishDeletingMedia, lockMediaOwner } from './projectMedia'
  * 画布产出表指着它、来源对话或来源项目还在、任何一张产出被上面这些东西用着；这位用户有进行中的
  * 任务或运行中的智能体执行时，这一轮整个跳过。视频（任何非 image/* 媒体）不在这次的回收范围内。
  *
- * 回收三类东西，都走 `finishDeletingMedia` 删对象（原图与预览同一个前缀）并删账本行，配额随之释放：
- * 1. 超期或已被用户删除超过一天的生成记录：删记录（级联删图片关联），再删已无人引用的图。
- * 2. 作品里单独删掉的一张产出（软删超过一天）。
- * 3. 孤儿：无任何引用、闲置超过一天的就绪媒体；以及存活用户前缀下账本里没有的对象（一天一扫）。
+ * 回收四类东西，都走 `finishDeletingMedia` 删对象（原图与预览同一个前缀）并删账本行，配额随之释放：
+ * 1. 用户删除超过一天的生成记录：删记录（级联删图片关联），再删已无人引用的图。
+ * 2. 用户没删、但超过保留期的生成记录，同样处理。
+ * 3. 作品里单独删掉的一张产出（软删超过一天）。
+ * 4. 孤儿：无任何引用、闲置超过一天的就绪媒体；以及存活用户前缀下账本里没有的对象（一天一扫）。
  *
- * `sync:media-retention` 关着时整个流程只统计、写日志（dry-run），不动任何数据。
+ * 两个开关：`sync:media-cleanup` 管 1、3、4（用户自己删掉的和没人用的），`sync:media-retention` 管 2，
+ * 且要求前者也开着。关着的那部分只统计、写日志（dry-run），不动任何数据。
  * 每轮有数量上限，按游标轮转扫描，被保护的记录不会把后面的挤住；每条删除都记审计日志。
  */
 
@@ -50,24 +52,40 @@ export const MEDIA_RETENTION_LIMITS = {
 const STORAGE_SCAN_INTERVAL_MS = DAY_MS
 
 export interface MediaRetentionSettings {
-  /** false = dry-run：只统计不删。 */
-  readonly enforce: boolean
-  /** 0 = 停用，连统计也不跑。 */
+  /** 真正删除用户已删的作品与孤儿媒体；false = 只统计。 */
+  readonly cleanup: boolean
+  /** 真正删除超过保留期的作品；false = 只统计。 */
+  readonly expire: boolean
+  /** 0 = 没有保留期，到期这一轮连统计也不跑。 */
   readonly retentionDays: number
 }
 
 export function mediaRetentionSettings(operator = config.operator): MediaRetentionSettings {
+  const cleanup =
+    operator.capabilities['accounts:sync'] === true &&
+    operator.capabilities['sync:media-cleanup'] === true
   return {
-    enforce: operator.capabilities['sync:media-retention'] === true,
+    cleanup,
+    expire: cleanup && operator.capabilities['sync:media-retention'] === true,
     retentionDays: operator.quotas['sync:generation-retention-days'],
   }
 }
 
+interface GenerationSweepCounts {
+  scanned: number
+  eligible: number
+  protected: number
+  removed: number
+}
+
 export interface MediaRetentionReport {
-  mode: 'dry-run' | 'enforce' | 'off'
-  generations: { scanned: number; eligible: number; protected: number; removed: number }
+  cleanup: 'dry-run' | 'enforce'
+  expiry: 'dry-run' | 'enforce' | 'off'
+  deletedGenerations: GenerationSweepCounts
+  expiredGenerations: GenerationSweepCounts
   deletedOutputs: { scanned: number; eligible: number; removed: number }
-  media: { eligible: number; removed: number; bytes: number }
+  /** `bytes` 是真正释放的，`eligibleBytes` 是只统计不删的那部分预计能释放的。 */
+  media: { eligible: number; removed: number; bytes: number; eligibleBytes: number }
   storage: { scanned: boolean; objects: number; bytes: number; removed: number }
 }
 
@@ -77,14 +95,16 @@ interface Cursor {
 }
 /** 每个进程各自轮转；多实例最坏是重复检查同一批，删除本身在锁内复核，幂等。 */
 const cursors: {
-  generations?: Cursor
+  deletedGenerations?: Cursor
+  expiredGenerations?: Cursor
   deletedOutputs?: { generationId: string; position: number }
   orphans?: Cursor
 } = {}
 let lastStorageScanAt = 0
 
 export function resetMediaRetentionStateForTesting() {
-  cursors.generations = undefined
+  cursors.deletedGenerations = undefined
+  cursors.expiredGenerations = undefined
   cursors.deletedOutputs = undefined
   cursors.orphans = undefined
   lastStorageScanAt = 0
@@ -313,28 +333,34 @@ async function reclaimMediaList(
   }
 }
 
-function expiredGeneration(now: number, settings: MediaRetentionSettings): SQL {
-  return or(
-    lte(g.created_at, now - settings.retentionDays * DAY_MS),
-    and(isNotNull(g.deleted_at), lte(g.deleted_at, now - MEDIA_RETENTION_GRACE_MS)),
-  )!
+type RetireReason = 'deleted' | 'expired'
+
+/** 两个原因互不重叠：用户删掉的只按删除时间算，还在列表里的才按保留期算。 */
+function retirable(reason: RetireReason, now: number, settings: MediaRetentionSettings): SQL {
+  return reason === 'deleted'
+    ? and(isNotNull(g.deleted_at), lte(g.deleted_at, now - MEDIA_RETENTION_GRACE_MS))!
+    : and(isNull(g.deleted_at), lte(g.created_at, now - settings.retentionDays * DAY_MS))!
 }
 
-/** 阶段 1：超期 / 已删的整条生成记录。 */
+/** 阶段 1、2：用户已删 / 超过保留期的整条生成记录。 */
 async function sweepGenerations(
+  reason: RetireReason,
   now: number,
   settings: MediaRetentionSettings,
   report: MediaRetentionReport,
   limit: number,
   signal?: AbortSignal,
 ) {
-  const cursor = cursors.generations
+  const key = reason === 'deleted' ? 'deletedGenerations' : 'expiredGenerations'
+  const enforce = reason === 'deleted' ? settings.cleanup : settings.expire
+  const counts = report[key]
+  const cursor = cursors[key]
   const candidates = await db
     .select({ id: g.id, userId: g.user_id, createdAt: g.created_at })
     .from(g)
     .where(
       and(
-        expiredGeneration(now, settings),
+        retirable(reason, now, settings),
         sql`NOT ${generationProtected()}`,
         cursor
           ? or(gt(g.created_at, cursor.at), and(eq(g.created_at, cursor.at), gt(g.id, cursor.id)))
@@ -344,29 +370,35 @@ async function sweepGenerations(
     .orderBy(asc(g.created_at), asc(g.id))
     .limit(limit)
   const last = candidates.at(-1)
-  cursors.generations =
+  cursors[key] =
     candidates.length < limit || !last ? undefined : { at: last.createdAt, id: last.id }
   // dry-run：同一张图可能被这一批里好几条记录共用，等整批都「删掉」后再算哪些图会变成无主。
   const planned: Array<{ id: string; userId: string; mediaIds: string[] }> = []
   for (const candidate of candidates) {
     if (signal?.aborted) return
-    report.generations.scanned += 1
+    counts.scanned += 1
     try {
-      const outcome = await retireGeneration(candidate.id, candidate.userId, now, settings)
+      const outcome = await retireGeneration(
+        candidate.id,
+        candidate.userId,
+        retirable(reason, now, settings),
+        enforce,
+      )
       if (outcome.kind === 'protected') {
-        report.generations.protected += 1
+        counts.protected += 1
         continue
       }
       if (outcome.kind === 'gone') continue
-      report.generations.eligible += 1
+      counts.eligible += 1
       if (outcome.kind === 'planned') {
         planned.push({ id: candidate.id, userId: candidate.userId, mediaIds: outcome.mediaIds })
         continue
       }
-      report.generations.removed += 1
+      counts.removed += 1
       log.info(
         {
           event: 'media_retention.generation_deleted',
+          reason,
           userId: candidate.userId,
           generationId: candidate.id,
           createdAt: candidate.createdAt,
@@ -402,7 +434,7 @@ async function sweepGenerations(
       freeable.push(mediaId)
   }
   report.media.eligible += freeable.length
-  report.media.bytes += await reservedBytes(freeable)
+  report.media.eligibleBytes += await reservedBytes(freeable)
 }
 
 type RetireOutcome =
@@ -414,21 +446,14 @@ type RetireOutcome =
 async function retireGeneration(
   id: string,
   userId: string,
-  now: number,
-  settings: MediaRetentionSettings,
+  due: SQL,
+  enforce: boolean,
 ): Promise<RetireOutcome> {
   const plan = async (tx: BffTransaction | typeof db): Promise<RetireOutcome> => {
     const [row] = await tx
       .select({ id: g.id })
       .from(g)
-      .where(
-        and(
-          eq(g.id, id),
-          eq(g.user_id, userId),
-          expiredGeneration(now, settings),
-          sql`NOT ${generationProtected()}`,
-        ),
-      )
+      .where(and(eq(g.id, id), eq(g.user_id, userId), due, sql`NOT ${generationProtected()}`))
     if (!row) return { kind: 'gone' }
     const images = await tx
       .select({ mediaId: gi.media_id, role: gi.role })
@@ -440,7 +465,7 @@ async function retireGeneration(
     }
     return { kind: 'planned', mediaIds: [...new Set(images.map((image) => image.mediaId))] }
   }
-  if (!settings.enforce) return plan(db)
+  if (!enforce) return plan(db)
   return db.transaction(async (tx) => {
     await lockMediaOwner(tx, userId)
     await tx.select({ id: g.id }).from(g).where(eq(g.id, id)).for('update')
@@ -465,7 +490,7 @@ async function retireGeneration(
   })
 }
 
-/** 阶段 2：仍在的作品里单独删掉的那一张产出。 */
+/** 阶段 3：仍在的作品里单独删掉的那一张产出。 */
 async function sweepDeletedOutputs(
   now: number,
   settings: MediaRetentionSettings,
@@ -509,7 +534,7 @@ async function sweepDeletedOutputs(
     if (signal?.aborted) return
     report.deletedOutputs.scanned += 1
     try {
-      if (!settings.enforce) {
+      if (!settings.cleanup) {
         if (await mediaHeldOutsideGenerations(db, candidate.userId, candidate.mediaId)) continue
         report.deletedOutputs.eligible += 1
         if (await mediaOnlyHeldBy(db, candidate.mediaId, [candidate.generationId])) {
@@ -521,7 +546,7 @@ async function sweepDeletedOutputs(
             )
           if (count <= 1) {
             report.media.eligible += 1
-            report.media.bytes += await reservedBytes([candidate.mediaId])
+            report.media.eligibleBytes += await reservedBytes([candidate.mediaId])
           }
         }
         continue
@@ -604,7 +629,7 @@ async function sweepDeletedOutputs(
   }
 }
 
-/** 阶段 3a：账本里无任何引用、闲置超过宽限期的就绪媒体。 */
+/** 阶段 4a：账本里无任何引用、闲置超过宽限期的就绪媒体。 */
 async function sweepOrphanMedia(
   now: number,
   settings: MediaRetentionSettings,
@@ -637,8 +662,8 @@ async function sweepOrphanMedia(
     if (signal?.aborted) return
     if (await mediaHeldOutsideGenerations(db, candidate.userId, candidate.id)) continue
     report.media.eligible += 1
-    if (!settings.enforce) {
-      report.media.bytes += await reservedBytes([candidate.id])
+    if (!settings.cleanup) {
+      report.media.eligibleBytes += await reservedBytes([candidate.id])
       continue
     }
     await reclaimMediaList(candidate.userId, [candidate.id], report, { reason: 'orphan' })
@@ -655,7 +680,7 @@ const settled = (entry: { lastModified: number }, cutoff: number) =>
   entry.lastModified > 0 && entry.lastModified <= cutoff
 
 /**
- * 阶段 3b：持久前缀 `objects/<user>/<media>/` 与 `staging/<user>/` 下、账本里没有的对象。
+ * 阶段 4b：持久前缀 `objects/<user>/<media>/` 与 `staging/<user>/` 下、账本里没有的对象。
  * 只看用户还在的前缀（已删账号由账号生命周期清）；修改时间不明或在宽限期内的不碰；删前再查一次账本。
  */
 async function sweepStorageOrphans(
@@ -776,7 +801,7 @@ async function sweepStorageOrphans(
   }
   report.storage.objects = removals.length
   report.storage.bytes = removals.reduce((sum, removal) => sum + removal.bytes, 0)
-  if (!settings.enforce) return
+  if (!settings.cleanup) return
   for (const removal of removals.slice(0, limit)) {
     if (signal?.aborted) return
     try {
@@ -850,20 +875,24 @@ export async function runMediaRetention(
   const settings = options.settings ?? mediaRetentionSettings()
   const limits = { ...MEDIA_RETENTION_LIMITS, ...options.limits }
   const report: MediaRetentionReport = {
-    mode: settings.retentionDays > 0 ? (settings.enforce ? 'enforce' : 'dry-run') : 'off',
-    generations: { scanned: 0, eligible: 0, protected: 0, removed: 0 },
+    cleanup: settings.cleanup ? 'enforce' : 'dry-run',
+    expiry: settings.retentionDays > 0 ? (settings.expire ? 'enforce' : 'dry-run') : 'off',
+    deletedGenerations: { scanned: 0, eligible: 0, protected: 0, removed: 0 },
+    expiredGenerations: { scanned: 0, eligible: 0, protected: 0, removed: 0 },
     deletedOutputs: { scanned: 0, eligible: 0, removed: 0 },
-    media: { eligible: 0, removed: 0, bytes: 0 },
+    media: { eligible: 0, removed: 0, bytes: 0, eligibleBytes: 0 },
     storage: { scanned: false, objects: 0, bytes: 0, removed: 0 },
   }
-  if (report.mode === 'off' || options.signal?.aborted) return report
-  await sweepGenerations(now, settings, report, limits.generations, options.signal)
+  if (options.signal?.aborted) return report
+  await sweepGenerations('deleted', now, settings, report, limits.generations, options.signal)
+  if (report.expiry !== 'off')
+    await sweepGenerations('expired', now, settings, report, limits.generations, options.signal)
   await sweepDeletedOutputs(now, settings, report, limits.deletedOutputs, options.signal)
   await sweepOrphanMedia(now, settings, report, limits.orphanMedia, options.signal)
   await sweepStorageOrphans(now, settings, report, limits.storageDeletes, options.signal)
   log.info(
     { event: 'media_retention.sweep', retentionDays: settings.retentionDays, ...report },
-    settings.enforce ? 'media retention sweep finished' : 'media retention dry-run finished',
+    'media retention sweep finished',
   )
   return report
 }
