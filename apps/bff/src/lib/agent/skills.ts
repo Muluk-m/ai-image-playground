@@ -633,7 +633,7 @@ export function setAgentSkillsRootForTesting(next: string | null): void {
  * 技能全文进上下文的那一段。复用框架的格式，但位置换成虚拟路径。
  * `extra` 是用户在 `/skill-name` 后面跟着写的其余文字。
  */
-function imagePresetSkillContent(name: string, content: string): string {
+export function imagePresetSkillContent(name: string, content: string): string {
   const preset = imagePreset(name)
   return preset ? content + '\n\n## 默认出图约束\n\n' + preset.instruction : content
 }

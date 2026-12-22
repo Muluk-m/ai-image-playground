@@ -1,5 +1,10 @@
 import type { AgentMode } from '@image-playground/shared'
-import { ensureAgentSkills, readAgentSkillFile, resolveAgentSkill } from '../../../lib/agent/skills'
+import {
+  ensureAgentSkills,
+  imagePresetSkillContent,
+  readAgentSkillFile,
+  resolveAgentSkill,
+} from '../../../lib/agent/skills'
 
 export interface SkillSopBundle {
   readonly skillName: string
@@ -50,7 +55,7 @@ export async function loadSkillSopBundle(input: {
     skillName: skill.name,
     title: skill.title,
     found: true,
-    body: stripFrontmatter(skill.content),
+    body: imagePresetSkillContent(skill.name, stripFrontmatter(skill.content)),
     references,
   }
 }
