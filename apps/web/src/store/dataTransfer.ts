@@ -147,18 +147,21 @@ async function readLocalTasks(): Promise<{ memory: TaskRecord[]; persisted: Task
   return { memory: useStore.getState().tasks, persisted: await getAllTasks() }
 }
 
-function settledIdsAtStart(
+function settledIdsBefore(
   memory: readonly TaskRecord[],
   persisted: readonly TaskRecord[],
+  clearStartedAt: number,
 ): Set<string> {
   const running = collectRunningIds(memory, persisted)
   const ids = new Set<string>()
-  for (const task of memory) {
-    if (!running.has(task.id)) ids.add(task.id)
+  const consider = (task: TaskRecord) => {
+    if (running.has(task.id) || task.status === 'running') return
+    // 清除开始后才结束的记录（含画布直接写入的完成任务）留下。
+    if ((task.finishedAt ?? task.createdAt) >= clearStartedAt) return
+    ids.add(task.id)
   }
-  for (const task of persisted) {
-    if (!running.has(task.id)) ids.add(task.id)
-  }
+  for (const task of memory) consider(task)
+  for (const task of persisted) consider(task)
   return ids
 }
 
@@ -180,8 +183,12 @@ function remainingTasks(
 async function clearSettledLocalWorks(): Promise<void> {
   const clearStartedAt = Date.now()
   const started = await readLocalTasks()
-  // 只删清除开始时已经结束的任务；开始后新写入的完成记录（例如画布）一律留下。
-  const dropIds = settledIdsAtStart(started.memory, started.persisted)
+  const dropIds = settledIdsBefore(started.memory, started.persisted, clearStartedAt)
+  const droppedImageIds = new Set(
+    [...latestTasksById(started.memory, started.persisted).values()]
+      .filter((task) => dropIds.has(task.id))
+      .flatMap(taskReferencedImageIds),
+  )
 
   const beforeDelete = await readLocalTasks()
   const latestBeforeDelete = latestTasksById(beforeDelete.memory, beforeDelete.persisted)
@@ -203,19 +210,30 @@ async function clearSettledLocalWorks(): Promise<void> {
     }),
   )
 
-  const beforeImages = await readLocalTasks()
-  const referenced = new Set(
-    remainingTasks(beforeImages.memory, beforeImages.persisted, dropIds).flatMap(
-      taskReferencedImageIds,
-    ),
-  )
-  // 清除期间新写入、尚未挂到任务上的产出图 createdAt 不早于开始时刻，不能当无主图删掉。
-  const images = await getAllImages()
+  const persistedForImages = await getAllTasks()
+  const memoryForImages = useStore.getState().tasks
+  const remaining = remainingTasks(memoryForImages, persistedForImages, dropIds)
+  const referenced = new Set(remaining.flatMap(taskReferencedImageIds))
+  // 只删被丢掉任务引用、且此刻已无保留任务引用的图。生成路径会先落图再挂到任务上，
+  // 不能把尚未挂上的产出或素材库图片当成无主图清掉。
   await Promise.all(
-    images
-      .filter((image) => !referenced.has(image.id) && (image.createdAt ?? 0) < clearStartedAt)
-      .map((image) => deleteImage(image.id)),
+    [...droppedImageIds].filter((id) => !referenced.has(id)).map((id) => deleteImage(id)),
   )
+  if (!remaining.some((task) => task.status === 'running')) {
+    const images = await getAllImages()
+    const stillReferenced = new Set(
+      remainingTasks(useStore.getState().tasks, await getAllTasks(), dropIds).flatMap(
+        taskReferencedImageIds,
+      ),
+    )
+    await Promise.all(
+      images
+        .filter(
+          (image) => !stillReferenced.has(image.id) && (image.createdAt ?? 0) < clearStartedAt,
+        )
+        .map((image) => deleteImage(image.id)),
+    )
+  }
 
   const persisted = await getAllTasks()
   const memory = useStore.getState().tasks

@@ -135,7 +135,7 @@ it('只清配置、或没登录时不碰云端', async () => {
   expect(deleteRemoteGenerationsMatching).not.toHaveBeenCalled()
 })
 
-it('云同步清除时保留生成中的本机任务及其引用图片，已结束的任务和未引用图片清掉', async () => {
+it('云同步清除时保留生成中的本机任务及其引用图片，已结束的任务和其图片清掉', async () => {
   await putTask(running)
   await putTask(settled)
   await storeImage('ref-running')
@@ -152,12 +152,28 @@ it('云同步清除时保留生成中的本机任务及其引用图片，已结�
   expect((await getAllTasks()).map((task) => task.id)).toEqual(['running-1'])
   expect((await getAllImages()).map((image) => image.id).sort()).toEqual([
     'mask-running',
+    'orphan',
     'out-running',
     'ref-running',
   ])
   expect(await getImage('ref-running')).toBeTruthy()
   expect(await getImage('ref-settled')).toBeUndefined()
-  expect(await getImage('orphan')).toBeUndefined()
+  // 仍有生成中任务时，未挂上的图可能是刚落盘的产出，不能当无主图删。
+  expect(await getImage('orphan')).toBeTruthy()
+})
+
+it('没有生成中任务时，清除会去掉已结束任务的图片和开始前的无主图', async () => {
+  await putTask(settled)
+  await storeImage('ref-settled')
+  await storeImage('out-settled')
+  await storeImage('orphan')
+  useStore.setState({ tasks: [settled, local], platformGenerations: [] })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks).toEqual([])
+  expect(await getAllTasks()).toEqual([])
+  expect(await getAllImages()).toEqual([])
 })
 
 it('内存已完成而落盘仍是 running 时，保留完成态和产出图，不写回生成中', async () => {
@@ -188,7 +204,7 @@ it('清除期间刚写入、尚未挂到任务上的产出图不会被当成无�
   await putImage({
     id: 'fresh-output',
     dataUrl: 'data:image/png;base64,ZnJlc2g=',
-    createdAt: Date.now() + 60_000,
+    createdAt: Date.now(),
   })
   useStore.setState({ tasks: [running] })
 
