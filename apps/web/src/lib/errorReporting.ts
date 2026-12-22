@@ -191,17 +191,28 @@ const POSTHOG_SAFE_CONTEXT_KEYS = [
   'errorCode',
   'status',
   'incidentId',
+  'itemId',
+  'fallbackAttempted',
+  'phase',
+  'visibility',
+  'failureKind',
+  'online',
+  'elapsedMs',
+  'streak',
+  'attempt',
+  'index',
 ] as const
 
 function sanitizePostHogErrorContext(
   context: Record<string, unknown> | undefined,
-): Record<string, string | number> | undefined {
+): Record<string, string | number | boolean> | undefined {
   if (!context) return undefined
-  const safe: Record<string, string | number> = {}
+  const safe: Record<string, string | number | boolean> = {}
   for (const key of POSTHOG_SAFE_CONTEXT_KEYS) {
     const value = context[key]
     if (typeof value === 'string' && value) safe[key] = value.slice(0, 120)
     else if (typeof value === 'number' && Number.isFinite(value)) safe[key] = value
+    else if (typeof value === 'boolean') safe[key] = value
   }
   return Object.keys(safe).length > 0 ? safe : undefined
 }
@@ -211,10 +222,19 @@ function currentUrl(): string {
   return `${location.origin}${location.pathname}${location.hash}`
 }
 
+export interface ReportClientErrorOptions {
+  /**
+   * 是否同步上报到 PostHog Error Tracking，默认 true。
+   * 单次超时自动重试等可自愈的链路遥测传 false，只写入 BFF client_errors 与服务端日志。
+   */
+  readonly posthog?: boolean
+}
+
 export function reportClientError(
   kind: ClientErrorKind,
   error: unknown,
   context?: Record<string, unknown>,
+  options?: ReportClientErrorOptions,
 ): boolean {
   if (endpoint === null || accepted >= MAX_REPORTS_PER_PAGE) return false
   if (error instanceof Error && reportedErrors.has(error)) return false
@@ -243,17 +263,19 @@ export function reportClientError(
     traceId,
     context: diagnosticContext,
   })
-  // 与 BFF 上报共用同一套脱敏与截断边界：非 Error 对象（如带凭据的 rejection）不直接透传原对象。
-  const sanitizedError = new Error(safeMessage)
-  if (safeName) sanitizedError.name = safeName
-  sanitizedError.stack = safeStack
-  const posthogContext = sanitizePostHogErrorContext(diagnosticContext)
-  capturePostHogException(sanitizedError, {
-    error_kind: kind,
-    ...(traceId ? { trace_id: traceId } : {}),
-    ...(release ? { release } : {}),
-    ...(posthogContext ? { error_context: posthogContext } : {}),
-  })
+  if (options?.posthog !== false) {
+    // 与 BFF 上报共用同一套脱敏与截断边界：非 Error 对象（如带凭据的 rejection）不直接透传原对象。
+    const sanitizedError = new Error(safeMessage)
+    if (safeName) sanitizedError.name = safeName
+    sanitizedError.stack = safeStack
+    const posthogContext = sanitizePostHogErrorContext(diagnosticContext)
+    capturePostHogException(sanitizedError, {
+      error_kind: kind,
+      ...(traceId ? { trace_id: traceId } : {}),
+      ...(release ? { release } : {}),
+      ...(posthogContext ? { error_context: posthogContext } : {}),
+    })
+  }
   scheduleFlush()
   return true
 }

@@ -15,6 +15,7 @@ vi.mock('posthog-js', () => ({ default: mockPostHog }))
 import {
   _resetErrorReportingForTesting,
   configureErrorReporting,
+  flushClientErrors,
   reportClientError,
 } from '../../lib/errorReporting'
 import {
@@ -195,6 +196,18 @@ describe('posthog integration', () => {
     reportClientError('error', err, {
       stage: 'capabilities',
       operation: 'canvas.scene.save',
+      itemId: 'travel-photo-2026-01',
+      fallbackAttempted: true,
+      phase: 'generating',
+      visibility: 'visible',
+      failureKind: 'timeout',
+      online: true,
+      elapsedMs: 12000,
+      streak: 3,
+      attempt: 2,
+      index: 0,
+      src: 'https://example.com/private.png',
+      thumbnailSrc: 'https://example.com/thumb.png',
       secretField: upstreamSecret,
     })
 
@@ -203,9 +216,23 @@ describe('posthog integration', () => {
     expect(capturedErr).toBeInstanceOf(Error)
     expect(capturedErr.message).toBe('request failed')
     expect(JSON.stringify(capturedProps)).not.toContain(upstreamSecret)
+    expect(JSON.stringify(capturedProps)).not.toContain('example.com')
     expect(capturedProps).toMatchObject({
       error_kind: 'error',
-      error_context: { stage: 'capabilities', operation: 'canvas.scene.save' },
+      error_context: {
+        stage: 'capabilities',
+        operation: 'canvas.scene.save',
+        itemId: 'travel-photo-2026-01',
+        fallbackAttempted: true,
+        phase: 'generating',
+        visibility: 'visible',
+        failureKind: 'timeout',
+        online: true,
+        elapsedMs: 12000,
+        streak: 3,
+        attempt: 2,
+        index: 0,
+      },
     })
 
     // Non-Error rejection object with credentials is not passed raw to PostHog.
@@ -215,5 +242,31 @@ describe('posthog integration', () => {
     expect(rejectionErr).toBeInstanceOf(Error)
     expect(rejectionErr.message).toBe('Non-error rejection')
     expect(JSON.stringify(rejectionErr)).not.toContain(upstreamSecret)
+  })
+
+  it('skips PostHog captureException when posthog: false while still flushing to BFF', async () => {
+    _resetErrorReportingForTesting()
+    const sendBeacon = vi.fn(() => true)
+    Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: sendBeacon })
+    try {
+      configureErrorReporting('https://api.example.test')
+      initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+      await vi.waitFor(() => {
+        expect(mockPostHog.init).toHaveBeenCalledTimes(1)
+      })
+
+      reportClientError(
+        'error',
+        new Error('queue poll-timeout'),
+        { operation: 'queue.stall', stage: 'poll-timeout', elapsedMs: 10000 },
+        { posthog: false },
+      )
+      flushClientErrors()
+
+      expect(sendBeacon).toHaveBeenCalledTimes(1)
+      expect(mockPostHog.captureException).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(navigator, 'sendBeacon')
+    }
   })
 })

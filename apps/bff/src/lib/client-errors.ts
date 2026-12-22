@@ -160,7 +160,14 @@ export interface ClientErrorMeta {
   userAgent: string | null
 }
 
-const STALL_STAGES = ['poll-failing', 'poll-timeout', 'watchdog-result', 'image-timeout']
+const STALL_STAGES = [
+  'poll-failing',
+  'poll-timeout',
+  'watchdog-result',
+  'poll-exhausted',
+  'image-timeout',
+  'image-exhausted',
+]
 const STALL_PHASES = [...TASK_PROGRESS_PHASES, 'running']
 const STALL_FAILURES = ['timeout', 'network', 'http', 'decode']
 const STALL_ERRORS = [

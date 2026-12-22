@@ -665,31 +665,61 @@ async function withStallTimeout<T>(
   }
 }
 
+type QueueStallStage =
+  | 'poll-timeout'
+  | 'poll-failing'
+  | 'watchdog-result'
+  | 'poll-exhausted'
+  | 'image-timeout'
+  | 'image-exhausted'
+
+/**
+ * 单次超时自动重试或兜底成功属于可自愈遥测，只落 BFF client_errors 与服务端日志；
+ * 只有轮询或取图重试真正耗尽、用户侧失败时才同步进 PostHog Error Tracking。
+ */
+const POSTHOG_QUEUE_STALL_STAGES = new Set<QueueStallStage>(['poll-exhausted', 'image-exhausted'])
+
 /**
  * 兜底上报：超时/兜底命中说明某条链路有问题，让运营后台看得到。reportClientError 自带去重
  * （同一页面同一 stage 最多 3 条）与总量上限，这里不再额外加节流。
  */
-function reportQueueStall(stage: string, requestId: string, detail: Record<string, unknown>): void {
+function reportQueueStall(
+  stage: QueueStallStage,
+  requestId: string,
+  detail: Record<string, unknown>,
+): void {
   try {
-    reportClientError('error', new Error(`queue ${stage}`), {
-      operation: 'queue.stall',
-      stage,
-      taskId: requestId,
-      online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
-      ...detail,
-    })
+    reportClientError(
+      'error',
+      new Error(`queue ${stage}`),
+      {
+        operation: 'queue.stall',
+        stage,
+        taskId: requestId,
+        online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
+        ...detail,
+      },
+      { posthog: POSTHOG_QUEUE_STALL_STAGES.has(stage) },
+    )
   } catch {
     // 上报本身不能影响生成流程。
   }
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
 /**
  * 轮询的「叫醒」：页面回到前台、网络恢复时，立刻结束当前等待，并中止卡了一阵的在途请求，
  * 马上重新问一次——后台标签页的定时器会被节流，睡眠中的连接也常在这时已经断了。
+ * 请求在后台发起或中途切入后台时一并记下，避免后台节流/挂起造成的超时误报为故障。
  */
 function createPollWake() {
   let wakeSleep: (() => void) | undefined
-  let inflight: { controller: AbortController; startedAt: number } | undefined
+  let inflight:
+    | { controller: AbortController; startedAt: number; backgrounded: boolean }
+    | undefined
   let pending = false
   const wake = () => {
     pending = true
@@ -698,6 +728,10 @@ function createPollWake() {
     if (inflight && Date.now() - inflight.startedAt >= 2000) inflight.controller.abort()
   }
   const onVisibility = () => {
+    if (isDocumentHidden()) {
+      if (inflight) inflight.backgrounded = true
+      return
+    }
     if (document.visibilityState === 'visible') wake()
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
@@ -719,10 +753,11 @@ function createPollWake() {
         wakeSleep = done
       })
     },
-    beginRequest(): AbortController {
+    beginRequest() {
       const controller = new AbortController()
-      inflight = { controller, startedAt: Date.now() }
-      return controller
+      const current = { controller, startedAt: Date.now(), backgrounded: isDocumentHidden() }
+      inflight = current
+      return current
     },
     endRequest(): void {
       inflight = undefined
@@ -782,11 +817,11 @@ async function classifyPollResponse(
   request: PollRequest,
   wake: PollWake,
 ): Promise<PollOutcome> {
-  const controller = wake.beginRequest()
+  const current = wake.beginRequest()
   try {
     return await withStallTimeout(
       POLL_REQUEST_TIMEOUT_MS,
-      controller.signal,
+      current.controller.signal,
       async (signal, touch) => {
         let res: Response
         try {
@@ -814,7 +849,9 @@ async function classifyPollResponse(
       },
     )
   } catch (err) {
-    if (err instanceof RequestTimeoutError) return { kind: 'timeout', woken: false }
+    if (err instanceof RequestTimeoutError) {
+      return { kind: 'timeout', woken: current.backgrounded || isDocumentHidden() }
+    }
     if (isAbortError(err)) return { kind: 'timeout', woken: true }
     return { kind: 'transient', error: err }
   } finally {
@@ -871,6 +908,7 @@ async function poll(
   let confirmingSince: number | undefined
   let lastProbeAt = 0
   let reconnectingShown = false
+  let lastPollDiagnostics: ReturnType<PollRequest['diagnostics']> | undefined
   const wake = createPollWake()
   try {
     for (let attempt = 0; Date.now() < deadline; attempt++) {
@@ -879,6 +917,7 @@ async function poll(
       await wake.sleep(phase === 'confirming' ? Math.min(backoff, CONFIRMING_POLL_MS) : backoff)
       const request = new PollRequest()
       const outcome = await classifyPollResponse(url, request, wake)
+      lastPollDiagnostics = request.diagnostics(attempt + 1, outcome)
 
       switch (outcome.kind) {
         case 'done':
@@ -957,6 +996,12 @@ async function poll(
     wake.dispose()
   }
 
+  reportQueueStall('poll-exhausted', requestId, {
+    ...(lastPollDiagnostics ?? {}),
+    phase,
+    elapsedMs: Date.now() - startedAt,
+    streak: failingStreak,
+  })
   throw Object.assign(new UserFacingError(i18next.t('queue.pollTimeout', { ns: 'lib' })), {
     cause: lastTransientError ?? undefined,
   })
@@ -1085,7 +1130,16 @@ export async function fetchImageDataUrl(
       }
       return bytesToDataUrl(fetched.bytes, fetched.mime)
     } catch (error) {
-      if (error instanceof UserFacingError || signal?.aborted || attempt >= attempts) throw error
+      if (error instanceof UserFacingError || signal?.aborted) throw error
+      if (attempt >= attempts) {
+        reportQueueStall('image-exhausted', requestId, {
+          attempt,
+          index,
+          failureKind: error instanceof RequestTimeoutError ? 'timeout' : 'network',
+          errorName: error instanceof RequestTimeoutError ? 'TimeoutError' : errorNameOf(error),
+        })
+        throw error
+      }
       if (error instanceof RequestTimeoutError)
         reportQueueStall('image-timeout', requestId, { attempt, index })
       await sleepUnlessAborted(500 * attempt, signal)
