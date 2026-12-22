@@ -18,7 +18,11 @@
     "deselectAll": "Deselect all",
     "selectAllVisible": "Select all visible",
     "delete": "Delete selected",
-    "export": "Export selected"
+    "export": "Export selected",
+    "selectAllMatching_one": "Select {{count}} work",
+    "selectAllMatching_other": "Select all {{count}}",
+    "deleteAllMessage_one": "Delete {{count}} work? Anything still generating is kept. This cannot be undone.",
+    "deleteAllMessage_other": "Delete all {{count}} works? Anything still generating is kept. This cannot be undone."
   },
   "bar": {
     "collapse": "Collapse the input box"

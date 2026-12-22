@@ -59,6 +59,7 @@
     "importedConfig": "Settings imported",
     "importFailed": "Import failed: {{reason}}",
     "imageDeleted": "Image deleted",
-    "imageDeleteFailed": "Delete failed, try again later"
+    "imageDeleteFailed": "Delete failed, try again later",
+    "worksDeleted": "Works deleted"
   }
 }

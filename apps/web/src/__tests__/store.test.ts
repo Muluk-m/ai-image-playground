@@ -169,11 +169,19 @@ vi.mock('../lib/canvasImage', async (importOriginal) => ({
 const readRemoteGeneration = vi.hoisted(() => vi.fn())
 const deleteRemoteGeneration = vi.hoisted(() => vi.fn())
 const deleteRemoteGenerationOutput = vi.hoisted(() => vi.fn())
+const deleteRemoteGenerationsMatching = vi.hoisted(() => vi.fn())
 vi.mock('../lib/remoteGenerations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/remoteGenerations')>()),
   readRemoteGeneration,
   deleteRemoteGeneration,
   deleteRemoteGenerationOutput,
+  deleteRemoteGenerationsMatching,
+  // 批量接口按单条的桩逐个应答，断言沿用同一个桩。
+  deleteRemoteGenerations: async (ids: string[]) => {
+    const gone = new Set<string>()
+    for (const id of ids) if (await deleteRemoteGeneration(id)) gone.add(id)
+    return gone
+  },
 }))
 
 import { IDBFactory } from 'fake-indexeddb'
@@ -209,6 +217,7 @@ import {
   initStore,
   markInterruptedOpenAIRunningTasks,
   materializeRemoteTask,
+  removeMatchingWorks,
   removeMultipleTasks,
   removeTask,
   removeTaskOutput,
@@ -3502,6 +3511,35 @@ describe('删除本机跑的平台任务', () => {
 
     expect(deleteRemoteGeneration).toHaveBeenCalledTimes(1)
     expect(deleteRemoteGeneration).toHaveBeenCalledWith('gen-1')
+    expect(shown()).toEqual([])
+  })
+
+  it('批量删除里平台没删掉的那条留着，其余照删', async () => {
+    deleteRemoteGeneration.mockImplementation(async (id: string) => id !== 'gen-2')
+    useStore.setState({
+      tasks: [task({ id: 'local-1', bffRequestId: 'gen-1' })],
+      platformGenerations: [row('gen-1'), row('gen-2'), row('gen-3')],
+    })
+    expect(await removeMultipleTasks(['local-1', 'gen-2', 'gen-3'])).toBe(false)
+    expect(shown()).toEqual(['gen-2'])
+  })
+
+  it('删除全部作品：范围交给平台，已加载的一起清掉；平台失败时一条都不动', async () => {
+    const scope = { source: 'studio' as const, until: 9 }
+    const seed = () =>
+      useStore.setState({
+        tasks: [task({ id: 'local-1', bffRequestId: 'gen-1' })],
+        platformGenerations: [row('gen-1'), row('gen-2')],
+      })
+    seed()
+    deleteRemoteGenerationsMatching.mockResolvedValue(false)
+    await removeMatchingWorks(scope, ['local-1', 'gen-2'])
+    expect(shown()).toEqual(['local-1', 'gen-2'])
+    expect(deleteRemoteGeneration).not.toHaveBeenCalled()
+
+    deleteRemoteGenerationsMatching.mockResolvedValue(true)
+    await removeMatchingWorks(scope, ['local-1', 'gen-2'])
+    expect(deleteRemoteGenerationsMatching).toHaveBeenLastCalledWith(scope)
     expect(shown()).toEqual([])
   })
 })

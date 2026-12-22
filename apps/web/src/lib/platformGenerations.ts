@@ -204,11 +204,15 @@ export async function setPlatformFavorite(id: string, favorite: boolean): Promis
 
 /** 平台删成功之后把这行也丢了；本机丢不算删，删除的权威在平台。 */
 export async function dropPlatformGeneration(id: string): Promise<void> {
+  await dropPlatformGenerations(new Set([id]))
+}
+
+export async function dropPlatformGenerations(ids: ReadonlySet<string>): Promise<void> {
   const rows = getAppStorePort().getState().platformGenerations
   await commit(
-    rows.filter((row) => row.id !== id),
+    rows.filter((row) => !ids.has(row.id)),
     [],
-    [id],
+    [...ids],
   )
 }
 

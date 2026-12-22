@@ -11,6 +11,18 @@ import { Hint } from './assistant-ui/elements/tooltip-icon-button'
 import { Button } from './ui/button'
 import { Icon } from './ui/icon'
 
+export interface BulkMatching {
+  /** 当前筛选的身份：变了就不再是「全部」。 */
+  readonly key: string
+  readonly count: number
+  remove(): Promise<void>
+}
+
+function selectTasks(tasks: readonly TaskRecord[], ids: readonly string[]): TaskRecord[] {
+  const wanted = new Set(ids)
+  return tasks.filter((task) => wanted.has(task.id))
+}
+
 /**
  * 选中任务后的批量操作条。生成记录能在生图与作品两个入口里框选，所以它不能挂在输入框上，
  * 那样只有带输入框的那一页才有批量。
@@ -18,11 +30,19 @@ import { Icon } from './ui/icon'
 export default function TaskBulkActions({
   visibleTaskIds,
   placement = 'composer',
+  matching,
+  selecting = false,
+  onExit,
 }: {
   /** 调用方自己筛过的可见卡片；不给就按创作页的搜索与筛选算。 */
   visibleTaskIds?: readonly string[]
   /** 创作页让开底部输入框；资产页没有输入框，贴底显示。 */
   placement?: 'composer' | 'page'
+  /** 还有没翻到的记录时给：全选与删除作用于当前筛选下的全部，而不只是已加载的。 */
+  matching?: BulkMatching
+  /** 选择模式：一张没选也留着操作条，关闭时由 `onExit` 退出。 */
+  selecting?: boolean
+  onExit?: () => void
 } = {}) {
   const { t } = useTranslation(['composer', 'errors'])
   const tasks = useHistoryTasks()
@@ -53,37 +73,52 @@ export default function TaskBulkActions({
     [visibleTaskIds, storeFilteredTasks],
   )
 
-  const selectedTasks = useMemo(
-    () => tasks.filter((task) => selectedTaskIds.includes(task.id)),
-    [tasks, selectedTaskIds],
-  )
+  const selectedTasks = useMemo(() => selectTasks(tasks, selectedTaskIds), [tasks, selectedTaskIds])
   const allFavorited = selectedTasks.length > 0 && selectedTasks.every((task) => task.isFavorite)
 
+  const open = selecting || selectedTaskIds.length > 0
+  const exit = useCallback(() => {
+    clearSelection()
+    onExit?.()
+  }, [clearSelection, onExit])
+
   useEffect(() => {
-    if (selectedTaskIds.length === 0) return
+    if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
       if (document.querySelector('[role="dialog"]')) return
       event.preventDefault()
-      clearSelection()
+      exit()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedTaskIds.length, clearSelection])
+  }, [open, exit])
 
   // 按可见卡片逐一比对：切了筛选后留下的隐藏选中不能凑数成「全选」。
-  const allSelected = useMemo(() => {
+  const [matchingAll, setMatchingAll] = useState<{ key: string; ids: string[] } | null>(null)
+  // 认选中数组的引用：之后任何一次增减选中、换筛选，都自动退回逐条选中。
+  const everything =
+    matching && matchingAll?.key === matching.key && matchingAll.ids === selectedTaskIds
+      ? matching
+      : null
+
+  const loadedSelected = useMemo(() => {
     if (!visibleIds.length) return false
     const selected = new Set(selectedTaskIds)
     return visibleIds.every((id) => selected.has(id))
   }, [visibleIds, selectedTaskIds])
+  const allSelected = matching ? Boolean(everything) : loadedSelected
 
   const handleSelectAllToggle = useCallback(() => {
     if (allSelected) clearSelection()
-    else setSelectedTaskIds([...visibleIds])
-  }, [allSelected, visibleIds, clearSelection, setSelectedTaskIds])
+    else {
+      const ids = [...visibleIds]
+      setSelectedTaskIds(ids)
+      setMatchingAll(matching ? { key: matching.key, ids } : null)
+    }
+  }, [allSelected, visibleIds, clearSelection, setSelectedTaskIds, matching])
 
   const handleToggleFavorite = useCallback(() => {
     if (selectedTasks.length === 0) return
@@ -106,8 +141,9 @@ export default function TaskBulkActions({
     const hidden = ids.filter((id) => !visibleIdSet.has(id)).length
     setConfirmDialog({
       title: t('bulk.deleteTitle'),
-      message:
-        hidden > 0
+      message: everything
+        ? t('bulk.deleteAllMessage', { count: everything.count })
+        : hidden > 0
           ? t('bulk.deleteMessageWithHidden', { count: ids.length, hidden })
           : t('bulk.deleteMessage', { count: ids.length }),
       action: async () => {
@@ -115,7 +151,9 @@ export default function TaskBulkActions({
         bulkDeletingRef.current = true
         setBulkDeleting(true)
         try {
-          await removeMultipleTasks(ids)
+          if (everything) await everything.remove()
+          else await removeMultipleTasks(ids)
+          if (useStore.getState().selectedTaskIds.length === 0) onExit?.()
         } catch {
           showToast(t('errors:common.fallback'), 'error')
         } finally {
@@ -124,10 +162,10 @@ export default function TaskBulkActions({
         }
       },
     })
-  }, [selectedTaskIds, visibleIdSet, setConfirmDialog, t])
+  }, [selectedTaskIds, visibleIdSet, setConfirmDialog, everything, onExit, showToast, t])
 
   const handleExportSelected = useCallback(() => {
-    const selected = tasks.filter((task) => selectedTaskIds.includes(task.id))
+    const selected = selectTasks(tasks, selectedTaskIds)
     const sources = taskExportSources(selected)
     if (sources.length === 0) {
       showToast(t('bulk.noImages'), 'info')
@@ -137,12 +175,13 @@ export default function TaskBulkActions({
     clearSelection()
   }, [tasks, selectedTaskIds, showToast, clearSelection, t])
 
+  const selectedCount = everything ? everything.count : selectedTaskIds.length
   const { display: animatedCount } = useAnimatedNumber(
-    selectedTaskIds.length > 0 ? selectedTaskIds.length : null,
+    selectedCount > 0 ? selectedCount : null,
     180,
   )
 
-  if (selectedTaskIds.length === 0) return null
+  if (!open) return null
 
   return (
     <div
@@ -158,7 +197,7 @@ export default function TaskBulkActions({
             variant="ghost"
             size="icon-sm"
             type="button"
-            onClick={clearSelection}
+            onClick={exit}
             className="text-muted-foreground transition-colors hover:text-foreground"
             aria-label={t('bulk.clearSelection')}
           >
@@ -166,61 +205,76 @@ export default function TaskBulkActions({
           </Button>
         </Hint>
         <span className="px-1.5 text-xs font-medium tabular-nums text-foreground">
-          {t('bulk.selectedCount', { count: animatedCount ?? selectedTaskIds.length })}
+          {t('bulk.selectedCount', { count: animatedCount ?? selectedCount })}
         </span>
         <div className="mx-1 h-5 w-px bg-muted" />
-        <Hint tooltip={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}>
+        {matching && !everything ? (
           <Button
-            autoTooltip={false}
             variant="ghost"
-            size="icon-sm"
+            size="xs"
             type="button"
             onClick={handleSelectAllToggle}
-            className="text-primary transition-colors hover:text-primary"
-            aria-label={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}
+            className="rounded-full text-primary hover:text-primary"
           >
-            <Icon name={allSelected ? 'check' : 'selectRectangle'} filled={allSelected} />
+            {t('bulk.selectAllMatching', { count: matching.count })}
           </Button>
-        </Hint>
-
-        <div className="mx-1 h-5 w-px bg-muted" />
-        <Hint tooltip={t(allFavorited ? 'bulk.unfavoriteSelected' : 'bulk.favoriteSelected')}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            type="button"
-            onClick={handleToggleFavorite}
-            className={
-              allFavorited
-                ? 'text-warning transition-colors hover:text-warning'
-                : 'text-primary transition-colors'
-            }
-            aria-label={t(allFavorited ? 'bulk.unfavoriteSelected' : 'bulk.favoriteSelected')}
-            aria-pressed={allFavorited}
-          >
-            <Icon name="favorite" filled={allFavorited} />
-          </Button>
-        </Hint>
-        <div className="mx-1 h-5 w-px bg-muted" />
-        <Hint tooltip={t('bulk.export')}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            type="button"
-            onClick={handleExportSelected}
-            className="text-foreground transition-colors"
-            aria-label={t('bulk.export')}
-          >
-            <Icon name="download" />
-          </Button>
-        </Hint>
+        ) : (
+          <Hint tooltip={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}>
+            <Button
+              autoTooltip={false}
+              variant="ghost"
+              size="icon-sm"
+              type="button"
+              onClick={handleSelectAllToggle}
+              className="text-primary transition-colors hover:text-primary"
+              aria-label={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}
+            >
+              <Icon name={allSelected ? 'check' : 'selectRectangle'} filled={allSelected} />
+            </Button>
+          </Hint>
+        )}
+        {!everything && selectedCount > 0 && (
+          <>
+            <div className="mx-1 h-5 w-px bg-muted" />
+            <Hint tooltip={t(allFavorited ? 'bulk.unfavoriteSelected' : 'bulk.favoriteSelected')}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                onClick={handleToggleFavorite}
+                className={
+                  allFavorited
+                    ? 'text-warning transition-colors hover:text-warning'
+                    : 'text-primary transition-colors'
+                }
+                aria-label={t(allFavorited ? 'bulk.unfavoriteSelected' : 'bulk.favoriteSelected')}
+                aria-pressed={allFavorited}
+              >
+                <Icon name="favorite" filled={allFavorited} />
+              </Button>
+            </Hint>
+            <div className="mx-1 h-5 w-px bg-muted" />
+            <Hint tooltip={t('bulk.export')}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                onClick={handleExportSelected}
+                className="text-foreground transition-colors"
+                aria-label={t('bulk.export')}
+              >
+                <Icon name="download" />
+              </Button>
+            </Hint>
+          </>
+        )}
         <div className="mx-1 h-5 w-px bg-muted" />
         <Hint tooltip={t('bulk.delete')}>
           <Button
             variant="ghost"
             size="icon-sm"
             type="button"
-            disabled={bulkDeleting}
+            disabled={bulkDeleting || selectedCount === 0}
             aria-busy={bulkDeleting}
             onClick={handleDeleteSelected}
             className="text-destructive transition-colors"

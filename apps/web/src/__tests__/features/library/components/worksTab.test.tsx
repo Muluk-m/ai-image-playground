@@ -3,18 +3,29 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { markHistoryReady } from '../../../../lib/historyReady'
+import type { WorksSnapshot } from '../../../../lib/works'
 
 const cloud = vi.hoisted(() => ({
   loading: false,
   failed: false,
   hasMore: true,
-  snapshot: null,
+  snapshot: null as WorksSnapshot | null,
   loadMore: vi.fn(),
   reload: vi.fn(),
 }))
 const preview = vi.hoisted(() => ({ url: null as string | null }))
 vi.mock('../../../../hooks/useCloudGenerations', () => ({ useCloudGenerations: () => cloud }))
-vi.mock('../../../../auth/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
+const removeMatchingWorks = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../../../../auth/AuthContext', () => ({ useAuth: () => auth }))
+vi.mock('../../../../lib/clientCapabilities', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../lib/clientCapabilities')>()),
+  isClientCapabilityEnabled: () => true,
+}))
+vi.mock('../../../../store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../store')>()),
+  removeMatchingWorks,
+}))
 vi.mock('../../../../hooks/useImagePreview', () => ({
   useImagePreview: (id?: string) => (id && preview.url ? { url: preview.url } : null),
 }))
@@ -55,6 +66,9 @@ let observers: { callback: IntersectionObserverCallback; nodes: Element[] }[]
 
 beforeEach(() => {
   preview.url = null
+  auth.user = null
+  cloud.snapshot = null
+  removeMatchingWorks.mockClear()
   markHistoryReady()
   cloud.loadMore.mockReset()
   cloud.hasMore = true
@@ -278,4 +292,58 @@ it('键盘：卡片自身回车打开详情，卡里按钮的回车留给按钮�
     )
   })
   expect(useStore.getState().detailTaskId).toBe('task-0')
+})
+
+const button = (name: RegExp) =>
+  [...host.querySelectorAll('button')].find((one) =>
+    name.test(one.getAttribute('aria-label') ?? one.textContent ?? ''),
+  )
+
+it('云端总数没回来时页签不写数字，不拿已加载的条数顶替', async () => {
+  auth.user = { id: 'u' }
+  await act(async () => root.render(<WorksTab search="" />))
+  expect(button(/^全部$/)).toBeDefined()
+
+  cloud.snapshot = {
+    totals: { all: 2500, studio: 2500, agent: 0, canvas: 0 },
+    known: new Map(),
+    at: 0,
+  }
+  useStore.setState({ tasks: [] })
+  await act(async () => root.render(<WorksTab search=" " />))
+  expect(button(/^全部 2500$/)).toBeDefined()
+  await act(async () => root.render(<WorksTab search="p1" />))
+  expect(button(/^全部$/)).toBeDefined()
+})
+
+it('选择模式：点卡片切换选中，全选作用于全部云端作品，改动选中就退回逐条', async () => {
+  auth.user = { id: 'u' }
+  const works = [0, 1, 2].map((index) => ({ ...task(index), bffRequestId: `server-${index}` }))
+  cloud.snapshot = {
+    totals: { all: 2500, studio: 2500, agent: 0, canvas: 0 },
+    known: new Map(),
+    at: TOTAL,
+  }
+  useStore.setState({ tasks: works, detailTaskId: null, confirmDialog: null })
+  await act(async () => root.render(<WorksTab search="" />))
+  await act(async () => button(/^选择$/)!.click())
+  await act(async () => cards()[0]!.click())
+  expect(useStore.getState().detailTaskId).toBeNull()
+  expect(useStore.getState().selectedTaskIds).toEqual(['task-0'])
+
+  await act(async () => button(/^全选 2500 条$/)!.click())
+  await act(async () => cards()[0]!.click())
+  expect(button(/^全选 2500 条$/)).toBeDefined()
+
+  await act(async () => button(/^全选 2500 条$/)!.click())
+  await act(async () => button(/^删除选中$/)!.click())
+  const dialog = useStore.getState().confirmDialog
+  expect(dialog?.message).toContain('2500')
+  await act(async () => {
+    await dialog?.action?.()
+  })
+  expect(removeMatchingWorks).toHaveBeenCalledWith({ until: 0 }, ['task-0', 'task-1', 'task-2'])
+  expect(useStore.getState().selectedTaskIds).toEqual([])
+  expect(cloud.reload).toHaveBeenCalled()
+  expect(button(/^选择$/)).toBeDefined()
 })
