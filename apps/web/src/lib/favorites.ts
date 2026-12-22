@@ -79,7 +79,7 @@ async function send(key: string): Promise<FavoriteFlush> {
   if (sameAccount()) {
     const { migrated, reported } = readFavorites()
     if (migrated && !reported && (await reportFavoritesSynced()) && sameAccount())
-      writeFavorites({ ...read(), reported: true })
+      writeFavorites({ ...readFavorites(), reported: true })
   }
   return { failed: new Set(), missing }
 }
