@@ -30,8 +30,7 @@ const local: TaskRecord = {
   finishedAt: 1,
   elapsed: 1,
 }
-const FUTURE = Date.now() + 3_600_000
-const row = (id: string, status: TaskStatus, createdAt = 1): PlatformGenerationRow => ({
+const row = (id: string, status: TaskStatus): PlatformGenerationRow => ({
   id,
   fetchedAt: 1,
   record: {
@@ -44,7 +43,7 @@ const row = (id: string, status: TaskStatus, createdAt = 1): PlatformGenerationR
     provider: 'openai-compat',
     model: 'gpt-image-2',
     status,
-    createdAt,
+    createdAt: 1,
     startedAt: 1,
     completedAt: 1,
     revision: '1',
@@ -66,16 +65,24 @@ beforeEach(() => {
   cleared.mockClear()
   useStore.setState({
     tasks: [local],
-    platformGenerations: [row('done', 'completed', FUTURE), row('busy', 'in_progress')],
+    platformGenerations: [row('done', 'completed'), row('busy', 'in_progress')],
     toast: null,
   })
 })
 
 it('清除作品时连云端一起删，生成中的留着，作品页重读', async () => {
   await clearData({ clearTasks: true })
-  expect(deleteRemoteGenerationsMatching).toHaveBeenCalledWith({ until: FUTURE })
+  expect(deleteRemoteGenerationsMatching).toHaveBeenCalledWith({ until: 253402300799999 })
   expect(left()).toEqual({ tasks: [], cloud: ['busy'] })
   expect(cleared).toHaveBeenCalledTimes(1)
+})
+
+it('不看本机时钟和已加载的记录：没打开过作品页、时钟偏慢也不漏删', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1)
+  useStore.setState({ platformGenerations: [] })
+  await clearData({ clearTasks: true })
+  vi.mocked(Date.now).mockRestore()
+  expect(deleteRemoteGenerationsMatching).toHaveBeenCalledWith({ until: 253402300799999 })
 })
 
 it('云端没删成就什么都不动', async () => {

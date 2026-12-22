@@ -26,6 +26,9 @@ import { DEFAULT_PARAMS, type ExportData } from '../types'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 
+/** 清空全部不看本机时钟（可能偏慢，会漏掉最近的）：用接口接受的最大时间，以平台执行那一刻为准。 */
+const NO_UPPER_BOUND = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+
 /** 登录并开了云同步时，作品的权威在平台：只清本机，刷新又会回来。 */
 export function worksLiveInCloud(): boolean {
   return isUserStorageScope() && isClientCapabilityEnabled('accounts:sync')
@@ -47,11 +50,7 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   try {
     if (options.clearTasks && worksLiveInCloud()) {
       const sameAccount = accountScope()
-      // 设备时钟偏慢时，至少盖住已经看得见的最新一条。
-      const until = useStore
-        .getState()
-        .platformGenerations.reduce((at, row) => Math.max(at, row.record.createdAt), Date.now())
-      const deleted = await deleteRemoteGenerationsMatching({ until })
+      const deleted = await deleteRemoteGenerationsMatching({ until: NO_UPPER_BOUND })
       if (!sameAccount()) return
       if (!deleted) {
         showToast(i18next.t('toast.taskDeleteFailed', { ns: 'store' }), 'error')
