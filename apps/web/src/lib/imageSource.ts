@@ -18,10 +18,13 @@ export function isMediaRef(ref: string): boolean {
  * 本机图的缩略图若还没生成，store 会在后台补，这里先返回 null——调用方要么
  * 渲染占位图，要么订阅 store 等它推回来（见 useImagePreview）。
  */
-export async function loadImagePreview(ref: string): Promise<ImagePreview | null> {
+export async function loadImagePreview(
+  ref: string,
+  signal?: AbortSignal,
+): Promise<ImagePreview | null> {
   if (isMediaRef(ref)) {
     // 云媒体只给一个临时 URL，宽高得等 <img> 解码才知道，由调用方兜底。
-    const url = await resolveMediaSource(ref, 'preview').catch(() => null)
+    const url = await resolveMediaSource(ref, 'preview', false, signal).catch(() => null)
     return url ? { url } : null
   }
   const thumbnail = await ensureImageThumbnailCached(ref).catch(() => undefined)

@@ -20,7 +20,12 @@ interface Access {
 }
 type Variant = 'original' | 'preview'
 const loaded = new Map<string, string>()
-const loading = new Map<string, Promise<string>>()
+interface Loading {
+  promise: Promise<string>
+  /** 还有几处在等；归零且仍在排队的背景预览出队时直接放弃。 */
+  wanted: number
+}
+const loading = new Map<string, Loading>()
 const bypassDiskCache = new Set<string>()
 let cacheSize = 0
 const CACHE_BYTES = 32 * 1024 * 1024
@@ -34,16 +39,20 @@ let diskBudget = 512 * 1024 * 1024
 export function setMediaDiskBudgetForTesting(bytes: number): void {
   diskBudget = bytes
 }
+/** 同时回源的路数。预览只有几十 KB，两路铺不满一屏；再多会挤占同时进行的上传与原图下载。 */
+const MAX_ACTIVE = 6
 let active = 0
 interface Waiting {
   /** 用户点出来的取图排在前面。 */
   urgent: boolean
   resume: () => void
+  /** 没人再要这张图了就放弃排队并返回 true。 */
+  abandon: () => boolean
 }
 const waiting: Waiting[] = []
 
 /**
- * 同时最多两路回源。作品页一进来就在铺几十张预览，用户这时点「复用配置」「编辑」「看原图」，
+ * 回源路数有上限。作品页一进来就在铺几十张预览，用户这时点「复用配置」「编辑」「看原图」，
  * 要取的那几张会排在整页预览后面——2026-09-22 生产实测，刚加载完就点复用要等 21s。
  * 所以队列分两档：用户点出来的插到所有背景预览之前，背景之间仍按先来后到。
  */
@@ -69,25 +78,34 @@ function promote(key: string): void {
   enqueue(entry)
 }
 
-async function bounded<T>(work: () => Promise<T>, urgent = false, key?: string): Promise<T> {
-  if (active >= 2) {
-    await new Promise<void>((resolve) => {
+async function bounded<T>(work: () => Promise<T>, urgent: boolean, key: string): Promise<T> {
+  if (active >= MAX_ACTIVE) {
+    await new Promise<void>((resolve, reject) => {
       const entry: Waiting = {
         urgent,
         resume: () => {
           // 出队即同步摘掉，避免唤醒前的微任务窗口里还能被 promote 找到。
-          if (key && queued.get(key) === entry) queued.delete(key)
+          if (queued.get(key) === entry) queued.delete(key)
           resolve()
         },
+        abandon: () => {
+          if (entry.urgent || loading.get(key)?.wanted !== 0) return false
+          // 同步摘掉：滑回来重新要这张图时必须另起一次，不能接到这个将被拒绝的请求上。
+          loading.delete(key)
+          if (queued.get(key) === entry) queued.delete(key)
+          reject(new DOMException('Media preview no longer needed', 'AbortError'))
+          return true
+        },
       }
-      if (key) queued.set(key, entry)
+      queued.set(key, entry)
       enqueue(entry)
     })
   } else active++
   try {
     return await work()
   } finally {
-    const next = waiting.shift()
+    let next = waiting.shift()
+    while (next?.abandon()) next = waiting.shift()
     if (next) next.resume()
     else active--
   }
@@ -137,7 +155,7 @@ export async function invalidateMediaPreview(source: string): Promise<void> {
   const scope = scopedStorageName('media')
   const cacheId = `${id}:preview`
   const key = `${scope}:${cacheId}`
-  await loading.get(key)?.catch(() => {})
+  await loading.get(key)?.promise.catch(() => {})
   if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
   const previous = loaded.get(key)
   if (previous) {
@@ -147,6 +165,12 @@ export async function invalidateMediaPreview(source: string): Promise<void> {
   bypassDiskCache.add(key)
   // Until a replacement arrives, retries bypass disk and any original used for display.
   await dbTransaction(STORE_MEDIA, 'readwrite', (store) => store.delete(cacheId)).catch(() => {})
+}
+
+function want(entry: Loading, signal?: AbortSignal): void {
+  if (signal?.aborted) return
+  entry.wanted++
+  signal?.addEventListener('abort', () => entry.wanted--, { once: true })
 }
 
 /** 会话内的热表：落盘的是 Blob，这里存换算好的 data URL，省掉重复解码。 */
@@ -177,11 +201,13 @@ async function persist(media: CachedMedia): Promise<boolean> {
  *
  * 三级：会话热表 → 本机缓存（`media` 表）→ 回源。媒体身份不可变，所以本机命中不必校验新鲜度；
  * 只有真回源才占限流名额，`urgent` 是用户当场点出来的那几张，插在正在铺的背景预览之前。
+ * `signal` 表示这处不再需要（卡片滑走）：所有等的人都走了，还没轮到的回源就不发。
  */
 export async function resolveMediaSource(
   source: string,
   variant: Variant | 'display' = 'original',
   urgent = false,
+  signal?: AbortSignal,
 ): Promise<string> {
   const id = mediaIdentity(source)
   if (!id) return source
@@ -208,7 +234,8 @@ export async function resolveMediaSource(
       urgentIntent.add(key)
       promote(key)
     }
-    return pending
+    want(pending, signal)
+    return pending.promise
   }
   const operation = (async () => {
     const cached = bypassDiskCache.has(key)
@@ -297,11 +324,16 @@ export async function resolveMediaSource(
       key,
     )
   })()
-  loading.set(key, operation)
+  const entry: Loading = { promise: operation, wanted: 0 }
+  loading.set(key, entry)
+  want(entry, signal)
   try {
     return await operation
   } finally {
-    loading.delete(key)
-    urgentIntent.delete(key)
+    // 被放弃后可能已经有新的一次在跑，别把它的登记抹掉。
+    if (loading.get(key) === entry) {
+      loading.delete(key)
+      urgentIntent.delete(key)
+    }
   }
 }

@@ -24,7 +24,7 @@ import {
   useDragSelection,
 } from '../../../hooks/useDragSelection'
 import { useHistoryTasks } from '../../../hooks/useHistoryTasks'
-import { useImagePreview } from '../../../hooks/useImagePreview'
+import { useImagePreviewState } from '../../../hooks/useImagePreview'
 import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
@@ -327,6 +327,16 @@ interface TileProps {
   style: React.CSSProperties
 }
 
+function WorkTileSkeleton() {
+  return (
+    <div
+      data-testid="work-tile-skeleton"
+      className="absolute inset-0 animate-pulse bg-muted motion-reduce:animate-none"
+      aria-hidden="true"
+    />
+  )
+}
+
 function WorkTileImage({ url, imageId }: { url: string; imageId: string }) {
   return <WorkTileImageView key={url} url={url} imageId={imageId} />
 }
@@ -339,13 +349,7 @@ function WorkTileImageView({ url, imageId }: { url: string; imageId: string }) {
   }, [])
   return (
     <>
-      {!loaded && (
-        <div
-          data-testid="work-tile-skeleton"
-          className="absolute inset-0 animate-pulse bg-muted motion-reduce:animate-none"
-          aria-hidden="true"
-        />
-      )}
+      {!loaded && <WorkTileSkeleton />}
       <img
         ref={imageRef}
         src={url}
@@ -376,7 +380,7 @@ const WorkTile = memo(function WorkTile({
   const videoUrl = videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
   const videoRef = useRef<HTMLVideoElement>(null)
   const format = task.params.output_format
-  const preview = useImagePreview(
+  const { preview, loading: previewLoading } = useImagePreviewState(
     !videoTask && task.status === 'done' ? task.outputImages?.[0] : undefined,
   )
   const open = (event: ReactMouseEvent) => onOpen(task.id, event)
@@ -427,6 +431,8 @@ const WorkTile = memo(function WorkTile({
         />
       ) : preview ? (
         <WorkTileImage url={preview.url} imageId={task.outputImages[0] ?? ''} />
+      ) : previewLoading ? (
+        <WorkTileSkeleton />
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground">
           {task.status === 'running' ? (
