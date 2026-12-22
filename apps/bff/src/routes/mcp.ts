@@ -1,0 +1,134 @@
+import { Elysia } from 'elysia'
+import * as Y from 'yjs'
+import { agentSkills, ensureAgentSkills } from '../lib/agent/skills'
+import { appVersion } from '../lib/app-version'
+import type { CliScope } from '../lib/cli/auth'
+import { cliBoundary } from '../lib/cli/boundary'
+import { availableImageModels } from '../lib/cli/images'
+import { availableVideoModels } from '../lib/cli/videos'
+import { handleMcpJsonRpc } from '../lib/mcp/handler'
+import { listRecentProjects } from '../lib/projects'
+import { loadSkillSopBundle } from '../modules/agent'
+import { accessCanvasDocument, CanvasSyncError, executeCanvasCommand } from '../modules/canvas'
+
+const MCP_MAX_BODY_BYTES = 512 * 1024
+
+async function readJsonBody(request: Request): Promise<unknown | null> {
+  const contentLength = Number(request.headers.get('content-length'))
+  if (Number.isFinite(contentLength) && contentLength > MCP_MAX_BODY_BYTES) return null
+  const reader = request.body?.getReader()
+  if (!reader) return null
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      bytes += chunk.value.byteLength
+      if (bytes > MCP_MAX_BODY_BYTES) {
+        await reader.cancel()
+        return null
+      }
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+    return JSON.parse(text + decoder.decode())
+  } catch {
+    return null
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+/**
+ * Streamable HTTP MCP 网关（`/api/mcp`）。
+ * 鉴权、能力门禁（`cli:api` + `accounts:sync`）与双层限流 100% 复用 `cliBoundary`，
+ * 仅暴露只读诊断、脱敏模板导出、Skill Resources 与零自动扣费的原子模板实例化。
+ */
+export const mcpRoutes = new Elysia().use(cliBoundary()).post(
+  '/api/mcp',
+  async ({ request, cli, set }) => {
+    set.headers['cache-control'] = 'private, no-store'
+    const body = await readJsonBody(request)
+    if (body === null) {
+      set.status = 400
+      return {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32700, message: 'Parse error or request body too large' },
+      }
+    }
+
+    try {
+      const response = await handleMcpJsonRpc(body, {
+        serverVersion: appVersion(),
+        userId: cli.user.id,
+        scopes: new Set(cli.scopes as readonly CliScope[]),
+        listModels: async () => ({
+          image: await availableImageModels(),
+          video: await availableVideoModels(),
+        }),
+        listProjects: async (limit) => {
+          const page = await listRecentProjects(cli.user.id, limit)
+          return page.projects
+        },
+        readCanvasDoc: async (projectId) => {
+          const state = await accessCanvasDocument(cli.user.id, projectId)
+          const doc = new Y.Doc()
+          if (state.byteLength > 0) Y.applyUpdate(doc, state)
+          return doc
+        },
+        mutateCanvasDoc: async (projectId, call, mutate) => {
+          const result = await executeCanvasCommand(
+            cli.user.id,
+            projectId,
+            {
+              turnId: call.callId,
+              toolCallId: call.callId,
+              label: call.label,
+              args: call.args,
+            },
+            mutate,
+          )
+          return { commandId: result.commandId }
+        },
+        listSkills: async () => {
+          await ensureAgentSkills()
+          return agentSkills('image').map((skill) => ({
+            name: skill.name,
+            title: skill.title,
+            description: skill.description,
+          }))
+        },
+        readSkillSop: async (skillName) => {
+          const bundle = await loadSkillSopBundle({
+            mode: 'image',
+            skillName,
+            userId: null,
+          })
+          return { found: bundle.found, text: bundle.body }
+        },
+      })
+
+      if (response === null) {
+        set.status = 202
+        return ''
+      }
+      return response
+    } catch (error) {
+      if (error instanceof CanvasSyncError) {
+        return {
+          jsonrpc: '2.0',
+          id:
+            typeof (body as { id?: unknown }).id === 'string' ||
+            typeof (body as { id?: unknown }).id === 'number'
+              ? (body as { id: string | number }).id
+              : null,
+          error: { code: -32004, message: error.message },
+        }
+      }
+      throw error
+    }
+  },
+  { parse: 'none' },
+)
