@@ -48,7 +48,7 @@ const DRY_RUN = { cleanup: false, expire: false, retentionDays: 30 } as const
 let store: DurableTestStore
 let objectStorage: InMemoryObjectStore
 
-async function createUser(id: string) {
+async function createUser(id: string, favoritesSyncedAt: number | null = NOW - 30 * DAY) {
   await db.insert(schema.users).values({
     id,
     username: id,
@@ -56,6 +56,7 @@ async function createUser(id: string) {
     status: 'active',
     created_at: NOW - 400 * DAY,
     updated_at: NOW - 400 * DAY,
+    favorites_synced_at: favoritesSyncedAt,
   })
 }
 
@@ -418,6 +419,26 @@ describe('media retention (#440)', () => {
 
     expect(await generationIds()).toEqual(['g-kept'])
     expect(await mediaIds()).toEqual(['m-kept'])
+  })
+
+  it('waits a full window after an account uploads its old favorites', async () => {
+    for (const [id, syncedAt] of [
+      ['never-synced', null],
+      ['just-synced', NOW - 30 * DAY + 1],
+    ] as const) {
+      await createUser(id, syncedAt)
+      await seedMedia(`m-${id}`, { userId: id })
+      await seedGeneration(`g-${id}`, {
+        userId: id,
+        createdAt: NOW - 90 * DAY,
+        outputs: [`m-${id}`],
+      })
+    }
+
+    const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(report.expiredGenerations).toMatchObject({ scanned: 0, removed: 0 })
+    expect(await generationIds()).toEqual(['g-just-synced', 'g-never-synced'])
   })
 
   it('starts expiring only on the configured Beijing date', () => {

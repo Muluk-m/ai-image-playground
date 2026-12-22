@@ -18,6 +18,8 @@ export const users = pgTable(
     created_at: epochMs('created_at').notNull(),
     updated_at: epochMs('updated_at').notNull(),
     last_login_at: epochMs('last_login_at'),
+    /** 浏览器里的旧收藏首次补传完成的时间。空着的账号作品不到期：平台还不知道用户收藏了什么。 */
+    favorites_synced_at: epochMs('favorites_synced_at'),
     /** 展示名。登录名仍是 username。空着表示还没设置。 */
     nickname: text('nickname'),
     /** 个人简介。空着表示没有简介。 */

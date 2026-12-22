@@ -37,7 +37,7 @@ import { finishDeletingMedia, lockMediaOwner } from './projectMedia'
  * 4. 孤儿：无任何引用、闲置超过一天的就绪媒体；以及存活用户前缀下账本里没有的对象（一天一扫）。
  *
  * 两个开关：`sync:media-cleanup` 管 1、3、4（用户自己删掉的和没人用的），`sync:media-retention` 管 2，
- * 且要求前者也开着、并到了 `sync:generation-retention-start` 那一天。关着的那部分只统计、写日志（dry-run），不动任何数据。
+ * 且要求前者也开着、并到了 `sync:generation-retention-start` 那一天、该账号的旧收藏已补传满一个保留期。关着的那部分只统计、写日志（dry-run），不动任何数据。
  * 每轮有数量上限，按游标轮转扫描，被保护的记录不会把后面的挤住；每条删除都记审计日志。
  */
 
@@ -348,6 +348,12 @@ function retirable(reason: RetireReason, now: number, settings: MediaRetentionSe
         isNull(g.deleted_at),
         isNull(g.favorited_at),
         lte(g.created_at, now - settings.retentionDays * DAY_MS),
+        // 旧收藏只在浏览器里：补传完再等一个保留期，别的设备也来得及补，久未登录的人回来也有时间处理。
+        sql`EXISTS (
+          SELECT 1 FROM ${schema.users} owner
+          WHERE owner.id = ${g.user_id}
+            AND owner.favorites_synced_at <= ${new Date(now - settings.retentionDays * DAY_MS).toISOString()}::timestamptz
+        )`,
       )!
 }
 

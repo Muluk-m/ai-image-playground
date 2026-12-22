@@ -34,17 +34,21 @@ export async function deleteRemoteGeneration(id: string): Promise<boolean> {
   }
 }
 
-async function postGenerations(path: string, body: unknown): Promise<boolean> {
+async function requestGenerations(path: string, body: unknown): Promise<Response | null> {
   try {
     const response = await authenticatedBffFetch(`${bffBaseUrl()}/api/generations/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-    return response.ok
+    return response.ok ? response : null
   } catch {
-    return false
+    return null
   }
+}
+
+async function postGenerations(path: string, body: unknown): Promise<boolean> {
+  return (await requestGenerations(path, body)) !== null
 }
 
 const BATCH = 500
@@ -72,16 +76,33 @@ export function isGenerationId(id: string): boolean {
   return GENERATION_ID.test(id)
 }
 
-/** 收藏 / 取消收藏平台记录；有一批没成就返回 false，重发是幂等的。 */
+export interface FavoriteResult {
+  /** 平台记下了的。 */
+  readonly saved: ReadonlySet<string>
+  /** 请求没成的；两边都不在的是平台上没有这条。 */
+  readonly failed: ReadonlySet<string>
+}
+
+/** 收藏 / 取消收藏平台记录。重发是幂等的，某一批失败只影响那一批。 */
 export async function setRemoteFavorites(
   ids: readonly string[],
   favorite: boolean,
-): Promise<boolean> {
+): Promise<FavoriteResult> {
+  const saved = new Set<string>()
+  const failed = new Set<string>()
   for (let start = 0; start < ids.length; start += BATCH) {
     const batch = ids.slice(start, start + BATCH)
-    if (!(await postGenerations('favorite', { ids: batch, favorite }))) return false
+    const response = await requestGenerations('favorite', { ids: batch, favorite })
+    const body = (await response?.json().catch(() => null)) as { ids?: unknown } | null | undefined
+    if (Array.isArray(body?.ids)) for (const id of body.ids) saved.add(String(id))
+    else for (const id of batch) failed.add(id)
   }
-  return true
+  return { saved, failed }
+}
+
+/** 告诉平台这个账号的旧收藏补传完了；在此之前它的作品不会到期。 */
+export function reportFavoritesSynced(): Promise<boolean> {
+  return postGenerations('favorites-synced', {})
 }
 
 /**

@@ -158,9 +158,10 @@ export default function WorksTab({ search }: { search: string }) {
     (retention.startsAt > Date.now()
       ? t('works.retentionFrom', {
           days: retention.days,
-          date: new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: 'long' }).format(
-            retention.startsAt,
-          ),
+          date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
+            dateStyle: 'long',
+            timeZone: 'Asia/Shanghai',
+          }).format(retention.startsAt),
         })
       : t('works.retention', { days: retention.days }))
   const exitSelecting = useCallback(() => setSelecting(false), [])

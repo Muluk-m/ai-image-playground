@@ -290,7 +290,7 @@ it('收藏以平台为准；旧版只存在本机的收藏补传前先留着', a
   expect(shown({ isFavorite: true })).toBe(true)
   expect(shown({ isFavorite: true, favoriteSynced: true })).toBe(false)
 
-  await setPlatformFavorites(new Set([summary.id]), true)
+  await setPlatformFavorites(new Map([[summary.id, { confirmed: true }]]))
   expect(shown({ isFavorite: false })).toBe(true)
   expect(mergeHistory([], rows())[0]).toMatchObject({ isFavorite: true })
 })

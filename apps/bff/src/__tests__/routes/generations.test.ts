@@ -577,10 +577,20 @@ it('批量删除只动自己的；按筛选删全部时保留生成中和更新�
       .filter((item: { favorite: boolean }) => item.favorite)
       .map((item: { id: string }) => item.id)
   expect((await favorite('', true)).status).toBe(401)
-  expect(await (await favorite(stranger, true)).json()).toEqual({ updated: 0 })
+  expect(await (await favorite(stranger, true)).json()).toEqual({ ids: [] })
   expect(await favorited()).toEqual([])
-  expect(await (await favorite(deviceA, true)).json()).toEqual({ updated: 1 })
+  expect(await (await favorite(deviceA, true)).json()).toEqual({ ids: [rows[0]!.id] })
   expect(await favorited()).toEqual([rows[0]!.id])
+  const syncedAt = async () =>
+    (await db.select().from(schema.users).where(eq(schema.users.id, 'owner')))[0]!
+      .favorites_synced_at
+  expect((await request('/api/generations/favorites-synced', '', {})).status).toBe(401)
+  expect(await syncedAt()).toBeNull()
+  expect((await request('/api/generations/favorites-synced', deviceA, {})).status).toBe(204)
+  const first = await syncedAt()
+  expect(first).toBeGreaterThan(0)
+  await request('/api/generations/favorites-synced', deviceB, {})
+  expect(await syncedAt()).toBe(first)
   await favorite(deviceA, false)
   expect(await favorited()).toEqual([])
 

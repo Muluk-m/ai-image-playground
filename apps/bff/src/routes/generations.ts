@@ -7,6 +7,7 @@ import {
   deleteGenerationsMatching,
   type GenerationCursor,
   listGenerations,
+  markFavoritesSynced,
   readGeneration,
   setGenerationFavorites,
 } from '../lib/generations'
@@ -128,7 +129,7 @@ export const generationRoutes = new Elysia()
     '/api/generations/favorite',
     async ({ authUser, body, status }) => {
       if (!authUser) return status(401, { error: 'unauthorized' })
-      return { updated: await setGenerationFavorites(authUser.id, body.ids, body.favorite) }
+      return { ids: await setGenerationFavorites(authUser.id, body.ids, body.favorite) }
     },
     {
       body: t.Object({
@@ -137,6 +138,11 @@ export const generationRoutes = new Elysia()
       }),
     },
   )
+  .post('/api/generations/favorites-synced', async ({ authUser, status }) => {
+    if (!authUser) return status(401, { error: 'unauthorized' })
+    await markFavoritesSynced(authUser.id)
+    return status(204)
+  })
   .post(
     '/api/generations/delete',
     async ({ authUser, body, status }) => {
