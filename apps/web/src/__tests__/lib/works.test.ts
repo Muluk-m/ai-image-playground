@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { RATIO_MAX, RATIO_MIN } from '../../features/inspiration/lib/masonry'
 import {
   matchesWorksFilter,
+  snapshotForMedia,
   type WorkSource,
   workProjectId,
   workRatio,
@@ -120,6 +121,32 @@ it('页签数字以服务端总数为准：只翻了一页也显示全部，刚�
     agent: 379,
     canvas: 0,
   })
+})
+
+it('按媒体类型收窄快照：图片数由总数减视频，旧服务端没给视频数就不算', () => {
+  const snapshot = {
+    totals: {
+      all: 2500,
+      studio: 2000,
+      agent: 400,
+      canvas: 100,
+      video: { all: 30, studio: 20, agent: 0, canvas: 10 },
+    },
+    known: new Map<string, WorkSource>([
+      ['pic', 'studio'],
+      ['clip', 'studio'],
+    ]),
+    knownVideos: new Set(['clip']),
+    at: 5000,
+  }
+  const image = snapshotForMedia(snapshot, 'image')
+  expect(image?.totals).toEqual({ all: 2470, studio: 1980, agent: 400, canvas: 90 })
+  expect([...(image?.known.keys() ?? [])]).toEqual(['pic'])
+  const video = snapshotForMedia(snapshot, 'video')
+  expect(video?.totals.all).toBe(30)
+  expect([...(video?.known.keys() ?? [])]).toEqual(['clip'])
+  const { video: _video, ...legacy } = snapshot.totals
+  expect(snapshotForMedia({ ...snapshot, totals: legacy }, 'image')).toBeNull()
 })
 
 it('画布入选单独计数，不并进快速生成', () => {

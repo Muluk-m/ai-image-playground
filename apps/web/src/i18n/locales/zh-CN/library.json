@@ -204,6 +204,7 @@
     "untitled": "作品",
     "empty": "还没有作品",
     "noMatch": "没有匹配的作品",
-    "retry": "重新加载"
+    "retry": "重新加载",
+    "select": "选择"
   }
 }

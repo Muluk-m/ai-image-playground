@@ -40,7 +40,11 @@ const isMacPlatform = () =>
  * 贴近视口上下沿时自动滚动。卡片位置由 `cardRects` 按布局给出——虚拟列表里滚出去的卡没有 DOM，
  * 照样要能被框进来。选中集合放在全局 store 里，卡片卸载不影响选中态。
  */
-export function useDragSelection(cardRects: RefObject<() => readonly SelectableCardRect[]>) {
+export function useDragSelection(
+  cardRects: RefObject<() => readonly SelectableCardRect[]>,
+  /** 选择模式：点按就是切换选中，不打开详情。 */
+  selecting = false,
+) {
   const setSelectedTaskIds = useStore((s) => s.setSelectedTaskIds)
   const clearSelection = useStore((s) => s.clearSelection)
   const setDetailTaskId = useStore((s) => s.setDetailTaskId)
@@ -243,14 +247,14 @@ export function useDragSelection(cardRects: RefObject<() => readonly SelectableC
         return
       }
       suppressClickUntil.current = 0
-      if (isMac ? e.metaKey : e.ctrlKey) {
+      if (selecting || (isMac ? e.metaKey : e.ctrlKey)) {
         useStore.getState().toggleTaskSelection(taskId)
         return
       }
       if (useStore.getState().selectedTaskIds.length > 0) clearSelection()
       setDetailTaskId(taskId)
     },
-    [clearSelection, setDetailTaskId, isMac],
+    [clearSelection, setDetailTaskId, isMac, selecting],
   )
 
   return { selectionBox, openCard }

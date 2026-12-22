@@ -5,7 +5,7 @@ import { scopedStorageName } from '../lib/authScope'
 import { receivePlatformPage } from '../lib/platformGenerations'
 import { canvasWorkPromotedEvent } from '../lib/promoteCanvasWork'
 import { bffBaseUrl } from '../lib/runtimeConfig'
-import { sourceOfRecord, type WorkSource, type WorksSnapshot } from '../lib/works'
+import { isVideoRecord, sourceOfRecord, type WorkSource, type WorksSnapshot } from '../lib/works'
 import { useStore } from '../store'
 
 const PAGE_SIZE = 50
@@ -82,14 +82,22 @@ export function useCloudGenerations(enabled: boolean): CloudGenerations {
                 ]),
             )
             for (const [id, source] of returned) known.set(id, source)
-            setSnapshot({ totals: page.totals, known, at: startedAt })
+            const knownVideos = new Set(
+              useStore
+                .getState()
+                .platformGenerations.filter((row) => isVideoRecord(row.record))
+                .map((row) => row.id),
+            )
+            setSnapshot({ totals: page.totals, known, knownVideos, at: startedAt })
           } else {
             setSnapshot((previous) => {
               if (!previous) return previous
               const known = new Map(previous.known)
               for (const id of dropped) known.delete(id)
               for (const [id, source] of returned) known.set(id, source)
-              return { ...previous, known }
+              const knownVideos = new Set(previous.knownVideos)
+              for (const item of page.items) if (isVideoRecord(item)) knownVideos.add(item.id)
+              return { ...previous, known, knownVideos }
             })
           }
         } catch {
@@ -132,13 +140,15 @@ export function useCloudGenerations(enabled: boolean): CloudGenerations {
     if (!request.current && cursor) void load(cursor)
   }, [cursor, load])
 
+  const reload = useCallback(() => void load(null), [load])
+
   return {
     loading,
     failed,
     hasMore: cursor !== null,
     snapshot,
     loadMore,
-    reload: () => void load(null),
+    reload,
   }
 }
 

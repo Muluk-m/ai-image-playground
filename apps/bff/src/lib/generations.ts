@@ -1,9 +1,11 @@
 import {
+  type GenerationDeleteScope,
   type GenerationDetail,
   type GenerationPage,
+  type GenerationTotals,
   projectArtifactId,
 } from '@image-playground/shared'
-import { and, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, lte, notInArray, or, type SQL, sql } from 'drizzle-orm'
 import { db, schema } from '../db/client'
 
 const table = schema.generation_records
@@ -23,6 +25,16 @@ const columns = {
   parameters: table.parameters,
   actualParameters: table.actual_parameters,
 }
+/** 与前端 `isVideoTask` 同一判据：带视频参数，或产出本身是视频。 */
+const isVideo = sql`(
+  coalesce(jsonb_typeof(${table.parameters} -> 'video'), 'null') <> 'null'
+  OR EXISTS (
+    SELECT 1 FROM ${schema.generation_images} clip
+    JOIN ${schema.media_objects} clip_media ON clip_media.id = clip.media_id
+    WHERE clip.generation_id = ${table.id} AND clip.role = 'output' AND clip.deleted_at IS NULL
+      AND clip_media.content_type LIKE 'video/%'
+  )
+)`
 export type GenerationCursor = { createdAt: number; id: string }
 
 /**
@@ -169,22 +181,30 @@ export async function listGenerations(
  * 作品页签上的数字。只在第一页数一次：走 `idx_generation_records_owner_time` 按用户取一段，
  * 量级是这个用户自己的记录数（目前最多千余条），不扫全表。
  */
-export async function countGenerations(userId: string) {
-  const [row] = await db
+export async function countGenerations(userId: string): Promise<GenerationTotals> {
+  // 按「来源 × 是否视频」分组，每行只判一次视频；写成多个 filter 会让那个子查询逐行重复跑。
+  const groups = await db
     .select({
-      all: sql<number>`count(*)::int`,
-      studio: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'studio'))::int`,
-      agent: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'agent'))::int`,
-      canvas: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'canvas'))::int`,
+      kind: sql<string | null>`${table.source} ->> 'kind'`,
+      video: sql<boolean>`${isVideo}`,
+      count: sql<number>`count(*)::int`,
     })
     .from(table)
     .where(listedGeneration(userId))
-  return {
-    all: row?.all ?? 0,
-    studio: row?.studio ?? 0,
-    agent: row?.agent ?? 0,
-    canvas: row?.canvas ?? 0,
-  }
+    .groupBy(sql`1, 2`)
+  const sum = (video: boolean, kind?: string) =>
+    groups.reduce(
+      (total, group) =>
+        (!video || group.video) && (!kind || group.kind === kind) ? total + group.count : total,
+      0,
+    )
+  const totals = (video: boolean) => ({
+    all: sum(video),
+    studio: sum(video, 'studio'),
+    agent: sum(video, 'agent'),
+    canvas: sum(video, 'canvas'),
+  })
+  return { ...totals(false), video: totals(true) }
 }
 
 export async function readGeneration(
@@ -244,6 +264,37 @@ export async function deleteGeneration(userId: string, id: string): Promise<bool
     .where(and(eq(table.user_id, userId), eq(table.id, id), isNull(table.deleted_at)))
     .returning({ id: table.id })
   return deleted.length > 0
+}
+
+/** 批量软删。别人的、不存在的和已经删过的 id 直接略过。 */
+export async function deleteGenerations(userId: string, ids: readonly string[]): Promise<number> {
+  const deleted = await db
+    .update(table)
+    .set({ deleted_at: Date.now() })
+    .where(and(eq(table.user_id, userId), inArray(table.id, [...ids]), isNull(table.deleted_at)))
+    .returning({ id: table.id })
+  return deleted.length
+}
+
+/** 软删当前筛选下的全部作品，范围与 `countGenerations` 一致；还在生成的保留，免得扣了积分却看不到结果。 */
+export async function deleteGenerationsMatching(
+  userId: string,
+  { source, media, until }: GenerationDeleteScope,
+): Promise<number> {
+  const deleted = await db
+    .update(table)
+    .set({ deleted_at: Date.now() })
+    .where(
+      listedGeneration(
+        userId,
+        lte(table.created_at, until),
+        notInArray(table.status, ['queued', 'in_progress', 'reconciling']),
+        source ? sql`${table.source} ->> 'kind' = ${source}` : undefined,
+        media === 'video' ? isVideo : media === 'image' ? sql`NOT ${isVideo}` : undefined,
+      ),
+    )
+    .returning({ id: table.id })
+  return deleted.length
 }
 
 export type GenerationOutputDeletion = 'output_deleted' | 'generation_deleted' | 'not_found'

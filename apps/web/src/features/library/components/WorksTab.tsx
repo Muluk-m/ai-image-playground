@@ -14,7 +14,7 @@ import { useAuth } from '../../../auth/AuthContext'
 import { TooltipIconButton } from '../../../components/assistant-ui/elements/tooltip-icon-button'
 import EmptyState from '../../../components/patterns/EmptyState'
 import SegmentedTabs from '../../../components/patterns/SegmentedTabs'
-import TaskBulkActions from '../../../components/TaskBulkActions'
+import TaskBulkActions, { type BulkMatching } from '../../../components/TaskBulkActions'
 import { Button } from '../../../components/ui/button'
 import { Icon } from '../../../components/ui/icon'
 import { useCloudGenerations } from '../../../hooks/useCloudGenerations'
@@ -35,6 +35,7 @@ import { cn } from '../../../lib/utils'
 import {
   matchesWorksFilter,
   matchesWorksMediaFilter,
+  snapshotForMedia,
   type WorksFilter,
   type WorksMediaFilter,
   workProjectId,
@@ -42,7 +43,7 @@ import {
   workSource,
   worksCounts,
 } from '../../../lib/works'
-import { reuseConfig, useStore } from '../../../store'
+import { removeMatchingWorks, reuseConfig, useStore } from '../../../store'
 import type { TaskRecord } from '../../../types'
 import { columnsForWidth, MASONRY_GAP, MASONRY_GAP_COMPACT } from '../../inspiration/lib/masonry'
 import { openWorkProject } from '../lib/openWorkProject'
@@ -88,13 +89,15 @@ function matchesSearch(task: TaskRecord, query: string): boolean {
 export default function WorksTab({ search }: { search: string }) {
   const { t } = useTranslation('library')
   const userId = useAuth().user?.id
-  const cloud = useCloudGenerations(Boolean(userId) && isClientCapabilityEnabled('accounts:sync'))
+  const synced = Boolean(userId) && isClientCapabilityEnabled('accounts:sync')
+  const cloud = useCloudGenerations(synced)
   const tasks = useHistoryTasks()
   const rows = useStore((s) => s.platformGenerations)
   const historyReady = useSyncExternalStore(subscribeHistoryReady, isHistoryReady, () => false)
   const [filter, setFilter] = useState<WorksFilter>('all')
   const [mediaFilter, setMediaFilter] = useState<WorksMediaFilter>('all')
   const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
+  const [selecting, setSelecting] = useState(false)
   const query = search.trim().toLowerCase()
 
   const ordered = useMemo(() => [...tasks].sort((a, b) => b.createdAt - a.createdAt), [tasks])
@@ -113,13 +116,42 @@ export default function WorksTab({ search }: { search: string }) {
       ),
     [mediaOrdered, rowsById, filter, query],
   )
-  // 搜索或按媒体类型筛选时按过滤后的列表数；否则按服务端总数，加减本机新出的与刚删的。
-  const counts = useMemo(
-    () =>
-      worksCounts(mediaOrdered, rowsById, query || mediaFilter !== 'all' ? null : cloud.snapshot),
-    [mediaOrdered, rowsById, query, mediaFilter, cloud.snapshot],
-  )
+  // 只写确切的数字：总数没回来、或搜索时还没翻完，都不拿已加载的条数顶替。
+  const { snapshot, hasMore, reload } = cloud
+  const counts = useMemo(() => {
+    if (!synced) return worksCounts(mediaOrdered, rowsById, null)
+    if (!snapshot) return null
+    if (query) {
+      if (hasMore) return null
+      const matched = mediaOrdered.filter((task) => matchesSearch(task, query))
+      return worksCounts(matched, rowsById, null)
+    }
+    const scoped = snapshotForMedia(snapshot, mediaFilter)
+    return scoped && worksCounts(mediaOrdered, rowsById, scoped)
+  }, [synced, mediaOrdered, rowsById, query, mediaFilter, snapshot, hasMore])
   const visibleIds = useMemo(() => visible.map((task) => task.id), [visible])
+
+  // 还有没翻到的记录时，全选与删除交给服务端按同一筛选做；搜索只在本机过滤，不走这条。
+  const matching = useMemo((): BulkMatching | undefined => {
+    if (!synced || !hasMore || query || !counts || rows.length === 0) return undefined
+    return {
+      key: `${filter}:${mediaFilter}`,
+      count: counts[filter],
+      remove: async () => {
+        await removeMatchingWorks(
+          {
+            ...(filter === 'all' ? {} : { source: filter }),
+            ...(mediaFilter === 'all' ? {} : { media: mediaFilter }),
+            until: rows.reduce((latest, row) => Math.max(latest, row.record.createdAt), 0),
+          },
+          visible.filter((task) => task.status !== 'running').map((task) => task.id),
+        )
+        useStore.getState().clearSelection()
+        reload()
+      },
+    }
+  }, [synced, hasMore, query, counts, filter, mediaFilter, rows, visible, reload])
+  const exitSelecting = useCallback(() => setSelecting(false), [])
 
   // 离开作品页签时清掉选中，免得回到创作页还挂着这里的批量操作条。
   useEffect(() => () => useStore.getState().clearSelection(), [])
@@ -131,7 +163,7 @@ export default function WorksTab({ search }: { search: string }) {
         <SegmentedTabs
           tabs={FILTERS.map((one) => ({
             value: one,
-            label: `${t(FILTER_LABEL[one])} ${counts[one]}`,
+            label: counts ? `${t(FILTER_LABEL[one])} ${counts[one]}` : t(FILTER_LABEL[one]),
           }))}
           value={filter}
           onChange={setFilter}
@@ -152,6 +184,17 @@ export default function WorksTab({ search }: { search: string }) {
             {t('works.retry')}
           </Button>
         )}
+        {visible.length > 0 && !selecting && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="ml-auto"
+            onClick={() => setSelecting(true)}
+          >
+            {t('works.select')}
+          </Button>
+        )}
       </div>
       {loading ? (
         <WorksSkeleton />
@@ -162,6 +205,7 @@ export default function WorksTab({ search }: { search: string }) {
           hasMore={cloud.hasMore && !cloud.failed}
           loading={cloud.loading}
           onLoadMore={cloud.loadMore}
+          selecting={selecting}
         />
       ) : cloud.hasMore && !cloud.failed ? (
         // 筛到的还没读到：继续往后读，直到有一张或读完。
@@ -169,7 +213,13 @@ export default function WorksTab({ search }: { search: string }) {
       ) : (
         <EmptyState title={t(query || mediaFilter !== 'all' ? 'works.noMatch' : 'works.empty')} />
       )}
-      <TaskBulkActions visibleTaskIds={visibleIds} placement="page" />
+      <TaskBulkActions
+        visibleTaskIds={visibleIds}
+        placement="page"
+        matching={matching}
+        selecting={selecting}
+        onExit={exitSelecting}
+      />
     </div>
   )
 }
@@ -206,9 +256,10 @@ interface GridProps {
   hasMore: boolean
   loading: boolean
   onLoadMore: () => void
+  selecting: boolean
 }
 
-function WorksGrid({ tasks, rowsById, hasMore, loading, onLoadMore }: GridProps) {
+function WorksGrid({ tasks, rowsById, hasMore, loading, onLoadMore, selecting }: GridProps) {
   const compact = useCompact()
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
@@ -275,7 +326,7 @@ function WorksGrid({ tasks, rowsById, hasMore, loading, onLoadMore }: GridProps)
       }
     })
   }
-  const { selectionBox, openCard } = useDragSelection(cardRects)
+  const { selectionBox, openCard } = useDragSelection(cardRects, selecting)
   const endRef = useNearEnd<HTMLDivElement>(onLoadMore, hasMore && !loading)
 
   return (
@@ -297,6 +348,7 @@ function WorksGrid({ tasks, rowsById, hasMore, loading, onLoadMore }: GridProps)
                 source={workSource(task, rowsById)}
                 projectId={workProjectId(task, rowsById)}
                 selected={selected.has(task.id)}
+                selecting={selecting}
                 onOpen={openCard}
                 style={{
                   left: item.lane * (columnWidth + gap),
@@ -323,6 +375,7 @@ interface TileProps {
   source: ReturnType<typeof workSource>
   projectId: string | null
   selected: boolean
+  selecting: boolean
   onOpen: (taskId: string, event: ReactMouseEvent) => void
   style: React.CSSProperties
 }
@@ -367,6 +420,7 @@ const WorkTile = memo(function WorkTile({
   source,
   projectId,
   selected,
+  selecting,
   onOpen,
   style,
 }: TileProps) {
@@ -385,7 +439,8 @@ const WorkTile = memo(function WorkTile({
     if (event.target !== event.currentTarget) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
-    useStore.getState().setDetailTaskId(task.id)
+    if (selecting) useStore.getState().toggleTaskSelection(task.id)
+    else useStore.getState().setDetailTaskId(task.id)
   }
   return (
     <div
@@ -395,7 +450,7 @@ const WorkTile = memo(function WorkTile({
       role="button"
       tabIndex={0}
       aria-label={task.prompt || t('works.untitled')}
-      aria-pressed={selected || undefined}
+      aria-pressed={selecting ? selected : selected || undefined}
       onClick={open}
       onKeyDown={onKeyDown}
       className={cn(
@@ -475,7 +530,10 @@ const WorkTile = memo(function WorkTile({
           <Icon name="check" size="xs" />
         </span>
       )}
-      {task.status === 'done' && (
+      {selecting && !selected && (
+        <span className="absolute left-2 top-2 size-5 rounded-full border border-white bg-black/55" />
+      )}
+      {task.status === 'done' && !selecting && (
         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-1 bg-gradient-to-t from-black/50 to-transparent p-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
           <TooltipIconButton
             tooltip={t('works.continue')}

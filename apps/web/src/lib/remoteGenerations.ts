@@ -1,4 +1,4 @@
-import type { GenerationDetail } from '@image-playground/shared'
+import type { GenerationDeleteScope, GenerationDetail } from '@image-playground/shared'
 import { authenticatedBffFetch } from './authClient'
 import { bffBaseUrl } from './runtimeConfig'
 
@@ -32,6 +32,39 @@ export async function deleteRemoteGeneration(id: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+async function postDelete(path: string, body: unknown): Promise<boolean> {
+  try {
+    const response = await authenticatedBffFetch(`${bffBaseUrl()}/api/generations/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+const DELETE_BATCH = 500
+const GENERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 批量删平台记录，返回平台上已经没有的那些 id；某一批失败只影响那一批。 */
+export async function deleteRemoteGenerations(ids: readonly string[]): Promise<Set<string>> {
+  // 平台只有 uuid 记录：认不出的 id 平台上本来就没有，混进去会让整批被拒。
+  const gone = new Set(ids.filter((id) => !GENERATION_ID.test(id)))
+  const remote = ids.filter((id) => GENERATION_ID.test(id))
+  for (let start = 0; start < remote.length; start += DELETE_BATCH) {
+    const batch = remote.slice(start, start + DELETE_BATCH)
+    if (await postDelete('delete', { ids: batch })) for (const id of batch) gone.add(id)
+  }
+  return gone
+}
+
+/** 删掉当前筛选下的全部平台记录，包括还没翻到的；还在生成的由平台保留。 */
+export function deleteRemoteGenerationsMatching(scope: GenerationDeleteScope): Promise<boolean> {
+  return postDelete('delete-matching', scope)
 }
 
 /**
