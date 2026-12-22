@@ -8,6 +8,7 @@ const dataActions = vi.hoisted(() => ({
   exportData: vi.fn(),
   clearData: vi.fn(),
   importData: vi.fn(),
+  worksLiveInCloud: vi.fn(() => false),
 }))
 
 vi.mock('../../../store', async (importOriginal) => ({
@@ -15,6 +16,7 @@ vi.mock('../../../store', async (importOriginal) => ({
   exportData: dataActions.exportData,
   clearData: dataActions.clearData,
   importData: dataActions.importData,
+  worksLiveInCloud: dataActions.worksLiveInCloud,
 }))
 
 import { AuthContextProvider } from '../../../auth/AuthContext'
@@ -156,14 +158,26 @@ describe('数据页', () => {
     })
     expect(dataActions.exportData).toHaveBeenCalledWith({ exportConfig: true, exportTasks: false })
 
-    click(cardCheckbox('清除本机数据', '包含配置'))
-    click(cardButton('清除本机数据', '清空所选数据'))
+    // 作品默认不勾：删了找不回来。
+    click(cardCheckbox('清除数据', '包含配置'))
+    click(cardCheckbox('清除数据', '包含任务和图片'))
+    click(cardButton('清除数据', '清空所选数据'))
     expect(dataActions.clearData).not.toHaveBeenCalled()
 
     await act(async () => {
       await useStore.getState().confirmDialog?.action()
     })
     expect(dataActions.clearData).toHaveBeenCalledWith({ clearConfig: false, clearTasks: true })
+  })
+
+  it('作品在云端时，写明连云端一起删', () => {
+    dataActions.worksLiveInCloud.mockReturnValue(true)
+    render({ id: 'u1', username: 'demo' })
+    click(navButton('数据'))
+    click(cardCheckbox('清除数据', '全部作品（含云端）'))
+    click(cardButton('清除数据', '清空所选数据'))
+    expect(useStore.getState().confirmDialog?.message).toContain('包括云端和收藏的')
+    dataActions.worksLiveInCloud.mockReturnValue(false)
   })
 
   it('登录后才有账号那一段', () => {

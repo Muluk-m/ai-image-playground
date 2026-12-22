@@ -22,7 +22,7 @@ export {
   storeImageFromUrl,
   subscribeImageThumbnail,
 } from './lib/imageCache'
-export { clearData, exportData, importData } from './store/dataTransfer'
+export { clearData, exportData, importData, worksLiveInCloud } from './store/dataTransfer'
 export { initStore, submitPrepared, submitTask } from './store/generation'
 export {
   APP_MODE_LABELS,
