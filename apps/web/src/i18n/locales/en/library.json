@@ -209,6 +209,7 @@
     "untitled": "Work",
     "empty": "No works yet",
     "noMatch": "No matching works",
-    "retry": "Reload"
+    "retry": "Reload",
+    "select": "Select"
   }
 }

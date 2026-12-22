@@ -56,6 +56,7 @@
     "importedConfig": "配置已成功导入",
     "importFailed": "导入失败：{{reason}}",
     "imageDeleted": "图片已删除",
-    "imageDeleteFailed": "删除失败，稍后再试"
+    "imageDeleteFailed": "删除失败，稍后再试",
+    "worksDeleted": "作品已删除"
   }
 }

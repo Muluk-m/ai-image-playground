@@ -3,6 +3,8 @@ import { capabilityUnavailable, isCapabilityEnabled } from '../lib/capabilities'
 import {
   deleteGeneration,
   deleteGenerationOutput,
+  deleteGenerations,
+  deleteGenerationsMatching,
   type GenerationCursor,
   listGenerations,
   readGeneration,
@@ -118,6 +120,32 @@ export const generationRoutes = new Elysia()
       params: t.Object({ id: t.String({ format: 'uuid' }) }),
       body: t.Object({
         outputIndex: t.Optional(t.Integer({ minimum: 0, maximum: 1000 })),
+      }),
+    },
+  )
+  .post(
+    '/api/generations/delete',
+    async ({ authUser, body, status }) => {
+      if (!authUser) return status(401, { error: 'unauthorized' })
+      return { deleted: await deleteGenerations(authUser.id, body.ids) }
+    },
+    {
+      body: t.Object({
+        ids: t.Array(t.String({ format: 'uuid' }), { minItems: 1, maxItems: 500 }),
+      }),
+    },
+  )
+  .post(
+    '/api/generations/delete-matching',
+    async ({ authUser, body, status }) => {
+      if (!authUser) return status(401, { error: 'unauthorized' })
+      return { deleted: await deleteGenerationsMatching(authUser.id, body) }
+    },
+    {
+      body: t.Object({
+        source: t.Optional(t.Union([t.Literal('studio'), t.Literal('agent'), t.Literal('canvas')])),
+        media: t.Optional(t.Union([t.Literal('image'), t.Literal('video')])),
+        until: t.Integer({ minimum: 0, maximum: 253402300799999 }),
       }),
     },
   )

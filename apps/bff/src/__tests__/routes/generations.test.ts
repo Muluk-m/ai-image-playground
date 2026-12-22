@@ -452,7 +452,13 @@ it('历史按有界页遍历，页面之间新提交不会造成重复或漏掉�
   const first = await (await request('/api/generations?limit=2', deviceB)).json()
   expect(first.items).toHaveLength(2)
   // 总数只在第一页给：资产页的计数照它显示，不用把整段历史拉下来数。
-  expect(first.totals).toEqual({ all: 5, studio: 5, agent: 0, canvas: 0 })
+  expect(first.totals).toEqual({
+    all: 5,
+    studio: 5,
+    agent: 0,
+    canvas: 0,
+    video: { all: 0, studio: 0, agent: 0, canvas: 0 },
+  })
   await request('/v1/queue/openai-compat/gpt-image-2/submit', deviceA, {
     ...input,
     client_request_id: 'pagination-new-command',
@@ -519,6 +525,76 @@ it('别人的作品删不掉，没有登录也删不掉', async () => {
   expect((await remove(`/api/generations/${id}`, stranger)).status).toBe(404)
   expect((await remove(`/api/generations/${id}`, '')).status).toBe(401)
   expect((await (await request('/api/generations', deviceB)).json()).items).toHaveLength(1)
+})
+
+it('批量删除只动自己的；按筛选删全部时保留生成中和更新的作品，计数区分视频', async () => {
+  const record = (
+    n: number,
+    patch: Partial<typeof schema.generation_records.$inferInsert> = {},
+  ) => ({
+    id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    user_id: 'owner',
+    provider: 'openai-compat',
+    model: 'gpt-image-2',
+    status: 'failed' as const,
+    prompt: 'bulk',
+    source: { kind: 'studio' as const },
+    created_at: n,
+    revision: 1n,
+    ...patch,
+  })
+  const video = { duration_seconds: 5, aspect_ratio: '16:9', resolution: '720p' } as never
+  const rows = [
+    record(1),
+    record(2),
+    record(3, { parameters: { video } }),
+    record(4, { status: 'queued' }),
+    record(5, { source: { kind: 'canvas' } as never }),
+    record(6, { user_id: 'stranger' }),
+    record(9),
+  ]
+  await db.insert(schema.generation_records).values(rows)
+  const ids = async (cookie: string) =>
+    (await (await request('/api/generations', cookie)).json()).items
+      .map((item: { createdAt: number }) => item.createdAt)
+      .sort()
+
+  const page = await (await request('/api/generations', deviceA)).json()
+  expect(page.totals).toEqual({
+    all: 6,
+    studio: 5,
+    agent: 0,
+    canvas: 1,
+    video: { all: 1, studio: 1, agent: 0, canvas: 0 },
+  })
+  expect((await request('/api/generations/delete', '', { ids: [rows[0]!.id] })).status).toBe(401)
+  expect((await request('/api/generations/delete-matching', '', { until: 9 })).status).toBe(401)
+
+  const byIds = await request('/api/generations/delete', deviceA, {
+    ids: [rows[0]!.id, rows[5]!.id],
+  })
+  expect(await byIds.json()).toEqual({ deleted: 1 })
+  expect(await ids(stranger)).toEqual([6])
+
+  const images = await request('/api/generations/delete-matching', deviceA, {
+    source: 'studio',
+    media: 'image',
+    until: 8,
+  })
+  expect(await images.json()).toEqual({ deleted: 1 })
+  expect(await ids(deviceA)).toEqual([3, 4, 5, 9])
+
+  const videos = await request('/api/generations/delete-matching', deviceA, {
+    media: 'video',
+    until: 9,
+  })
+  expect(await videos.json()).toEqual({ deleted: 1 })
+  expect(await ids(deviceA)).toEqual([4, 5, 9])
+
+  const all = await request('/api/generations/delete-matching', deviceA, { until: 9 })
+  expect(await all.json()).toEqual({ deleted: 2 })
+  expect(await ids(deviceA)).toEqual([4])
+  expect(await ids(stranger)).toEqual([6])
 })
 
 it('多图作品只删一张：列表封面顺延、详情不再返回那张，删到最后一张整条消失', async () => {

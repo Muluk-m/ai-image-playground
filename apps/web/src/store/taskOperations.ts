@@ -1,4 +1,5 @@
 import {
+  type GenerationDeleteScope,
   type GenerationDetail,
   projectArtifactId,
   type VideoDuration,
@@ -33,6 +34,7 @@ import {
   cloudReuseSourceFromGeneration,
   dropPlatformGeneration,
   dropPlatformGenerationOutput,
+  dropPlatformGenerations,
   isPlatformGeneration,
   promptFromGeneration,
   setPlatformFavorite,
@@ -42,6 +44,8 @@ import { referenceAdmission } from '../lib/referenceDraft'
 import {
   deleteRemoteGeneration,
   deleteRemoteGenerationOutput,
+  deleteRemoteGenerations,
+  deleteRemoteGenerationsMatching,
   mediaRef,
   readRemoteGeneration,
 } from '../lib/remoteGenerations'
@@ -670,31 +674,40 @@ async function deletePlatformCounterpart(task: TaskRecord): Promise<boolean> {
   return ok || !cached
 }
 
-/** 删除多条记录：平台那些先删平台，本机那些连带清掉孤立图片。 */
-export async function removeMultipleTasks(taskIds: string[]) {
+/**
+ * 删除多条记录：平台那些先删平台，本机那些连带清掉孤立图片。返回是否全部删成；
+ * `silent` 时不弹提示，由调用方说结果。
+ */
+export async function removeMultipleTasks(
+  taskIds: string[],
+  { silent = false } = {},
+): Promise<boolean> {
   const { tasks, showToast, platformGenerations } = useStore.getState()
 
-  if (!taskIds.length) return
+  if (!taskIds.length) return true
 
+  const requested = new Set(taskIds)
+  const cached = new Set(platformGenerations.map((row) => row.id))
   const owned = new Set(tasks.map((task) => task.id))
-  const platformIds = taskIds.filter(
-    (id) => !owned.has(id) && platformGenerations.some((row) => row.id === id),
-  )
-  const deletedPlatformIds = new Set<string>()
-  let deleted = 0
-  for (const id of platformIds) {
-    if (!(await deleteRemoteGeneration(id))) continue
-    await dropPlatformGeneration(id)
-    deletedPlatformIds.add(id)
-    deleted += 1
-  }
+  const platformIds = taskIds.filter((id) => !owned.has(id) && cached.has(id))
+  // 本机卡在平台上的那一条要一起删，规则同 `deletePlatformCounterpart`。
+  const local = tasks
+    .filter((task) => requested.has(task.id))
+    .map((task) => ({ task, remoteId: task.bffRequestId ?? task.id }))
+  const counterparts = local
+    .filter(({ task, remoteId }) => task.bffRequestId || cached.has(remoteId))
+    .map(({ remoteId }) => remoteId)
+  const remoteIds = [...new Set([...platformIds, ...counterparts])]
+  const gone = remoteIds.length ? await deleteRemoteGenerations(remoteIds) : new Set<string>()
+  if (gone.size) await dropPlatformGenerations(gone)
 
-  const toDelete = new Set<string>()
-  for (const task of tasks) {
-    if (!taskIds.includes(task.id)) continue
-    if (await deletePlatformCounterpart(task)) toDelete.add(task.id)
-  }
-  deleted += toDelete.size
+  const deletedPlatformIds = new Set(platformIds.filter((id) => gone.has(id)))
+  const toDelete = new Set(
+    local
+      .filter(({ remoteId }) => gone.has(remoteId) || !isPlatformGeneration(remoteId))
+      .map(({ task }) => task.id),
+  )
+  const deleted = deletedPlatformIds.size + toDelete.size
   // 上面等了网络，期间可能有新任务进来或状态更新：从最新列表里删，别把请求前的快照写回去。
   const { tasks: latest, setTasks } = useStore.getState()
   const remaining = latest.filter((t) => !toDelete.has(t.id))
@@ -735,12 +748,32 @@ export async function removeMultipleTasks(taskIds: string[]) {
     useStore.getState().setSelectedTaskIds(newSelection)
   }
 
-  if (deleted < taskIds.length) {
+  const complete = deleted >= taskIds.length
+  if (silent) return complete
+  if (!complete) {
     showToast(i18next.t('toast.taskDeleteFailed', { ns: 'store' }), 'error')
   }
   if (deleted > 0) {
     showToast(i18next.t('toast.tasksDeleted', { ns: 'store', count: deleted }), 'success')
   }
+  return complete
+}
+
+/** 删掉当前筛选下的全部作品：平台按范围一次删完（含没翻到的），`loadedIds` 是已经在页面上的那些。 */
+export async function removeMatchingWorks(
+  scope: GenerationDeleteScope,
+  loadedIds: string[],
+): Promise<void> {
+  const sameAccount = accountScope()
+  const remoteDeleted = await deleteRemoteGenerationsMatching(scope)
+  if (!sameAccount()) return
+  const complete = remoteDeleted && (await removeMultipleTasks(loadedIds, { silent: true }))
+  useStore
+    .getState()
+    .showToast(
+      i18next.t(complete ? 'toast.worksDeleted' : 'toast.taskDeleteFailed', { ns: 'store' }),
+      complete ? 'success' : 'error',
+    )
 }
 
 /**

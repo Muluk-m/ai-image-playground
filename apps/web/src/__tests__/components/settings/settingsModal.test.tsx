@@ -156,8 +156,8 @@ describe('数据页', () => {
     })
     expect(dataActions.exportData).toHaveBeenCalledWith({ exportConfig: true, exportTasks: false })
 
-    click(cardCheckbox('清除数据', '包含配置'))
-    click(cardButton('清除数据', '清空所选数据'))
+    click(cardCheckbox('清除本机数据', '包含配置'))
+    click(cardButton('清除本机数据', '清空所选数据'))
     expect(dataActions.clearData).not.toHaveBeenCalled()
 
     await act(async () => {

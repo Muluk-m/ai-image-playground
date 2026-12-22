@@ -118,3 +118,15 @@ it('展示已选数量、Esc 退出选择，且批量收藏无需弹窗确认直
   })
   expect(useStore.getState().selectedTaskIds).toEqual([])
 })
+
+it('全选不带生成中的作品', () => {
+  useStore.setState({
+    tasks: [task('a', { status: 'done' }), task('b', { status: 'running' }), task('c')],
+    platformGenerations: [],
+    selectedTaskIds: [],
+  })
+  act(() => root.render(<TaskBulkActions visibleTaskIds={['a', 'b', 'c']} selecting />))
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="全选当前可见"]')?.click())
+  expect(useStore.getState().selectedTaskIds).toEqual(['a', 'c'])
+  expect(host.querySelector('[aria-label="取消全选"]')).not.toBeNull()
+})
