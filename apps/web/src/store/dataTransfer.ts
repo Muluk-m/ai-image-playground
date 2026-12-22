@@ -6,6 +6,8 @@ import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import {
   clearImages,
   clearTasks as dbClearTasks,
+  deleteImage,
+  deleteTask,
   getAllImages,
   getAllTasks,
   getImageThumbnail,
@@ -22,7 +24,7 @@ import {
 } from '../lib/imageCache'
 import { dropSettledPlatformGenerations } from '../lib/platformGenerations'
 import { deleteRemoteGenerationsMatching } from '../lib/remoteGenerations'
-import { DEFAULT_PARAMS, type ExportData } from '../types'
+import { DEFAULT_PARAMS, type ExportData, type TaskRecord } from '../types'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 
@@ -59,10 +61,15 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
       await dropSettledPlatformGenerations()
     }
     if (options.clearTasks) {
-      await dbClearTasks()
-      await clearImages()
+      // 云同步确认框承诺「生成中的会保留」：平台缓存已留下 running 记录，本机任务和参考图也要留下。
+      // 未登录或未开同步时确认框写的是本机所选数据不可恢复，仍整表清空。
+      if (worksLiveInCloud()) await clearSettledLocalWorks()
+      else {
+        await dbClearTasks()
+        await clearImages()
+        setTasks([])
+      }
       clearImageCaches()
-      setTasks([])
       clearInputImages()
       clearBatchSharedImages()
       setBatchZoneNotice(null)
@@ -78,6 +85,67 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   } catch {
     showToast(i18next.t('common.fallback', { ns: 'errors' }), 'error')
   }
+}
+
+function taskReferencedImageIds(task: TaskRecord): string[] {
+  return [
+    ...(task.inputImageIds || []),
+    ...(task.maskImageId ? [task.maskImageId] : []),
+    ...(task.maskTargetImageId ? [task.maskTargetImageId] : []),
+    ...(task.outputImages || []),
+    ...(task.transparentOriginalImages || []),
+  ]
+}
+
+/** 内存或落盘任一处仍是 running 就留下，避免提交后尚未写盘或写盘后内存尚未刷新时被清掉。 */
+function runningLocalTasks(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): TaskRecord[] {
+  const persistedById = new Map(persisted.map((task) => [task.id, task]))
+  const memoryById = new Map(memory.map((task) => [task.id, task]))
+  const runningIds = new Set<string>()
+  for (const task of memory) {
+    if (task.status === 'running') runningIds.add(task.id)
+  }
+  for (const task of persisted) {
+    if (task.status === 'running') runningIds.add(task.id)
+  }
+
+  const kept: TaskRecord[] = []
+  const seen = new Set<string>()
+  for (const task of memory) {
+    if (!runningIds.has(task.id) || seen.has(task.id)) continue
+    const stored = persistedById.get(task.id)
+    kept.push(task.status === 'running' ? task : (stored ?? task))
+    seen.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!runningIds.has(task.id) || seen.has(task.id)) continue
+    kept.push(memoryById.get(task.id) ?? task)
+    seen.add(task.id)
+  }
+  return kept
+}
+
+async function clearSettledLocalWorks(): Promise<void> {
+  const { tasks, setTasks } = useStore.getState()
+  const persisted = await getAllTasks()
+  const kept = runningLocalTasks(tasks, persisted)
+  const keptIds = new Set(kept.map((task) => task.id))
+  const referenced = new Set(kept.flatMap(taskReferencedImageIds))
+
+  const staleIds = new Set<string>()
+  for (const task of tasks) staleIds.add(task.id)
+  for (const task of persisted) staleIds.add(task.id)
+  await Promise.all([...staleIds].filter((id) => !keptIds.has(id)).map((id) => deleteTask(id)))
+  await Promise.all(kept.map((task) => putTask(task)))
+
+  const images = await getAllImages()
+  await Promise.all(
+    images.filter((image) => !referenced.has(image.id)).map((image) => deleteImage(image.id)),
+  )
+  setTasks(kept)
 }
 
 /** 从 dataUrl 解析出 MIME 扩展名和二进制数据 */

@@ -14,6 +14,15 @@ vi.mock('../../lib/clientCapabilities', async (importOriginal) => ({
 }))
 
 import { setClientStorageScope } from '../../lib/authScope'
+import {
+  clearImages,
+  clearTasks,
+  getAllImages,
+  getAllTasks,
+  getImage,
+  putImage,
+  putTask,
+} from '../../lib/db'
 import { cloudWorksClearedEvent, type PlatformGenerationRow } from '../../lib/platformGenerations'
 import { clearData, useStore } from '../../store'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
@@ -29,6 +38,25 @@ const local: TaskRecord = {
   createdAt: 1,
   finishedAt: 1,
   elapsed: 1,
+}
+const running: TaskRecord = {
+  ...local,
+  id: 'running-1',
+  prompt: 'running',
+  inputImageIds: ['ref-running'],
+  maskImageId: 'mask-running',
+  maskTargetImageId: 'ref-running',
+  outputImages: ['out-running'],
+  status: 'running',
+  finishedAt: null,
+  elapsed: null,
+}
+const settled: TaskRecord = {
+  ...local,
+  id: 'settled-1',
+  prompt: 'settled',
+  inputImageIds: ['ref-settled'],
+  outputImages: ['out-settled'],
 }
 const row = (id: string, status: TaskStatus): PlatformGenerationRow => ({
   id,
@@ -59,10 +87,17 @@ const left = () => ({
 const cleared = vi.fn()
 window.addEventListener(cloudWorksClearedEvent, cleared)
 
-beforeEach(() => {
+async function storeImage(id: string) {
+  await putImage({ id, dataUrl: `data:image/png;base64,${btoa(id)}`, createdAt: 1 })
+}
+
+beforeEach(async () => {
   setClientStorageScope('user-1')
   deleteRemoteGenerationsMatching.mockClear()
   cleared.mockClear()
+  await clearTasks()
+  await clearImages()
+  await putTask(local)
   useStore.setState({
     tasks: [local],
     platformGenerations: [row('done', 'completed'), row('busy', 'in_progress')],
@@ -74,6 +109,7 @@ it('清除作品时连云端一起删，生成中的留着，作品页重读', a
   await clearData({ clearTasks: true })
   expect(deleteRemoteGenerationsMatching).toHaveBeenCalledWith({ until: 253402300799999 })
   expect(left()).toEqual({ tasks: [], cloud: ['busy'] })
+  expect(await getAllTasks()).toEqual([])
   expect(cleared).toHaveBeenCalledTimes(1)
 })
 
@@ -96,5 +132,46 @@ it('只清配置、或没登录时不碰云端', async () => {
   await clearData({ clearConfig: true })
   setClientStorageScope(null)
   await clearData({ clearTasks: true })
+  expect(deleteRemoteGenerationsMatching).not.toHaveBeenCalled()
+})
+
+it('云同步清除时保留生成中的本机任务及其引用图片，已结束的任务和未引用图片清掉', async () => {
+  await putTask(running)
+  await putTask(settled)
+  await storeImage('ref-running')
+  await storeImage('mask-running')
+  await storeImage('out-running')
+  await storeImage('ref-settled')
+  await storeImage('out-settled')
+  await storeImage('orphan')
+  useStore.setState({ tasks: [running, settled, local] })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks.map((task) => task.id)).toEqual(['running-1'])
+  expect((await getAllTasks()).map((task) => task.id)).toEqual(['running-1'])
+  expect((await getAllImages()).map((image) => image.id).sort()).toEqual([
+    'mask-running',
+    'out-running',
+    'ref-running',
+  ])
+  expect(await getImage('ref-running')).toBeTruthy()
+  expect(await getImage('ref-settled')).toBeUndefined()
+  expect(await getImage('orphan')).toBeUndefined()
+})
+
+it('未登录时确认框不承诺保留生成中，本机任务和图片仍整表清空', async () => {
+  setClientStorageScope(null)
+  await clearTasks()
+  await clearImages()
+  await putTask(running)
+  await storeImage('ref-running')
+  useStore.setState({ tasks: [running] })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks).toEqual([])
+  expect(await getAllTasks()).toEqual([])
+  expect(await getAllImages()).toEqual([])
   expect(deleteRemoteGenerationsMatching).not.toHaveBeenCalled()
 })
