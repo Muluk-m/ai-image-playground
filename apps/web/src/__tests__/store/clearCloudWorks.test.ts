@@ -284,6 +284,21 @@ it('云端删除期间切换账号时，不清理新账号的本机任务和图�
   expect(await getImage('user-2-image')).toBeTruthy()
 })
 
+it('没有生成中任务时，清除期间新写入的图片不会被当成无主图删掉', async () => {
+  await putTask(settled)
+  await storeImage('ref-settled')
+  useStore.setState({ tasks: [settled, local], platformGenerations: [] })
+  deleteRemoteGenerationsMatching.mockImplementationOnce(async () => {
+    await storeImage('late-upload')
+    return true
+  })
+
+  await clearData({ clearTasks: true })
+
+  expect(await getImage('late-upload')).toBeTruthy()
+  expect(await getImage('ref-settled')).toBeUndefined()
+})
+
 it('未登录时确认框不承诺保留生成中，本机任务和图片仍整表清空', async () => {
   setClientStorageScope(null)
   await clearTasks()
