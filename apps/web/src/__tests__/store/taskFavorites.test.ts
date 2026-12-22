@@ -37,7 +37,8 @@ vi.mock('../../lib/db', async (importOriginal) => ({
 }))
 
 import { setClientStorageScope } from '../../lib/authScope'
-import { flushFavorites, migrateLocalFavorites, pendingFavorites } from '../../lib/favorites'
+import { pendingFavorites } from '../../lib/favoriteState'
+import { flushFavorites, migrateLocalFavorites } from '../../lib/favorites'
 import {
   mergeHistory,
   type PlatformGenerationRow,

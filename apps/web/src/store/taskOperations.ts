@@ -21,7 +21,8 @@ import {
   hashDataUrl,
   putTask,
 } from '../lib/db'
-import { flushFavorites, queueFavorites } from '../lib/favorites'
+import { queueFavorites } from '../lib/favoriteState'
+import { flushFavorites } from '../lib/favorites'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
 import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'

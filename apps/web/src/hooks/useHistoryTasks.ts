@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from '../i18n'
-import { pendingFavorites, subscribeFavorites } from '../lib/favorites'
+import { pendingFavorites, subscribeFavorites } from '../lib/favoriteState'
 import { mergeHistory } from '../lib/platformGenerations'
 import { useStore } from '../store'
 import type { TaskRecord } from '../types'

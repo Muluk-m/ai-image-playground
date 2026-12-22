@@ -21,7 +21,7 @@ import {
 import { getAppStorePort } from './appStorePort'
 import { getPublicChannels } from './channels/publicChannels'
 import { deleteCachedGeneration, getCachedGenerations, putCachedGeneration } from './db'
-import { favoritesMigrated } from './favorites'
+import { favoritesMigrated } from './favoriteState'
 import { activityFromServerStatus, projectGenerationActivity } from './generationActivity'
 import { mediaRef, readRemoteGeneration } from './remoteGenerations'
 import type { CloudReuseSource } from './reuseCloudGeneration'
@@ -37,7 +37,7 @@ import { isVideoTask, taskVideoMetaFromRequest } from './taskVideo'
  * 早先的实现把它当本机记录写进 `tasks` 表，于是平台删掉的记录在本机变成永远删不掉的幽灵卡，
  * 状态、参考图、产出各要一条回头路去对账。
  *
- * 收藏以平台为准（`record.favorite`），还没被平台确认的意图在 `lib/favorites.ts` 的清单里。
+ * 收藏以平台为准（`record.favorite`），还没被平台确认的意图在 `lib/favoriteState.ts` 的清单里。
  * 行上的 `favorite` 是旧版只存在本机的收藏，只给迁移读。
  */
 export interface PlatformGenerationRow {
