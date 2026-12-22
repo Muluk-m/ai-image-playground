@@ -108,10 +108,12 @@ function parseAspectRatioFromMeta(
 
 /**
  * 静态巡检一组目标节点的连线与端口契约（不触发任何模型调用或计费）。
+ * `resolvedVideoModes` 允许调用方传入已按模型与旧版 `role:*` 推导出的实际执行模式。
  */
 export function validateCanvasWiring(
   snapshot: Pick<CanvasSnapshot, 'nodes' | 'edges'>,
   targetNodeIds?: readonly string[],
+  resolvedVideoModes?: Readonly<Record<string, VideoNodeMode>>,
 ): CanvasWiringIssue[] {
   const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]))
   const scope = targetNodeIds ? new Set(targetNodeIds) : new Set(snapshot.nodes.map((n) => n.id))
@@ -145,34 +147,48 @@ export function validateCanvasWiring(
     if (canvasNodeKind(node) !== 'video') continue
     if (node.type !== 'image' && node.type !== 'video') continue
     const meta = node.data.meta ?? {}
-    const mode = meta.nodeVideoMode as VideoNodeMode | undefined
     const incoming = incomingByTarget.get(node.id) ?? []
     const incomingImages = incoming.filter((src) => canvasNodeKind(src) === 'image')
     const incomingFrameImages = incomingImages.filter(
       (src) => src.type === 'image' && src.data.meta?.nodeKind !== 'asset',
     )
-    const hasExplicitFirst = Boolean(
-      meta.videoFirstFrame && incomingFrameImages.some((img) => img.id === meta.videoFirstFrame),
-    )
-    const hasExplicitLast = Boolean(
-      meta.videoLastFrame && incomingFrameImages.some((img) => img.id === meta.videoLastFrame),
-    )
+    const legacyFirst = incomingFrameImages.find((img) => meta[`role:${img.id}`] === 'first')?.id
+    const legacyLast = incomingFrameImages.find((img) => meta[`role:${img.id}`] === 'last')?.id
+    const mode =
+      resolvedVideoModes?.[node.id] ??
+      (meta.nodeVideoMode as VideoNodeMode | undefined) ??
+      (legacyLast ? 'frames' : legacyFirst ? 'first' : undefined)
 
-    if (mode === 'first' && !hasExplicitFirst && incomingFrameImages.length < 1) {
-      issues.push({
-        code: 'missing_first_frame',
-        severity: 'error',
-        nodeId: node.id,
-      })
-    } else if (mode === 'frames') {
-      if (!hasExplicitFirst && incomingFrameImages.length < 1) {
+    // 与 selectStageVideoReferences 对齐：显式指定槽位必须命中上游非 asset 图片且不自动回退；首尾帧不能指向同一张图。
+    const explicitFirstId = meta.videoFirstFrame
+    const explicitLastId = meta.videoLastFrame
+    const firstImg =
+      explicitFirstId !== undefined
+        ? incomingFrameImages.find((img) => img.id === explicitFirstId)
+        : (incomingFrameImages.find((img) => img.id === legacyFirst) ?? incomingFrameImages[0])
+    const lastImg =
+      explicitLastId !== undefined
+        ? incomingFrameImages.find((img) => img.id === explicitLastId)
+        : (incomingFrameImages.find((img) => img.id === legacyLast) ??
+          incomingFrameImages.find((img) => img.id !== firstImg?.id))
+
+    if (mode === 'first') {
+      if (!firstImg) {
         issues.push({
           code: 'missing_first_frame',
           severity: 'error',
           nodeId: node.id,
         })
       }
-      if (!hasExplicitLast && incomingFrameImages.length < 2) {
+    } else if (mode === 'frames') {
+      if (!firstImg) {
+        issues.push({
+          code: 'missing_first_frame',
+          severity: 'error',
+          nodeId: node.id,
+        })
+      }
+      if (!lastImg || (firstImg && lastImg.id === firstImg.id)) {
         issues.push({
           code: 'missing_last_frame',
           severity: 'error',

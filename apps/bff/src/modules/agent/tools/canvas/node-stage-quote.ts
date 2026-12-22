@@ -9,6 +9,7 @@ import {
   type StageAuthorizationTurn,
   type StageExecutionBinding,
   stageExecutionBinding,
+  type VideoNodeMode,
   validateCanvasWiring,
 } from '@image-playground/shared'
 import { resolveAgentModel } from '../../../../lib/agent/model-resolution'
@@ -173,12 +174,14 @@ function quoteCanvasStage(
   const billing = isCapabilityEnabled('billing:credits')
   const charges: StageChargeInput[] = []
   const bindings: StageExecutionBinding[] = []
+  const resolvedVideoModes: Record<string, VideoNodeMode> = {}
   const authorizedIds = new Set(nodes.map((node) => node.id))
   for (const node of nodes) {
     const quoted = stageExecution(node, context.params, graph, authorizedIds, member)
     if (!quoted)
       return invalidCanvasToolParam(`无法为节点「${canvasStageNodeName(node)}」建立执行快照。`)
     bindings.push(quoted.binding)
+    if (quoted.binding.video?.mode) resolvedVideoModes[node.id] = quoted.binding.video.mode
     if (!quoted.charge) {
       if (billing)
         return invalidCanvasToolParam(
@@ -192,6 +195,7 @@ function quoteCanvasStage(
   const wiringError = validateCanvasWiring(
     { nodes: graph.nodes, edges: graph.edges },
     nodes.map((node) => node.id),
+    resolvedVideoModes,
   ).find((issue) => issue.severity === 'error')
   if (wiringError) return invalidCanvasToolParam(wiringIssueMessage(wiringError, nodes))
   return { charges, bindings }

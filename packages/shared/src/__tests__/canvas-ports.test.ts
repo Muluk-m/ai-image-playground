@@ -93,6 +93,42 @@ describe('canvas-ports', () => {
     expect(issues).toEqual([{ code: 'missing_first_frame', severity: 'error', nodeId: 'v1' }])
   })
 
+  it('rejects disconnected explicit frame slots and duplicate first/last frame ids', () => {
+    const img1 = imageNode('i1')
+    const img2 = imageNode('i2')
+    const disconnectedSlot = imageNode('v1', {
+      nodeKind: 'video',
+      nodeVideoMode: 'first',
+      videoFirstFrame: 'removed-node',
+    })
+    const duplicateFrames = imageNode('v2', {
+      nodeKind: 'video',
+      nodeVideoMode: 'frames',
+      videoFirstFrame: 'i1',
+      videoLastFrame: 'i1',
+    })
+    const resolvedDefault = imageNode('v3', { nodeKind: 'video' })
+
+    const issues = validateCanvasWiring(
+      {
+        nodes: [img1, img2, disconnectedSlot, duplicateFrames, resolvedDefault],
+        edges: [
+          { id: 'e1', source: 'i1', target: 'v1' },
+          { id: 'e2', source: 'i1', target: 'v2' },
+          { id: 'e3', source: 'i2', target: 'v2' },
+        ],
+      },
+      ['v1', 'v2', 'v3'],
+      { v3: 'first' },
+    )
+
+    expect(issues).toEqual([
+      { code: 'missing_first_frame', severity: 'error', nodeId: 'v1' },
+      { code: 'missing_last_frame', severity: 'error', nodeId: 'v2' },
+      { code: 'missing_first_frame', severity: 'error', nodeId: 'v3' },
+    ])
+  })
+
   it('warns on aspect ratio mismatch across video nodes in the same scope', () => {
     const v1 = imageNode('v1', {
       nodeKind: 'video',

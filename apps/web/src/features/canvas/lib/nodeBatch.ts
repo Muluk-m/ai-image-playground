@@ -148,6 +148,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
   const ids = new Set(nodes.map((node) => node.id))
   const jobs: NodeBatchJob[] = []
   const reviewInputs: CanvasRunReviewNodeInput[] = []
+  const resolvedVideoModes: Record<string, VideoNodeMode> = {}
   let error: NodeBatchError | undefined
   for (const node of nodes) {
     if (node.type !== 'image' && node.type !== 'video') continue
@@ -178,6 +179,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       roles: Record<string, string> = {},
       draft: VideoDraft | undefined,
       videoOption: VideoModelOption | undefined,
+      videoRequestedMode: VideoNodeMode | undefined,
       model = imageProfile.model,
       quantity = ['frame', 'grid'].includes(meta.storyboardRole ?? '') ? 1 : params.n,
       unitMultiplier: number | undefined
@@ -199,6 +201,10 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     if (kind === 'video') {
       const config = nodeVideoConfiguration(meta, refs, input.videoDraft, input.options)
       videoOption = config.option
+      resolvedVideoModes[node.id] = config.mode
+      videoRequestedMode =
+        (meta.nodeVideoMode as VideoNodeMode | undefined) ??
+        (config.legacyLast ? 'frames' : config.legacyFirst ? 'first' : undefined)
       if (!config.option) block('model', 'model_unavailable')
       draft = config.draft
       model = config.spec.model
@@ -276,8 +282,14 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     const dependencies = activeRefs.filter((ref) => ids.has(ref.id)).map((ref) => ref.id)
     const label = node.data.name || meta.nodePrompt?.slice(0, 60) || ''
     const main = canvasMainResult(input.document, node.id)
+    // 只有已把提示词/修订纳入 inputFingerprint 的分镜与预设节点，才能安全依据指纹判定可复用；
+    // 普通自由节点不把自身 nodePrompt 与全局模型写入 inputFingerprint，避免修改提示词后被误跳过。
+    const fingerprintTracksPrompt = Boolean(
+      (meta.storyboardId && meta.storyboardRole) || meta.nodeImagePreset,
+    )
     const fresh = Boolean(
-      main?.inputFingerprint &&
+      fingerprintTracksPrompt &&
+        main?.inputFingerprint &&
         main.inputFingerprint === canvasInputFingerprint(input.document, node.id),
     )
     const savedVideoDraft =
@@ -292,7 +304,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       ...(kind === 'video' && videoOption
         ? {
             video: {
-              requestedMode: meta.nodeVideoMode as VideoNodeMode | undefined,
+              requestedMode: videoRequestedMode,
               duration: savedVideoDraft?.duration ?? draft?.duration,
               resolution: savedVideoDraft?.resolution ?? draft?.resolution,
               aspectRatio: savedVideoDraft?.aspectRatio ?? draft?.aspectRatio,
@@ -318,7 +330,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       ...(blocked ? { blocked } : {}),
     })
   }
-  const wiringWarnings = validateCanvasWiring(snapshot, [...ids]).filter(
+  const wiringWarnings = validateCanvasWiring(snapshot, [...ids], resolvedVideoModes).filter(
     (issue) => issue.severity === 'warning',
   )
   const review = buildCanvasRunReview({ nodes: reviewInputs, warnings: wiringWarnings })
@@ -328,7 +340,11 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     if (!row) continue
     if (row.state === 'reuse') job.reusable = true
     if (row.choices.length) job.fixChoices = row.choices
-    if (row.state === 'blocked' && row.reason === 'model_unavailable' && !job.blocked) {
+    if (
+      row.state === 'blocked' &&
+      (row.reason === 'model_unavailable' || row.reason === 'video_spec') &&
+      !job.blocked
+    ) {
       job.blocked = 'model_unavailable'
       error ??= 'model'
     }

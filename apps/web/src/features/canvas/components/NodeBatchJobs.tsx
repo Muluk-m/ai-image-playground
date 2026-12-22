@@ -5,28 +5,6 @@ import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
 import type { NodeBatchJob } from '../lib/nodeBatch'
 
-function formatFixChoice(choice: CanvasRunFixChoice, t: (key: string) => string): string {
-  if (choice.kind === 'video_mode') {
-    switch (choice.mode) {
-      case 'text':
-        return t('nodeBatch.videoMode.text')
-      case 'first':
-        return t('nodeBatch.videoMode.first')
-      case 'frames':
-        return t('nodeBatch.videoMode.frames')
-      case 'reference':
-        return t('nodeBatch.videoMode.reference')
-    }
-  }
-  return [
-    choice.duration !== undefined ? `${choice.duration}s` : '',
-    choice.resolution ?? '',
-    choice.aspectRatio ?? '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-}
-
 /** The proposal and final confirmation show the same model, quantity and node labels. */
 export default function NodeBatchJobs({
   jobs,
@@ -44,6 +22,27 @@ export default function NodeBatchJobs({
   onApplyFix?: (nodeId: string, choice: CanvasRunFixChoice) => void
 }) {
   const { t } = useTranslation('canvas')
+  const formatFixChoice = (choice: CanvasRunFixChoice): string => {
+    if (choice.kind === 'video_mode') {
+      switch (choice.mode) {
+        case 'text':
+          return t('nodeBatch.videoMode.text')
+        case 'first':
+          return t('nodeBatch.videoMode.first')
+        case 'frames':
+          return t('nodeBatch.videoMode.frames')
+        case 'reference':
+          return t('nodeBatch.videoMode.reference')
+      }
+    }
+    return [
+      choice.duration !== undefined ? `${choice.duration}s` : '',
+      choice.resolution ?? '',
+      choice.aspectRatio ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   return (
     <ol className="my-4 space-y-2">
       {jobs.map((job, index) => (
@@ -92,7 +91,7 @@ export default function NodeBatchJobs({
                   size="sm"
                   onClick={() => onApplyFix(job.id, choice)}
                 >
-                  {formatFixChoice(choice, t)}
+                  {formatFixChoice(choice)}
                 </Button>
               ))}
             </div>

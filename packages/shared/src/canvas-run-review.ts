@@ -124,9 +124,15 @@ export function videoNodeFixChoices(video: NonNullable<CanvasRunReviewNodeInput[
 
   const choices: CanvasRunFixChoice[] = []
   for (const res of resolutions) {
-    const allowedDurations =
-      res && narrowed.durationsByResolution?.[res]?.length
-        ? narrowed.durationsByResolution[res]!
+    const resDurations = res ? narrowed.durationsByResolution?.[res] : undefined
+    const durationStillValid =
+      !badDuration &&
+      duration !== undefined &&
+      (!resDurations?.length || resDurations.includes(duration as (typeof resDurations)[number]))
+    const allowedDurations = durationStillValid
+      ? [duration]
+      : resDurations?.length
+        ? resDurations
         : durations
     for (const dur of allowedDurations) {
       for (const ratio of aspectRatios) {
@@ -198,10 +204,23 @@ export function buildCanvasRunReview(input: {
   readonly nodes: readonly CanvasRunReviewNodeInput[]
   readonly warnings?: readonly CanvasWiringIssue[]
 }): CanvasRunReview {
-  const reusableIds = computeReusableNodeIds(input.nodes)
+  // 先计算每个节点的视频模式/规格修正态，再把合并后的有效阻断状态传入可复用传播，
+  // 避免 blocked 上游的批次内下游被误标为 reuse。
+  const videoFixes = new Map<string, ReturnType<typeof videoNodeFixChoices>>()
+  const normalizedNodes = input.nodes.map((node) => {
+    const fix = node.kind === 'video' && node.video ? videoNodeFixChoices(node.video) : undefined
+    if (fix) videoFixes.set(node.id, fix)
+    const effectiveBlocked: StageRunReason | undefined =
+      node.blocked ?? (fix?.reason && fix.choices.length > 0 ? 'model_unavailable' : undefined)
+    return {
+      ...node,
+      blocked: effectiveBlocked,
+    }
+  })
+
+  const reusableIds = computeReusableNodeIds(normalizedNodes)
   const rows: CanvasRunReviewRow[] = input.nodes.map((node) => {
-    const videoFix =
-      node.kind === 'video' && node.video ? videoNodeFixChoices(node.video) : undefined
+    const videoFix = videoFixes.get(node.id)
     if (node.blocked) {
       return {
         id: node.id,

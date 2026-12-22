@@ -56,13 +56,23 @@ export default function NodeBatchDialog({
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
   const guard = usePrivateSubmissionGuard({ model: plan.jobs[0]?.model ?? '', quantity: 1 })
+  // 即使开启了「跳过未变更节点」，也始终基于完整原始 ids 重算预检，确保被跳过节点的输入变更能触发失效刷新。
+  const fullCurrent = currentNodeBatch(canvas.doc, editor, ids, membership.member)
   const activeIds = skipReusable ? plan.jobs.map((job) => job.id) : ids
-  const current = currentNodeBatch(canvas.doc, editor, activeIds, membership.member)
+  const expectedActiveIds = skipReusable
+    ? fullCurrent.jobs.filter((job) => !job.reusable).map((job) => job.id)
+    : ids
+  const activeSetChanged =
+    expectedActiveIds.length !== activeIds.length ||
+    expectedActiveIds.some((id, index) => id !== activeIds[index])
+  const current = skipReusable
+    ? currentNodeBatch(canvas.doc, editor, activeIds, membership.member)
+    : fullCurrent
   const membershipPending =
     !membership.settled &&
     current.jobs.some((job) => job.kind === 'image') &&
     preparedComposerNeedsMembership(profile.model, params)
-  const changed = current.signature !== plan.signature
+  const changed = activeSetChanged || current.signature !== plan.signature
   const close = () => {
     controller.current?.abort()
     onClose()
@@ -174,7 +184,11 @@ export default function NodeBatchDialog({
       {status === 'ready' &&
         plan.review?.warnings.map((warning, idx) => (
           <p key={`${warning.nodeId}-${idx}`} className="mb-2 text-xs text-warning">
-            {t('nodeBatch.aspectMismatch', { detail: warning.detail ?? '' })}
+            {warning.code === 'aspect_ratio_mismatch'
+              ? t('nodeBatch.aspectMismatch', { detail: warning.detail ?? '' })
+              : warning.code === 'missing_reference_image'
+                ? t('nodeBatch.missingReferenceWarning')
+                : null}
           </p>
         ))}
       {guard.metering !== 'none' && plan.credits !== undefined && (

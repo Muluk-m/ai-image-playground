@@ -8,6 +8,7 @@ import type { VideoModelSupport } from '../video-presets'
 
 const sampleSupport: VideoModelSupport = {
   label: 'TestVideo',
+  tagline: 'test video model',
   durations: [5, 10],
   aspectRatios: ['16:9', '9:16'],
   resolutions: ['720p', '1080p'],
@@ -88,6 +89,58 @@ describe('canvas-run-review', () => {
     expect(fix.choices).toEqual([
       { kind: 'video_spec', duration: 5, resolution: '1080p', aspectRatio: '16:9' },
     ])
+  })
+
+  it('preserves valid duration when only aspect ratio is unsupported', () => {
+    const restricted: VideoModelSupport = {
+      ...sampleSupport,
+      durationsByResolution: { '720p': [5, 10] },
+    }
+    const fix = videoNodeFixChoices({
+      requestedMode: 'first',
+      duration: 10,
+      resolution: '720p',
+      aspectRatio: '1:1',
+      support: restricted,
+    })
+
+    expect(fix.reason).toBe('video_spec')
+    expect(fix.choices).toEqual([
+      { kind: 'video_spec', duration: 10, resolution: '720p', aspectRatio: '16:9' },
+      { kind: 'video_spec', duration: 10, resolution: '720p', aspectRatio: '9:16' },
+    ])
+  })
+
+  it('invalidates downstream reuse when upstream video node is blocked by videoFix', () => {
+    const review = buildCanvasRunReview({
+      nodes: [
+        {
+          id: 'v1',
+          kind: 'video',
+          label: 'Upstream Clip',
+          dependencies: [],
+          fresh: true,
+          video: {
+            requestedMode: 'frames',
+            duration: 5,
+            resolution: '720p',
+            aspectRatio: '16:9',
+            support: sampleSupport,
+          },
+        },
+        {
+          id: 'v2',
+          kind: 'video',
+          label: 'Downstream Clip',
+          dependencies: ['v1'],
+          fresh: true,
+        },
+      ],
+    })
+
+    expect(review.rows[0]?.state).toBe('blocked')
+    expect(review.rows[1]?.state).toBe('run')
+    expect(review.hasReusable).toBe(false)
   })
 
   it('sets shouldPromptReview=false when all nodes are clean run rows', () => {
