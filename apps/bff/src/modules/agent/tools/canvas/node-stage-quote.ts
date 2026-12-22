@@ -9,6 +9,7 @@ import {
   type StageAuthorizationTurn,
   type StageExecutionBinding,
   stageExecutionBinding,
+  validateCanvasWiring,
 } from '@image-playground/shared'
 import { resolveAgentModel } from '../../../../lib/agent/model-resolution'
 import {
@@ -142,6 +143,26 @@ function stageExecution(
   return { ...(image ? { charge: { nodeId: node.id, ...image } } : {}), binding }
 }
 
+function wiringIssueMessage(
+  issue: ReturnType<typeof validateCanvasWiring>[number],
+  nodes: readonly CanvasNode[],
+): string {
+  const node = nodes.find((item) => item.id === issue.nodeId)
+  const label = node ? canvasStageNodeName(node) : issue.nodeId
+  switch (issue.code) {
+    case 'missing_first_frame':
+      return `节点「${label}」需要首帧图片，但尚未连接上游图片节点，请先连线后再请求授权。`
+    case 'missing_last_frame':
+      return `节点「${label}」为首尾帧模式，需要连接至少两张上游图片并指定尾帧，请先连线后再请求授权。`
+    case 'missing_reference_image':
+      return `节点「${label}」为参考图生视频模式，但尚未连接参考图节点，请先连线后再请求授权。`
+    case 'invalid_edge':
+      return `节点「${label}」存在不合法的连线（${issue.detail ?? issue.edgeId ?? ''}），请修正后再请求授权。`
+    default:
+      return `节点「${label}」连线校验未通过。`
+  }
+}
+
 /** 按节点规格冻结报价与执行快照。只读画布，不写库。 */
 function quoteCanvasStage(
   context: AgentToolContext,
@@ -168,6 +189,11 @@ function quoteCanvasStage(
     }
     charges.push(quoted.charge)
   }
+  const wiringError = validateCanvasWiring(
+    { nodes: graph.nodes, edges: graph.edges },
+    nodes.map((node) => node.id),
+  ).find((issue) => issue.severity === 'error')
+  if (wiringError) return invalidCanvasToolParam(wiringIssueMessage(wiringError, nodes))
   return { charges, bindings }
 }
 
