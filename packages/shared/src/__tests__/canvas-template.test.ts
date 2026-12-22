@@ -275,4 +275,68 @@ describe('canvas-template', () => {
     ).toThrow('template_id_collision')
     doc.destroy()
   })
+
+  it('handles prototype slot keys safely, validates slot fields, and preserves video-to-timeline edges', () => {
+    const doc = new Y.Doc()
+    insertCanvasNode(
+      doc,
+      {
+        id: 'vid',
+        type: 'image',
+        x: -6_000_000,
+        y: 0,
+        width: 360,
+        height: 240,
+        data: { meta: { nodeKind: 'video', nodePrompt: '开场' } },
+      },
+      origin,
+    )
+    insertCanvasNode(
+      doc,
+      {
+        id: 'tl',
+        type: 'timeline',
+        x: 6_000_000,
+        y: 0,
+        width: 560,
+        height: 240,
+        data: { clips: [] },
+      },
+      origin,
+    )
+    connectCanvasNodes(doc, { source: 'vid', target: 'tl' }, origin)
+
+    const tpl = exportSanitizedCanvasTemplate(doc, {
+      id: 'proto-and-tl',
+      name: '时间线模板',
+      slots: [
+        { key: 'toString', label: '提示词', nodeId: 'vid', field: 'prompt', defaultValue: '默认' },
+      ],
+    })
+
+    const targetDoc = new Y.Doc()
+    const res = instantiateCanvasTemplate(targetDoc, tpl, {
+      origin,
+      slotValues: {},
+      createId: (oldId) => `r-${oldId}`,
+    })
+    expect(res.nodeIds).toEqual(['r-n1', 'r-n2'])
+    const snap = readCanvasDocument(targetDoc)
+    expect(snap.edges.map((e) => [e.source, e.target])).toEqual([['r-n1', 'r-n2']])
+    expect(() => validateCloudCanvas(targetDoc, { version: 1, elements: [] })).not.toThrow()
+
+    expect(() =>
+      parseCanvasTemplatePackage({
+        version: 1,
+        id: 'bad-slot-field',
+        name: 'Bad',
+        nodes: [{ id: 'n1', type: 'image', x: 0, y: 0, width: 100, height: 100 }],
+        edges: [],
+        slots: [{ key: 'k', label: 'l', nodeId: 'n1', field: 'text' }],
+      }),
+    ).toThrow('invalid_template_slot_field')
+
+    doc.destroy()
+    targetDoc.destroy()
+  })
 })
