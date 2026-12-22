@@ -39,6 +39,7 @@ import {
   dropPlatformGenerationOutput,
   dropPlatformGenerations,
   isPlatformGeneration,
+  type PlatformGenerationRow,
   promptFromGeneration,
 } from '../lib/platformGenerations'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
@@ -60,11 +61,13 @@ import {
   hasExplicitVideoRoles,
   isHomeDirectVideoCompatible,
   isVideoTask,
+  taskVideoMetaFromRequest,
   taskVideoOutputUrl,
   videoGenerationRecordFromTask,
   videoRequestFromMeta,
 } from '../lib/taskVideo'
 import { createTransparentOutputMeta } from '../lib/transparentImage'
+import { sourceOfRecord } from '../lib/works'
 import type { InputImage, TaskParams, TaskRecord } from '../types'
 import {
   loadTaskInputs,
@@ -684,7 +687,10 @@ async function deletePlatformCounterpart(task: TaskRecord): Promise<boolean> {
  */
 export async function removeMultipleTasks(
   taskIds: string[],
-  { silent = false } = {},
+  {
+    silent = false,
+    alreadyDeletedRemotely,
+  }: { silent?: boolean; alreadyDeletedRemotely?: ReadonlySet<string> } = {},
 ): Promise<boolean> {
   const { tasks, showToast, platformGenerations } = useStore.getState()
 
@@ -701,8 +707,13 @@ export async function removeMultipleTasks(
   const counterparts = local
     .filter(({ task, remoteId }) => task.bffRequestId || cached.has(remoteId))
     .map(({ remoteId }) => remoteId)
-  const remoteIds = [...new Set([...platformIds, ...counterparts])]
+  const remoteIds = [...new Set([...platformIds, ...counterparts])].filter(
+    (id) => !alreadyDeletedRemotely?.has(id),
+  )
   const gone = remoteIds.length ? await deleteRemoteGenerations(remoteIds) : new Set<string>()
+  if (alreadyDeletedRemotely) {
+    for (const id of alreadyDeletedRemotely) gone.add(id)
+  }
   if (gone.size) await dropPlatformGenerations(gone)
 
   const deletedPlatformIds = new Set(platformIds.filter((id) => gone.has(id)))
@@ -763,21 +774,76 @@ export async function removeMultipleTasks(
   return complete
 }
 
+const GENERATION_IN_PROGRESS = new Set(['queued', 'in_progress', 'reconciling'])
+
+function generationIsVideo(record: PlatformGenerationRow['record']): boolean {
+  return (
+    Boolean(taskVideoMetaFromRequest(record.parameters.video)) ||
+    Boolean(record.cover?.contentType?.startsWith('video/'))
+  )
+}
+
+/** 和 `deleteGenerationsMatching` 同一套口径：范围内、已结束的平台记录。 */
+function matchesDeleteScope(
+  record: PlatformGenerationRow['record'],
+  scope: GenerationDeleteScope,
+): boolean {
+  if (record.createdAt > scope.until) return false
+  if (GENERATION_IN_PROGRESS.has(record.status)) return false
+  if (scope.source && sourceOfRecord(record) !== scope.source) return false
+  if (scope.media === 'video' && !generationIsVideo(record)) return false
+  if (scope.media === 'image' && generationIsVideo(record)) return false
+  return true
+}
+
 /** 删掉当前筛选下的全部作品：平台按范围一次删完（含没翻到的），`loadedIds` 是已经在页面上的那些。 */
 export async function removeMatchingWorks(
   scope: GenerationDeleteScope,
   loadedIds: string[],
-): Promise<void> {
+): Promise<boolean> {
   const sameAccount = accountScope()
   const remoteDeleted = await deleteRemoteGenerationsMatching(scope)
-  if (!sameAccount()) return
-  const complete = remoteDeleted && (await removeMultipleTasks(loadedIds, { silent: true }))
+  if (!sameAccount()) return false
+  if (!remoteDeleted) {
+    useStore.getState().showToast(i18next.t('toast.taskDeleteFailed', { ns: 'store' }), 'error')
+    return false
+  }
+
+  // 范围删除已经在服务端做完。再按 loadedIds 打 `/api/generations/delete` 会重复请求，
+  // 网络抖动时还会误报「删除失败」。这里只清本机：页面上的那些，加上此刻缓存里仍符合范围的。
+  const { tasks, platformGenerations } = useStore.getState()
+  const alreadyDeletedRemotely = new Set(
+    platformGenerations.filter((row) => matchesDeleteScope(row.record, scope)).map((row) => row.id),
+  )
+  for (const id of loadedIds) {
+    const task = tasks.find((one) => one.id === id)
+    alreadyDeletedRemotely.add(task?.bffRequestId ?? id)
+  }
+  const localCovered = tasks
+    .filter(
+      (task) =>
+        task.status !== 'running' && alreadyDeletedRemotely.has(task.bffRequestId ?? task.id),
+    )
+    .map((task) => task.id)
+  const present = new Set([
+    ...tasks.map((task) => task.id),
+    ...platformGenerations.map((row) => row.id),
+  ])
+  const ids = [
+    ...new Set([
+      ...loadedIds,
+      ...localCovered,
+      ...[...alreadyDeletedRemotely].filter((id) => present.has(id)),
+    ]),
+  ]
+  const complete = await removeMultipleTasks(ids, { silent: true, alreadyDeletedRemotely })
   useStore
     .getState()
     .showToast(
       i18next.t(complete ? 'toast.worksDeleted' : 'toast.taskDeleteFailed', { ns: 'store' }),
       complete ? 'success' : 'error',
     )
+  return complete
 }
 
 const platformIdOf = (task: TaskRecord) => task.bffRequestId ?? task.id

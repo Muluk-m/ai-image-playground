@@ -135,12 +135,13 @@ export default function WorksTab({ search }: { search: string }) {
 
   // 还有没翻到的记录时，全选与删除交给服务端按同一筛选做；搜索只在本机过滤，不走这条。
   const matching = useMemo((): BulkMatching | undefined => {
-    if (!synced || !hasMore || query || !counts || rows.length === 0) return undefined
+    if (!synced || !hasMore || query || !counts || rows.length === 0 || counts[filter] <= 0)
+      return undefined
     return {
       key: `${filter}:${mediaFilter}`,
       count: counts[filter],
       remove: async () => {
-        await removeMatchingWorks(
+        const deleted = await removeMatchingWorks(
           {
             ...(filter === 'all' ? {} : { source: filter }),
             ...(mediaFilter === 'all' ? {} : { media: mediaFilter }),
@@ -148,6 +149,7 @@ export default function WorksTab({ search }: { search: string }) {
           },
           visible.filter((task) => task.status !== 'running').map((task) => task.id),
         )
+        if (!deleted) return
         useStore.getState().clearSelection()
         reload()
       },
