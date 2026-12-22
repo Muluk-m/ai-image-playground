@@ -8,6 +8,7 @@ import {
   type GenerationCursor,
   listGenerations,
   readGeneration,
+  setGenerationFavorites,
 } from '../lib/generations'
 import { ObjectStorageError } from '../lib/imageArchive'
 import { log } from '../lib/logger'
@@ -120,6 +121,19 @@ export const generationRoutes = new Elysia()
       params: t.Object({ id: t.String({ format: 'uuid' }) }),
       body: t.Object({
         outputIndex: t.Optional(t.Integer({ minimum: 0, maximum: 1000 })),
+      }),
+    },
+  )
+  .post(
+    '/api/generations/favorite',
+    async ({ authUser, body, status }) => {
+      if (!authUser) return status(401, { error: 'unauthorized' })
+      return { updated: await setGenerationFavorites(authUser.id, body.ids, body.favorite) }
+    },
+    {
+      body: t.Object({
+        ids: t.Array(t.String({ format: 'uuid' }), { minItems: 1, maxItems: 500 }),
+        favorite: t.Boolean(),
       }),
     },
   )

@@ -17,6 +17,7 @@ import { config } from '../config'
 import { db, schema } from '../db/client'
 import { durableMediaStore } from './durableMediaStore'
 import { log } from './logger'
+import { generationRetention } from './operator-config'
 import type { BffTransaction } from './private-overlay'
 import { finishDeletingMedia, lockMediaOwner } from './projectMedia'
 
@@ -31,12 +32,12 @@ import { finishDeletingMedia, lockMediaOwner } from './projectMedia'
  *
  * 回收四类东西，都走 `finishDeletingMedia` 删对象（原图与预览同一个前缀）并删账本行，配额随之释放：
  * 1. 用户删除超过一天的生成记录：删记录（级联删图片关联），再删已无人引用的图。
- * 2. 用户没删、但超过保留期的生成记录，同样处理。
+ * 2. 用户没删也没收藏、但超过保留期的生成记录，同样处理。
  * 3. 作品里单独删掉的一张产出（软删超过一天）。
  * 4. 孤儿：无任何引用、闲置超过一天的就绪媒体；以及存活用户前缀下账本里没有的对象（一天一扫）。
  *
  * 两个开关：`sync:media-cleanup` 管 1、3、4（用户自己删掉的和没人用的），`sync:media-retention` 管 2，
- * 且要求前者也开着。关着的那部分只统计、写日志（dry-run），不动任何数据。
+ * 且要求前者也开着、并到了 `sync:generation-retention-start` 那一天。关着的那部分只统计、写日志（dry-run），不动任何数据。
  * 每轮有数量上限，按游标轮转扫描，被保护的记录不会把后面的挤住；每条删除都记审计日志。
  */
 
@@ -60,11 +61,15 @@ export interface MediaRetentionSettings {
   readonly retentionDays: number
 }
 
-export function mediaRetentionSettings(operator = config.operator): MediaRetentionSettings {
+export function mediaRetentionSettings(
+  operator = config.operator,
+  now = Date.now(),
+): MediaRetentionSettings {
   const cleanup = operator.capabilities['sync:media-cleanup'] === true
+  const retention = generationRetention(operator)
   return {
     cleanup,
-    expire: cleanup && operator.capabilities['sync:media-retention'] === true,
+    expire: retention !== undefined && now >= retention.startsAt,
     retentionDays: operator.quotas['sync:generation-retention-days'],
   }
 }
@@ -332,11 +337,15 @@ async function reclaimMediaList(
 
 type RetireReason = 'deleted' | 'expired'
 
-/** 两个原因互不重叠：用户删掉的只按删除时间算，还在列表里的才按保留期算。 */
+/** 两个原因互不重叠：用户删掉的只按删除时间算，还在列表里、也没收藏的才按保留期算。 */
 function retirable(reason: RetireReason, now: number, settings: MediaRetentionSettings): SQL {
   return reason === 'deleted'
     ? and(isNotNull(g.deleted_at), lte(g.deleted_at, now - MEDIA_RETENTION_GRACE_MS))!
-    : and(isNull(g.deleted_at), lte(g.created_at, now - settings.retentionDays * DAY_MS))!
+    : and(
+        isNull(g.deleted_at),
+        isNull(g.favorited_at),
+        lte(g.created_at, now - settings.retentionDays * DAY_MS),
+      )!
 }
 
 /** 阶段 1、2：用户已删 / 超过保留期的整条生成记录。 */
@@ -869,7 +878,7 @@ export async function runMediaRetention(
   } = {},
 ): Promise<MediaRetentionReport> {
   const now = options.now ?? Date.now()
-  const settings = options.settings ?? mediaRetentionSettings()
+  const settings = options.settings ?? mediaRetentionSettings(config.operator, now)
   const limits = { ...MEDIA_RETENTION_LIMITS, ...options.limits }
   const report: MediaRetentionReport = {
     cleanup: settings.cleanup ? 'enforce' : 'dry-run',

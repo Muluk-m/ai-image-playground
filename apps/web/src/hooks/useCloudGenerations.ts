@@ -6,7 +6,7 @@ import { receivePlatformPage } from '../lib/platformGenerations'
 import { canvasWorkPromotedEvent } from '../lib/promoteCanvasWork'
 import { bffBaseUrl } from '../lib/runtimeConfig'
 import { isVideoRecord, sourceOfRecord, type WorkSource, type WorksSnapshot } from '../lib/works'
-import { useStore } from '../store'
+import { syncLocalFavorites, useStore } from '../store'
 
 const PAGE_SIZE = 50
 
@@ -67,6 +67,7 @@ export function useCloudGenerations(enabled: boolean): CloudGenerations {
           })
           if (!current()) return
           setCursor(page.nextCursor)
+          if (!next) void syncLocalFavorites()
           const returned = page.items.map((item): [string, WorkSource] => [
             item.id,
             sourceOfRecord(item),

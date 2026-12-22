@@ -241,6 +241,8 @@ export interface TaskRecord extends StoredImageDelivery {
   elapsed: number | null
   /** 是否收藏 */
   isFavorite?: boolean
+  /** 这条的收藏状态平台已经收下；没有这个标记的收藏是旧版只存在本机的，等着补传。 */
+  favoriteSynced?: true
   /** 归属：套内逐镜提交才带，零散提交不带。 */
   origin?: TaskOrigin
   /**

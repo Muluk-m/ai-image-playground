@@ -31,10 +31,15 @@ function parseManifest(input: unknown): ClientCapabilityManifest | null {
   return manifest
 }
 
+export interface GenerationRetention {
+  readonly days: number
+  readonly startsAt: number
+}
+
 let currentManifest = disabledManifest()
 let attachmentLimits: AttachmentLimits | undefined
 let mediaLimits: MediaLimits | undefined
-let generationRetentionDays: number | undefined
+let generationRetention: GenerationRetention | undefined
 let directSubmitExactMedia = false
 let posthogConfig: ClientPostHogConfig | undefined
 const CAPABILITY_RETRY_DELAYS_MS = [5000, 10_000]
@@ -48,7 +53,7 @@ export async function bootstrapClientCapabilities(
   currentManifest = disabledManifest()
   attachmentLimits = undefined
   mediaLimits = undefined
-  generationRetentionDays = undefined
+  generationRetention = undefined
   directSubmitExactMedia = false
   posthogConfig = undefined
   if (!bffEnabled) return currentManifest
@@ -103,9 +108,18 @@ export async function bootstrapClientCapabilities(
       body !== null &&
       'generationRetentionDays' in body
     ) {
-      const days = (body as { generationRetentionDays?: unknown }).generationRetentionDays
-      if (typeof days === 'number' && Number.isSafeInteger(days) && days > 0)
-        generationRetentionDays = days
+      const { generationRetentionDays: days, generationRetentionStartsAt: startsAt } = body as {
+        generationRetentionDays?: unknown
+        generationRetentionStartsAt?: unknown
+      }
+      if (
+        typeof days === 'number' &&
+        Number.isSafeInteger(days) &&
+        days > 0 &&
+        typeof startsAt === 'number' &&
+        Number.isSafeInteger(startsAt)
+      )
+        generationRetention = { days, startsAt }
     }
     if (
       typeof body === 'object' &&
@@ -235,9 +249,9 @@ export function getMediaLimits(): Readonly<MediaLimits> | undefined {
   return mediaLimits
 }
 
-/** 服务端真正回收生成记录时的保留天数；dry-run、停用或旧服务端都是 undefined。 */
-export function getGenerationRetentionDays(): number | undefined {
-  return generationRetentionDays
+/** 作品到期删除的天数与开始时间；没启用或旧服务端是 undefined。 */
+export function getGenerationRetention(): GenerationRetention | undefined {
+  return generationRetention
 }
 
 export function getAttachmentLimits(): Readonly<AttachmentLimits> | undefined {

@@ -31,6 +31,8 @@ export interface GenerationSummary {
    * 封面不变（删的不是第一张）也能发现张数对不上，丢掉旧详情重读。旧响应可缺席。
    */
   outputCount?: number
+  /** 用户收藏着，不按保留期删除。旧响应可缺席。 */
+  favorite?: boolean
   prompt: string
   parameters: GenerationParameters
   actualParameters: Pick<GenerationParameters, 'size' | 'quality' | 'output_format'>

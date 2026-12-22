@@ -570,6 +570,20 @@ it('批量删除只动自己的；按筛选删全部时保留生成中和更新�
   expect((await request('/api/generations/delete', '', { ids: [rows[0]!.id] })).status).toBe(401)
   expect((await request('/api/generations/delete-matching', '', { until: 9 })).status).toBe(401)
 
+  const favorite = (cookie: string, value: boolean) =>
+    request('/api/generations/favorite', cookie, { ids: [rows[0]!.id], favorite: value })
+  const favorited = async () =>
+    (await (await request('/api/generations', deviceB)).json()).items
+      .filter((item: { favorite: boolean }) => item.favorite)
+      .map((item: { id: string }) => item.id)
+  expect((await favorite('', true)).status).toBe(401)
+  expect(await (await favorite(stranger, true)).json()).toEqual({ updated: 0 })
+  expect(await favorited()).toEqual([])
+  expect(await (await favorite(deviceA, true)).json()).toEqual({ updated: 1 })
+  expect(await favorited()).toEqual([rows[0]!.id])
+  await favorite(deviceA, false)
+  expect(await favorited()).toEqual([])
+
   const byIds = await request('/api/generations/delete', deviceA, {
     ids: [rows[0]!.id, rows[5]!.id],
   })

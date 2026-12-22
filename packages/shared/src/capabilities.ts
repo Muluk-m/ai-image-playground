@@ -94,6 +94,8 @@ export type ClientCapabilityManifest = { readonly [Key in ClientCapabilityKey]: 
   readonly mediaLimits?: MediaLimits
   /** 生成记录保留天数；只有回收真正开启（不是 dry-run）时才给，前端据此提示用户。 */
   readonly generationRetentionDays?: number
+  /** 到期删除从这一刻开始（毫秒时间戳），和保留天数一起给。 */
+  readonly generationRetentionStartsAt?: number
   /** PostHog 前端分析/回放/异常追踪配置；未配置时省略，前端不加载 SDK。 */
   readonly posthog?: ClientPostHogConfig
 }
@@ -158,6 +160,8 @@ export const QUOTAS = {
   'sync:project-recycle-days': { defaultValue: 30 },
   /** 生成记录（作品）保留天数；被素材、画布、对话引用的图片不受影响。0 表示不按时间删除。 */
   'sync:generation-retention-days': { defaultValue: 30 },
+  /** 到期删除的开始日期，北京时间 YYYYMMDD。没填或不是真实日期就不删，避免忘了预告就动手。 */
+  'sync:generation-retention-start': { defaultValue: 0 },
   'sync:user-projects': { defaultValue: 1000 },
 } as const satisfies Record<`${string}:${string}`, QuotaDefinition>
 
@@ -356,6 +360,13 @@ const OPERATOR_METADATA: Readonly<Record<string, Partial<OperatorRegistryEntry>>
     min: 0,
     max: 3650,
   },
+  'sync:generation-retention-start': {
+    name: '到期删除开始日期',
+    description: '北京时间 YYYYMMDD；到这一天才开始删除超过保留期的作品，0 表示不删',
+    group: 'sync',
+    min: 0,
+    max: 99991231,
+  },
   'sync:user-projects': {
     name: '用户项目上限',
     description: '每个用户允许创建的项目数，0 表示不限制',
@@ -523,3 +534,13 @@ export function operatorRegistryEntry(key: string): OperatorRegistryEntry | unde
 
 export type QuotaKey = keyof typeof QUOTAS
 export type QuotaValues = { readonly [Key in QuotaKey]: number }
+
+/** `sync:generation-retention-start` 的 YYYYMMDD → 北京时间当天零点；不是真实日期返回 undefined。 */
+export function retentionStartsAt(yyyymmdd: number): number | undefined {
+  const year = Math.floor(yyyymmdd / 10_000)
+  const month = Math.floor(yyyymmdd / 100) % 100
+  const day = yyyymmdd % 100
+  const utc = new Date(Date.UTC(year, month - 1, day))
+  if (year < 2000 || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return undefined
+  return utc.getTime() - 8 * 60 * 60 * 1000
+}

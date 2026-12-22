@@ -104,7 +104,8 @@
       "generation:video": true,
       "operator:console": true,
       "quota:daily": false,
-      "sync:media-cleanup": true
+      "sync:media-cleanup": true,
+      "sync:media-retention": true
     },
     "quotas": {
       "agent:analysis-concurrency": 1,
@@ -129,7 +130,9 @@
       "generation:daily-images": 0,
       "sync:asset-image-bytes": 52428800,
       "sync:attachment-lease-seconds": 3600,
-      "sync:user-asset-bytes": 524288000
+      "sync:user-asset-bytes": 524288000,
+      "sync:generation-retention-days": 30,
+      "sync:generation-retention-start": 20270122
     }
   }
 }

@@ -310,24 +310,31 @@ it('client manifest promises a retention period only once retention actually del
     clientCapabilityManifest(loadOperatorConfig(temporaryFile(JSON.stringify(value))))
   const synced = { 'accounts:login': true, 'accounts:sync': true }
   const expiring = { ...synced, 'sync:media-cleanup': true, 'sync:media-retention': true }
+  const start = { 'sync:generation-retention-start': 20270122 }
   // 默认 dry-run、或只清理已删作品：不对用户承诺保留天数。
   for (const capabilities of [
     synced,
     { ...synced, 'sync:media-cleanup': true },
     { ...synced, 'sync:media-retention': true },
   ])
-    expect(manifest({ capabilities })).not.toHaveProperty('generationRetentionDays')
-  expect(manifest({ capabilities: expiring }).generationRetentionDays).toBe(30)
+    expect(manifest({ capabilities, quotas: start })).not.toHaveProperty('generationRetentionDays')
+  expect(manifest({ capabilities: expiring, quotas: start })).toMatchObject({
+    generationRetentionDays: 30,
+    generationRetentionStartsAt: Date.parse('2027-01-22T00:00:00+08:00'),
+  })
   expect(
     manifest({
       capabilities: expiring,
-      quotas: { 'sync:generation-retention-days': 45 },
+      quotas: { ...start, 'sync:generation-retention-days': 45 },
     }).generationRetentionDays,
   ).toBe(45)
-  expect(
-    manifest({
-      capabilities: expiring,
-      quotas: { 'sync:generation-retention-days': 0 },
-    }),
-  ).not.toHaveProperty('generationRetentionDays')
+  // 没填日期、日期不存在、或保留天数为 0：都不删，也不提示。
+  for (const quotas of [
+    {},
+    { 'sync:generation-retention-start': 20270230 },
+    { ...start, 'sync:generation-retention-days': 0 },
+  ])
+    expect(manifest({ capabilities: expiring, quotas })).not.toHaveProperty(
+      'generationRetentionDays',
+    )
 })

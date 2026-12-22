@@ -11,7 +11,8 @@ import {
   normalizeSettings,
 } from '../lib/apiProfiles'
 import { applyVideoDraftToStore, getCanvasWorkspaceProvider } from '../lib/appStorePort'
-import { accountScope } from '../lib/authScope'
+import { accountScope, isUserStorageScope } from '../lib/authScope'
+import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
 import {
   deleteTask as dbDeleteTask,
@@ -23,6 +24,7 @@ import {
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
 import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'
+import { whenHistoryReady } from '../lib/historyReady'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,
@@ -37,7 +39,7 @@ import {
   dropPlatformGenerations,
   isPlatformGeneration,
   promptFromGeneration,
-  setPlatformFavorite,
+  setPlatformFavorites,
 } from '../lib/platformGenerations'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
@@ -46,8 +48,10 @@ import {
   deleteRemoteGenerationOutput,
   deleteRemoteGenerations,
   deleteRemoteGenerationsMatching,
+  isGenerationId,
   mediaRef,
   readRemoteGeneration,
+  setRemoteFavorites,
 } from '../lib/remoteGenerations'
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
 import { storedImageDeliveryStatus } from '../lib/taskError'
@@ -776,16 +780,63 @@ export async function removeMatchingWorks(
     )
 }
 
-/**
- * 收藏是本机对一条记录的标注。本机记录写在记录本身上；平台记录写在它的缓存行上——
- * 平台不知道也不该知道谁收藏了什么，缓存刷新时这个标注留着。
- */
-export async function setTaskFavorite(task: TaskRecord, favorite: boolean): Promise<void> {
-  if (task.remoteOnly) {
-    await setPlatformFavorite(task.id, favorite)
-    return
+const platformIdOf = (task: TaskRecord) => task.bffRequestId ?? task.id
+
+/** 平台上可能有对应记录的那些 id；没登录或没开云同步时收藏只存在本机。 */
+function favoritePlatformIds(tasks: readonly TaskRecord[]): string[] {
+  if (!isUserStorageScope() || !isClientCapabilityEnabled('accounts:sync')) return []
+  return tasks.map(platformIdOf).filter(isGenerationId)
+}
+
+async function writeFavorites(tasks: readonly TaskRecord[], favorite: boolean): Promise<void> {
+  for (const task of tasks) {
+    if (!task.remoteOnly) updateTaskInStore(task.id, { isFavorite: favorite })
   }
-  updateTaskInStore(task.id, { isFavorite: favorite })
+  await setPlatformFavorites(new Set(tasks.map(platformIdOf)), favorite)
+}
+
+function markFavoritesSynced(tasks: readonly TaskRecord[]): void {
+  for (const task of tasks) {
+    if (!task.remoteOnly) updateTaskInStore(task.id, { favoriteSynced: true })
+  }
+}
+
+/**
+ * 收藏 / 取消收藏。收藏着的作品平台不会到期删除，所以要平台收下才算数：
+ * 界面先变，平台没收下就退回原样并提示，不让用户以为已经留住了。
+ */
+export async function setTasksFavorite(
+  tasks: readonly TaskRecord[],
+  favorite: boolean,
+): Promise<boolean> {
+  const changed = tasks.filter((task) => Boolean(task.isFavorite) !== favorite)
+  const sameAccount = accountScope()
+  await writeFavorites(changed, favorite)
+  const ids = favoritePlatformIds(changed)
+  if (!ids.length) return true
+  const saved = await setRemoteFavorites(ids, favorite)
+  if (!sameAccount()) return saved
+  if (saved) {
+    markFavoritesSynced(changed)
+    return true
+  }
+  await writeFavorites(changed, !favorite)
+  useStore.getState().showToast(i18next.t('toast.favoriteFailed', { ns: 'store' }), 'error')
+  return false
+}
+
+/** 旧版收藏只存在本机，补传给平台；没传成的下次读作品列表时再来。 */
+export async function syncLocalFavorites(): Promise<void> {
+  const sameAccount = accountScope()
+  await whenHistoryReady()
+  if (!sameAccount()) return
+  const { tasks, platformGenerations } = useStore.getState()
+  const local = tasks.filter((task) => task.isFavorite && !task.favoriteSynced)
+  const rows = platformGenerations.filter((row) => row.favorite).map((row) => row.id)
+  const ids = [...new Set([...favoritePlatformIds(local), ...rows])]
+  if (!ids.length || !(await setRemoteFavorites(ids, true)) || !sameAccount()) return
+  markFavoritesSynced(local)
+  await setPlatformFavorites(new Set(ids), true)
 }
 
 /**

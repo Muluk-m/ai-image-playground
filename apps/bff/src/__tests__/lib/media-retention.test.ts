@@ -22,6 +22,7 @@ process.env.UPSTREAM_BASE_URL = 'http://gateway.test'
 process.env.UPSTREAM_API_KEY = 'fixture-key'
 
 const { close: closeDb, db, schema } = await import('../../db/client')
+const { config } = await import('../../config')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { mediaUsage } = await import('../../lib/projectMedia')
@@ -90,6 +91,7 @@ async function seedGeneration(
   id: string,
   options: {
     createdAt: number
+    favoritedAt?: number
     outputs?: string[]
     inputs?: string[]
     deletedAt?: number
@@ -110,6 +112,7 @@ async function seedGeneration(
     completed_at: options.createdAt + 1000,
     revision: 1n,
     ...(options.deletedAt ? { deleted_at: options.deletedAt } : {}),
+    ...(options.favoritedAt ? { favorited_at: options.favoritedAt } : {}),
     ...(options.source ? { source: options.source as never } : {}),
   })
   const links = [
@@ -398,6 +401,42 @@ describe('media retention (#440)', () => {
 
     expect(await generationIds()).toEqual(['g-just-deleted'])
     expect(await mediaIds()).toEqual(['m-just-deleted'])
+  })
+
+  it('never expires a favorite, but still cleans one the user deleted', async () => {
+    await seedMedia('m-kept')
+    await seedMedia('m-deleted')
+    const favorite = { createdAt: NOW - 90 * DAY, favoritedAt: NOW - 80 * DAY }
+    await seedGeneration('g-kept', { ...favorite, outputs: ['m-kept'] })
+    await seedGeneration('g-deleted', {
+      ...favorite,
+      deletedAt: NOW - 2 * DAY,
+      outputs: ['m-deleted'],
+    })
+
+    await runMediaRetention({ now: NOW, settings: ENFORCE })
+
+    expect(await generationIds()).toEqual(['g-kept'])
+    expect(await mediaIds()).toEqual(['m-kept'])
+  })
+
+  it('starts expiring only on the configured Beijing date', () => {
+    const operator = (start: number) => ({
+      ...config.operator,
+      capabilities: {
+        ...config.operator.capabilities,
+        'sync:media-cleanup': true,
+        'sync:media-retention': true,
+      },
+      quotas: { ...config.operator.quotas, 'sync:generation-retention-start': start },
+    })
+    const midnight = Date.parse('2027-01-22T00:00:00+08:00')
+    expect(mediaRetentionSettings(operator(20270122), midnight - 1)).toMatchObject({
+      cleanup: true,
+      expire: false,
+    })
+    expect(mediaRetentionSettings(operator(20270122), midnight).expire).toBe(true)
+    expect(mediaRetentionSettings(operator(0), midnight).expire).toBe(false)
   })
 
   it('cleanup alone removes deleted works but only counts expired ones', async () => {

@@ -34,7 +34,7 @@ export async function deleteRemoteGeneration(id: string): Promise<boolean> {
   }
 }
 
-async function postDelete(path: string, body: unknown): Promise<boolean> {
+async function postGenerations(path: string, body: unknown): Promise<boolean> {
   try {
     const response = await authenticatedBffFetch(`${bffBaseUrl()}/api/generations/${path}`, {
       method: 'POST',
@@ -47,7 +47,7 @@ async function postDelete(path: string, body: unknown): Promise<boolean> {
   }
 }
 
-const DELETE_BATCH = 500
+const BATCH = 500
 const GENERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** 批量删平台记录，返回平台上已经没有的那些 id；某一批失败只影响那一批。 */
@@ -55,16 +55,33 @@ export async function deleteRemoteGenerations(ids: readonly string[]): Promise<S
   // 平台只有 uuid 记录：认不出的 id 平台上本来就没有，混进去会让整批被拒。
   const gone = new Set(ids.filter((id) => !GENERATION_ID.test(id)))
   const remote = ids.filter((id) => GENERATION_ID.test(id))
-  for (let start = 0; start < remote.length; start += DELETE_BATCH) {
-    const batch = remote.slice(start, start + DELETE_BATCH)
-    if (await postDelete('delete', { ids: batch })) for (const id of batch) gone.add(id)
+  for (let start = 0; start < remote.length; start += BATCH) {
+    const batch = remote.slice(start, start + BATCH)
+    if (await postGenerations('delete', { ids: batch })) for (const id of batch) gone.add(id)
   }
   return gone
 }
 
 /** 删掉当前筛选下的全部平台记录，包括还没翻到的；还在生成的由平台保留。 */
 export function deleteRemoteGenerationsMatching(scope: GenerationDeleteScope): Promise<boolean> {
-  return postDelete('delete-matching', scope)
+  return postGenerations('delete-matching', scope)
+}
+
+/** 平台只收 uuid 记录；直连时代的本机记录没有对应的平台条目。 */
+export function isGenerationId(id: string): boolean {
+  return GENERATION_ID.test(id)
+}
+
+/** 收藏 / 取消收藏平台记录；有一批没成就返回 false，重发是幂等的。 */
+export async function setRemoteFavorites(
+  ids: readonly string[],
+  favorite: boolean,
+): Promise<boolean> {
+  for (let start = 0; start < ids.length; start += BATCH) {
+    const batch = ids.slice(start, start + BATCH)
+    if (!(await postGenerations('favorite', { ids: batch, favorite }))) return false
+  }
+  return true
 }
 
 /**
