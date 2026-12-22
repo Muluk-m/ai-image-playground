@@ -40,8 +40,9 @@ class DurableTestStore extends InMemoryObjectStore {
 const DAY = 24 * 60 * 60 * 1000
 const NOW = Date.UTC(2026, 11, 7, 9)
 const USER = 'retention-user'
-const ENFORCE = { enforce: true, retentionDays: 30 } as const
-const DRY_RUN = { enforce: false, retentionDays: 30 } as const
+const ENFORCE = { cleanup: true, expire: true, retentionDays: 30 } as const
+const CLEANUP_ONLY = { cleanup: true, expire: false, retentionDays: 30 } as const
+const DRY_RUN = { cleanup: false, expire: false, retentionDays: 30 } as const
 
 let store: DurableTestStore
 let objectStorage: InMemoryObjectStore
@@ -197,7 +198,7 @@ afterAll(async () => {
 
 describe('media retention (#440)', () => {
   it('defaults to dry-run with a 30-day window', () => {
-    expect(mediaRetentionSettings()).toEqual({ enforce: false, retentionDays: 30 })
+    expect(mediaRetentionSettings()).toEqual(DRY_RUN)
   })
 
   it('deletes an expired generation with its original and preview and releases the quota', async () => {
@@ -207,7 +208,7 @@ describe('media retention (#440)', () => {
 
     const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
 
-    expect(report.generations).toMatchObject({ removed: 1 })
+    expect(report.expiredGenerations).toMatchObject({ removed: 1 })
     expect(report.media).toMatchObject({ removed: 1, bytes: 1100 })
     expect(await generationIds()).toEqual([])
     expect(await mediaIds()).toEqual([])
@@ -253,8 +254,8 @@ describe('media retention (#440)', () => {
 
     const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
 
-    expect(report.generations.removed).toBe(0)
-    expect(report.generations.protected).toBe(5)
+    expect(report.expiredGenerations.removed).toBe(0)
+    expect(report.expiredGenerations.protected).toBe(5)
     expect(await generationIds()).toEqual(['g-asset', 'g-chat', 'g-cover', 'g-doc', 'g-project'])
     expect(await mediaIds()).toEqual(['m-asset', 'm-chat', 'm-cover', 'm-doc', 'm-project'])
     expect(objectKeys()).toHaveLength(10)
@@ -348,8 +349,8 @@ describe('media retention (#440)', () => {
 
     const report = await runMediaRetention({ now: NOW, settings: DRY_RUN })
 
-    expect(report.mode).toBe('dry-run')
-    expect(report.generations).toMatchObject({ eligible: 1, removed: 0 })
+    expect(report).toMatchObject({ cleanup: 'dry-run', expiry: 'dry-run' })
+    expect(report.expiredGenerations).toMatchObject({ eligible: 1, removed: 0 })
     expect(report.media).toMatchObject({ eligible: 2, removed: 0, bytes: 2200 })
     expect(report.storage).toMatchObject({ scanned: true, objects: 1, bytes: 50, removed: 0 })
     expect(await generationIds()).toEqual(['g-old'])
@@ -397,6 +398,29 @@ describe('media retention (#440)', () => {
 
     expect(await generationIds()).toEqual(['g-just-deleted'])
     expect(await mediaIds()).toEqual(['m-just-deleted'])
+  })
+
+  it('cleanup alone removes deleted works but only counts expired ones', async () => {
+    await seedMedia('m-deleted')
+    await seedMedia('m-expired')
+    await seedMedia('m-idle')
+    await seedGeneration('g-deleted', {
+      createdAt: NOW - 60 * DAY,
+      deletedAt: NOW - 2 * DAY,
+      outputs: ['m-deleted'],
+    })
+    await seedGeneration('g-expired', { createdAt: NOW - 60 * DAY, outputs: ['m-expired'] })
+
+    const report = await runMediaRetention({ now: NOW, settings: CLEANUP_ONLY })
+
+    expect(report).toMatchObject({
+      cleanup: 'enforce',
+      expiry: 'dry-run',
+      deletedGenerations: { removed: 1 },
+      expiredGenerations: { eligible: 1, removed: 0 },
+    })
+    expect(await generationIds()).toEqual(['g-expired'])
+    expect(await mediaIds()).toEqual(['m-expired'])
   })
 
   it('reclaims a single deleted output of a live work and frees its quota', async () => {
@@ -505,18 +529,18 @@ describe('media retention (#440)', () => {
     ])
   })
 
-  it('is idempotent and stops entirely when the retention window is 0', async () => {
+  it('is idempotent and expires nothing when the retention window is 0', async () => {
     await seedMedia('m-old')
     await seedGeneration('g-old', { createdAt: NOW - 31 * DAY, outputs: ['m-old'] })
     expect(
-      await runMediaRetention({ now: NOW, settings: { enforce: true, retentionDays: 0 } }),
-    ).toMatchObject({ mode: 'off', generations: { scanned: 0 } })
+      await runMediaRetention({ now: NOW, settings: { ...ENFORCE, retentionDays: 0 } }),
+    ).toMatchObject({ expiry: 'off', expiredGenerations: { scanned: 0 } })
     expect(await generationIds()).toEqual(['g-old'])
 
     await runMediaRetention({ now: NOW, settings: ENFORCE })
     resetMediaRetentionStateForTesting()
     const again = await runMediaRetention({ now: NOW, settings: ENFORCE })
-    expect(again.generations.removed + again.media.removed + again.storage.removed).toBe(0)
+    expect(again.expiredGenerations.removed + again.media.removed + again.storage.removed).toBe(0)
     expect(await generationIds()).toEqual([])
   })
 
@@ -667,7 +691,7 @@ describe('media retention (#440)', () => {
     })
 
     const report = await runMediaRetention({ now: NOW, settings: ENFORCE })
-    expect(report.generations.removed).toBe(1)
+    expect(report.expiredGenerations.removed).toBe(1)
     expect(await generationIds()).toEqual([])
     expect(await mediaIds()).toEqual([])
     expect(await usage()).toBe(0)
