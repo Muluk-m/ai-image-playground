@@ -11,6 +11,7 @@ import {
   getAllImages,
   getAllTasks,
   getImageThumbnail,
+  getReferencedImageIds,
   putImage,
   putImageThumbnail,
   putTask,
@@ -50,8 +51,11 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   } = useStore.getState()
 
   try {
-    if (options.clearTasks && worksLiveInCloud()) {
-      const sameAccount = accountScope()
+    const sameAccount = accountScope()
+    const clearingCloudWorks = Boolean(options.clearTasks && worksLiveInCloud())
+    // 必须在等云端删除之前记下：等待期间刚完成的本机任务不能被当成清除前已结束。
+    const started = clearingCloudWorks ? await readLocalTasks() : null
+    if (clearingCloudWorks) {
       const deleted = await deleteRemoteGenerationsMatching({ until: NO_UPPER_BOUND })
       if (!sameAccount()) return
       if (!deleted) {
@@ -59,12 +63,16 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
         return
       }
       await dropSettledPlatformGenerations()
+      if (!sameAccount()) return
     }
     if (options.clearTasks) {
       // 云同步确认框承诺「生成中的会保留」：平台缓存已留下 running 记录，本机任务和参考图也要留下。
       // 未登录或未开同步时确认框写的是本机所选数据不可恢复，仍整表清空。
-      if (worksLiveInCloud()) await clearSettledLocalWorks()
-      else {
+      if (clearingCloudWorks) {
+        if (!sameAccount() || !started) return
+        await clearSettledLocalWorks(started, sameAccount)
+        if (!sameAccount()) return
+      } else {
         await dbClearTasks()
         await clearImages()
         setTasks([])
@@ -147,21 +155,18 @@ async function readLocalTasks(): Promise<{ memory: TaskRecord[]; persisted: Task
   return { memory: useStore.getState().tasks, persisted: await getAllTasks() }
 }
 
-function settledIdsBefore(
+function settledIdsAtStart(
   memory: readonly TaskRecord[],
   persisted: readonly TaskRecord[],
-  clearStartedAt: number,
 ): Set<string> {
   const running = collectRunningIds(memory, persisted)
   const ids = new Set<string>()
-  const consider = (task: TaskRecord) => {
-    if (running.has(task.id) || task.status === 'running') return
-    // 清除开始后才结束的记录（含画布直接写入的完成任务）留下。
-    if ((task.finishedAt ?? task.createdAt) >= clearStartedAt) return
-    ids.add(task.id)
+  for (const task of memory) {
+    if (!running.has(task.id)) ids.add(task.id)
   }
-  for (const task of memory) consider(task)
-  for (const task of persisted) consider(task)
+  for (const task of persisted) {
+    if (!running.has(task.id)) ids.add(task.id)
+  }
   return ids
 }
 
@@ -180,17 +185,20 @@ function remainingTasks(
   return orderedKeptTasks(memory, persisted, keepIds)
 }
 
-async function clearSettledLocalWorks(): Promise<void> {
-  const clearStartedAt = Date.now()
-  const started = await readLocalTasks()
-  const dropIds = settledIdsBefore(started.memory, started.persisted, clearStartedAt)
+async function clearSettledLocalWorks(
+  started: { memory: TaskRecord[]; persisted: TaskRecord[] },
+  sameAccount: () => boolean,
+): Promise<void> {
+  const dropIds = settledIdsAtStart(started.memory, started.persisted)
   const droppedImageIds = new Set(
     [...latestTasksById(started.memory, started.persisted).values()]
       .filter((task) => dropIds.has(task.id))
       .flatMap(taskReferencedImageIds),
   )
 
+  if (!sameAccount()) return
   const beforeDelete = await readLocalTasks()
+  if (!sameAccount()) return
   const latestBeforeDelete = latestTasksById(beforeDelete.memory, beforeDelete.persisted)
   await Promise.all(
     [...dropIds]
@@ -198,7 +206,9 @@ async function clearSettledLocalWorks(): Promise<void> {
       .map((id) => deleteTask(id)),
   )
 
+  if (!sameAccount()) return
   const beforeWrite = await readLocalTasks()
+  if (!sameAccount()) return
   const persistedById = new Map(beforeWrite.persisted.map((task) => [task.id, task]))
   // 只把内存里已经结束、或尚未落盘的保留任务写回去，避免用旧的 running 快照盖掉刚完成的记录。
   await Promise.all(
@@ -210,33 +220,34 @@ async function clearSettledLocalWorks(): Promise<void> {
     }),
   )
 
+  if (!sameAccount()) return
   const persistedForImages = await getAllTasks()
   const memoryForImages = useStore.getState().tasks
   const remaining = remainingTasks(memoryForImages, persistedForImages, dropIds)
-  const referenced = new Set(remaining.flatMap(taskReferencedImageIds))
-  // 只删被丢掉任务引用、且此刻已无保留任务引用的图。生成路径会先落图再挂到任务上，
-  // 不能把尚未挂上的产出或素材库图片当成无主图清掉。
+  const referenced = await getReferencedImageIds(remaining)
+  if (!sameAccount()) return
+  // 只删被丢掉任务引用、且此刻已无任务或素材库等记录引用的图。
   await Promise.all(
     [...droppedImageIds].filter((id) => !referenced.has(id)).map((id) => deleteImage(id)),
   )
   if (!remaining.some((task) => task.status === 'running')) {
     const images = await getAllImages()
-    const stillReferenced = new Set(
-      remainingTasks(useStore.getState().tasks, await getAllTasks(), dropIds).flatMap(
-        taskReferencedImageIds,
-      ),
+    if (!sameAccount()) return
+    const stillReferenced = await getReferencedImageIds(
+      remainingTasks(useStore.getState().tasks, await getAllTasks(), dropIds),
     )
+    if (!sameAccount()) return
     await Promise.all(
       images
-        .filter(
-          (image) => !stillReferenced.has(image.id) && (image.createdAt ?? 0) < clearStartedAt,
-        )
+        .filter((image) => !stillReferenced.has(image.id))
         .map((image) => deleteImage(image.id)),
     )
   }
 
+  if (!sameAccount()) return
   const persisted = await getAllTasks()
   const memory = useStore.getState().tasks
+  if (!sameAccount()) return
   useStore.getState().setTasks(remainingTasks(memory, persisted, dropIds))
 }
 

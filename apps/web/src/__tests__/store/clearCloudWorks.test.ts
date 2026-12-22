@@ -17,11 +17,13 @@ import { setClientStorageScope } from '../../lib/authScope'
 import {
   clearImages,
   clearTasks,
+  dbTransaction,
   getAllImages,
   getAllTasks,
   getImage,
   putImage,
   putTask,
+  STORE_ASSETS,
 } from '../../lib/db'
 import { cloudWorksClearedEvent, type PlatformGenerationRow } from '../../lib/platformGenerations'
 import { clearData, useStore } from '../../store'
@@ -212,6 +214,74 @@ it('清除期间刚写入、尚未挂到任务上的产出图不会被当成无�
 
   expect(useStore.getState().tasks.map((task) => task.id)).toEqual(['running-1'])
   expect(await getImage('fresh-output')).toBeTruthy()
+})
+
+it('清除作品时留下素材库引用的本机图片', async () => {
+  await putTask(settled)
+  await storeImage('ref-settled')
+  await storeImage('out-settled')
+  await storeImage('asset-kept')
+  await storeImage('orphan')
+  await dbTransaction(STORE_ASSETS, 'readwrite', (store) =>
+    store.put({
+      id: 'asset-record',
+      views: [{ imageId: 'asset-kept', label: 'front', source: 'upload' }],
+    }),
+  )
+  useStore.setState({
+    tasks: [{ ...settled, inputImageIds: ['ref-settled', 'asset-kept'] }, local],
+    platformGenerations: [],
+  })
+  await putTask({ ...settled, inputImageIds: ['ref-settled', 'asset-kept'] })
+
+  await clearData({ clearTasks: true })
+
+  expect(await getImage('asset-kept')).toBeTruthy()
+  expect(await getImage('ref-settled')).toBeUndefined()
+  expect(await getImage('orphan')).toBeUndefined()
+})
+
+it('等待云端删除期间刚完成的本机任务会留下', async () => {
+  await putTask(running)
+  await storeImage('ref-running')
+  await storeImage('mask-running')
+  await storeImage('out-running')
+  useStore.setState({ tasks: [running] })
+  deleteRemoteGenerationsMatching.mockImplementationOnce(async () => {
+    const finished: TaskRecord = {
+      ...running,
+      status: 'done',
+      finishedAt: Date.now(),
+      elapsed: 1,
+    }
+    await putTask(finished)
+    useStore.setState({ tasks: [finished] })
+    return true
+  })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks).toMatchObject([{ id: 'running-1', status: 'done' }])
+  expect(await getAllTasks()).toMatchObject([{ id: 'running-1', status: 'done' }])
+  expect(await getImage('out-running')).toBeTruthy()
+})
+
+it('云端删除期间切换账号时，不清理新账号的本机任务和图片', async () => {
+  deleteRemoteGenerationsMatching.mockImplementationOnce(async () => {
+    setClientStorageScope('user-2')
+    await clearTasks()
+    await clearImages()
+    await putTask({ ...local, id: 'user-2-task' })
+    await storeImage('user-2-image')
+    useStore.setState({ tasks: [{ ...local, id: 'user-2-task' }] })
+    return true
+  })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks.map((task) => task.id)).toEqual(['user-2-task'])
+  expect((await getAllTasks()).map((task) => task.id)).toEqual(['user-2-task'])
+  expect(await getImage('user-2-image')).toBeTruthy()
 })
 
 it('未登录时确认框不承诺保留生成中，本机任务和图片仍整表清空', async () => {
