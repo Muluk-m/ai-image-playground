@@ -167,6 +167,27 @@ it('uses the raw CMS thumbnail when there is no separate original', () => {
   expect(image()?.src).toBe(thumbnailUrl)
 })
 
+it('resizes legacy muvloom-inspiration-assets PNGs and falls back to raw PNG before reporting', () => {
+  const legacyPng =
+    'https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png'
+  const legacyResized =
+    'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png'
+  render({ ...item, id: 'travel-photo-2026-01', thumbnailUrl: legacyPng, imageUrl: legacyPng })
+  expect(image()?.src).toBe(legacyResized)
+  fail()
+  expect(image()?.src).toBe(legacyPng)
+  expect(reportClientError).not.toHaveBeenCalled()
+  fail()
+  expect(image()).toBeNull()
+  expect(reportClientError).toHaveBeenCalledWith('error', expect.any(Error), {
+    operation: 'inspiration.cover',
+    itemId: 'travel-photo-2026-01',
+    src: legacyPng,
+    thumbnailSrc: legacyResized,
+    fallbackAttempted: true,
+  })
+})
+
 it('does not retry the same URL automatically and resets if the source changes', () => {
   render({ ...item, thumbnailUrl: originalUrl })
   fail()

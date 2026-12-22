@@ -15,7 +15,12 @@ import {
   inspirationShareUrl,
   writeInspirationHash,
 } from '../lib/hashRoute'
-import { aspectText, inspirationImageUrl, rememberRatio } from '../lib/imageRatio'
+import {
+  aspectText,
+  inspirationCoverOriginalUrl,
+  inspirationImageUrl,
+  rememberRatio,
+} from '../lib/imageRatio'
 import { inspirationTitle } from '../lib/labels'
 import { plainPrompt, promptHasArguments, promptSegments } from '../lib/promptArgs'
 import { visibleInspirationItems } from '../lib/visibleItems'
@@ -56,7 +61,6 @@ export default function InspirationDetail() {
   const togglePin = useStore((s) => s.toggleInspirationPin)
   const showToast = useStore((s) => s.showToast)
   const { t } = useTranslation(['inspiration', 'common'])
-  const [imageSrc, setImageSrc] = useState('')
   const [, setMeasured] = useState(0)
   const [pendingAction, setPendingAction] = useState<'apply' | 'reference' | null>(null)
   const pendingRef = useRef(false)
@@ -111,24 +115,6 @@ export default function InspirationDetail() {
       if (inspirationDetailIdFromHash() === item.id) writeInspirationHash(null)
     }
   }, [item])
-
-  useEffect(() => {
-    if (!item || item.referenceImages?.length) return
-    const small = inspirationImageUrl(outputUrl, 480)
-    const large = inspirationImageUrl(outputUrl, 1400)
-    setImageSrc(small)
-    if (small === large) return
-    let cancelled = false
-    const image = new Image()
-    image.onload = () => {
-      if (!cancelled) setImageSrc(large)
-    }
-    image.src = large
-    return () => {
-      cancelled = true
-      image.onload = null
-    }
-  }, [item, outputUrl])
 
   useEffect(() => {
     for (const neighbor of [previous, next]) {
@@ -302,21 +288,21 @@ export default function InspirationDetail() {
           {reference ? (
             <div className="grid h-full w-full grid-cols-2 gap-2">
               <figure className="relative flex min-h-0 items-center justify-center">
-                <img
-                  src={reference.url}
+                <DetailComparisonImage
+                  key={`${item.id}:before:${reference.url}`}
+                  url={reference.url}
                   alt={t('card.beforeAlt', { title: inspirationTitle(item) })}
-                  className="max-h-full max-w-full rounded-lg object-contain"
                 />
                 <Badge tone="overlay" className="absolute bottom-2 left-2">
                   {t('card.before')}
                 </Badge>
               </figure>
               <figure className="relative flex min-h-0 items-center justify-center">
-                <img
-                  src={outputUrl}
+                <DetailComparisonImage
+                  key={`${item.id}:after:${outputUrl}`}
+                  url={outputUrl}
                   alt={t('card.afterAlt', { title: inspirationTitle(item) })}
-                  className="max-h-full max-w-full rounded-lg object-contain"
-                  onLoad={(event) => remember(event.currentTarget)}
+                  onMeasured={remember}
                 />
                 <Badge tone="overlay" className="absolute bottom-2 left-2">
                   {t('card.after')}
@@ -324,11 +310,11 @@ export default function InspirationDetail() {
               </figure>
             </div>
           ) : (
-            <img
-              src={imageSrc || inspirationImageUrl(outputUrl, 480)}
+            <DetailSingleImage
+              key={`${item.id}:${outputUrl}`}
+              url={outputUrl}
               alt={inspirationTitle(item)}
-              className="max-h-full max-w-full rounded-lg object-contain"
-              onLoad={(event) => remember(event.currentTarget)}
+              onMeasured={remember}
             />
           )}
           <Button
@@ -526,5 +512,97 @@ export default function InspirationDetail() {
         </div>
       </div>
     </Overlay>
+  )
+}
+
+function DetailSingleImage({
+  url,
+  alt,
+  onMeasured,
+}: {
+  url: string
+  alt: string
+  onMeasured: (image: HTMLImageElement) => void
+}) {
+  const small = inspirationImageUrl(url, 480)
+  const large = inspirationImageUrl(url, 1400)
+  const [src, setSrc] = useState(small)
+  const largeLoadedRef = useRef(false)
+  const fallbackStateRef = useRef<'none' | 'trying' | 'loaded' | 'failed'>('none')
+
+  useEffect(() => {
+    if (small === large) return
+    let cancelled = false
+    const image = new Image()
+    image.onload = () => {
+      if (cancelled) return
+      largeLoadedRef.current = true
+      if (fallbackStateRef.current === 'none' || fallbackStateRef.current === 'failed') {
+        setSrc(large)
+      }
+    }
+    image.src = large
+    return () => {
+      cancelled = true
+      image.onload = null
+    }
+  }, [small, large])
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="max-h-full max-w-full rounded-lg object-contain"
+      onLoad={(event) => {
+        if (fallbackStateRef.current === 'trying') {
+          fallbackStateRef.current = 'loaded'
+        }
+        onMeasured(event.currentTarget)
+      }}
+      onError={(event) => {
+        if (fallbackStateRef.current === 'none') {
+          const original = inspirationCoverOriginalUrl(url, event.currentTarget)
+          if (original) {
+            fallbackStateRef.current = 'trying'
+            setSrc(original)
+            return
+          }
+          fallbackStateRef.current = 'failed'
+          if (largeLoadedRef.current && src !== large) setSrc(large)
+          return
+        }
+        if (fallbackStateRef.current === 'trying') {
+          fallbackStateRef.current = 'failed'
+          if (largeLoadedRef.current && src !== large) setSrc(large)
+        }
+      }}
+    />
+  )
+}
+
+function DetailComparisonImage({
+  url,
+  alt,
+  onMeasured,
+}: {
+  url: string
+  alt: string
+  onMeasured?: (image: HTMLImageElement) => void
+}) {
+  const previewSrc = inspirationImageUrl(url, 1400)
+  const [src, setSrc] = useState(previewSrc)
+  const fallbackAttempted = src !== previewSrc
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="max-h-full max-w-full rounded-lg object-contain"
+      onLoad={onMeasured ? (event) => onMeasured(event.currentTarget) : undefined}
+      onError={(event) => {
+        if (fallbackAttempted) return
+        const original = inspirationCoverOriginalUrl(url, event.currentTarget)
+        if (original) setSrc(original)
+      }}
+    />
   )
 }

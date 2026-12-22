@@ -100,6 +100,8 @@ async function load() {
 }
 
 const stages = () => reportClientError.mock.calls.map((call) => call[2]?.stage)
+const stagePostHog = () =>
+  reportClientError.mock.calls.map((call) => [call[2]?.stage, call[3]?.posthog])
 
 describe('队列轮询与取图的超时、兜底', () => {
   beforeEach(() => {
@@ -278,7 +280,7 @@ describe('队列轮询与取图的超时、兜底', () => {
     await expect(done).resolves.toMatch(/^data:image\/png;base64,/)
     expect(counts.image).toBe(2)
     expect(times.image[1]! - times.image[0]!).toBeGreaterThanOrEqual(60_000)
-    expect(stages()).toEqual(['image-timeout'])
+    expect(stagePostHog()).toEqual([['image-timeout', false]])
   })
 
   it('取图一直有数据进来就不算停滞：慢但持续的下载不会被超时打断', async () => {
@@ -389,8 +391,37 @@ describe('队列轮询与取图的超时、兜底', () => {
       fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
     ).rejects.toThrow()
     expect(notFound.counts.image).toBe(1)
+    expect(stagePostHog()).toEqual([['image-exhausted', true]])
+    expect(reportClientError.mock.calls[0]?.[2]).toMatchObject({
+      stage: 'image-exhausted',
+      httpStatus: 404,
+      failureKind: 'http',
+    })
 
     vi.restoreAllMocks()
+    reportClientError.mockReset()
+    const timeoutThenHttp = routeFetch({
+      image: (n) => (n === 1 ? hang() : json({ error: 'unavailable' }, 503)),
+    })
+    const failedAfterRetry = expect(
+      fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
+    ).rejects.toThrow()
+    await vi.runAllTimersAsync()
+    await failedAfterRetry
+    expect(timeoutThenHttp.counts.image).toBe(2)
+    expect(stagePostHog()).toEqual([
+      ['image-timeout', false],
+      ['image-exhausted', true],
+    ])
+    expect(reportClientError.mock.calls[1]?.[2]).toMatchObject({
+      stage: 'image-exhausted',
+      attempt: 2,
+      httpStatus: 503,
+      failureKind: 'http',
+    })
+
+    vi.restoreAllMocks()
+    reportClientError.mockReset()
     const hung = routeFetch({ image: hang })
     const done = expect(
       fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png', undefined, {
@@ -400,6 +431,10 @@ describe('队列轮询与取图的超时、兜底', () => {
     await vi.runAllTimersAsync()
     await done
     expect(hung.counts.image).toBe(2)
+    expect(stagePostHog()).toEqual([
+      ['image-timeout', false],
+      ['image-exhausted', true],
+    ])
   })
 
   it('确认中停滞超过 30 s：兜底直接取 /result 并渲染完成', async () => {
@@ -424,7 +459,7 @@ describe('队列轮询与取图的超时、兜底', () => {
     expect(phases[phases.length - 1]).toBe('confirming')
     // 第一次回「确认中」之后至少过了 30 s 才探测 /result。
     expect(times.result[0]! - times.status[0]!).toBeGreaterThanOrEqual(30_000)
-    expect(stages()).toEqual(['watchdog-result'])
+    expect(stagePostHog()).toEqual([['watchdog-result', false]])
   })
 
   it('/status 一直挂住、生成中远超正常耗时：兜底 /result 仍能完成；没好（425）时继续轮询', async () => {
@@ -625,6 +660,10 @@ describe('队列轮询与取图的超时、兜底', () => {
       const gaps = times.result.slice(1).map((at, index) => at - times.result[index]!)
       expect(Math.min(...gaps)).toBeGreaterThanOrEqual(30_000)
       expect(counts.result).toBeLessThanOrEqual(62)
+      expect(stagePostHog()).toEqual([
+        ['poll-failing', false],
+        ['poll-exhausted', true],
+      ])
     })
   })
 
@@ -687,6 +726,49 @@ describe('队列轮询与取图的超时、兜底', () => {
       await done
       expect(add).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
       expect(remove).toHaveBeenCalledWith('visibilitychange', add.mock.calls[0]![1])
+    })
+
+    it('后台隐藏标签页期间状态请求超时：不计入失败，也不上报 poll-timeout', async () => {
+      const { callQueueChannelApi } = await load()
+      const phases: string[] = []
+      doc.visibilityState = 'hidden'
+      const { counts } = routeFetch({
+        status: (n) => (n <= 4 ? hang() : json(completed)),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(
+        opts({ onQueueStatus: (phase: string) => phases.push(phase) }),
+        profile,
+        channel,
+      )
+      // 在后台经历 4 次 10 s 超时，既不报 poll-timeout，也不进入 reconnecting。
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(16_000)
+      }
+      expect(counts.status).toBeGreaterThanOrEqual(4)
+      expect(phases).not.toContain('reconnecting')
+      expect(reportClientError).not.toHaveBeenCalled()
+
+      doc.visibilityState = 'visible'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      await vi.runAllTimersAsync()
+      await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+      expect(reportClientError).not.toHaveBeenCalled()
+    })
+
+    it('请求发出后切入后台导致超时：同样豁免，不上报 poll-timeout', async () => {
+      const { callQueueChannelApi } = await load()
+      routeFetch({
+        status: (n) => (n === 1 ? hang() : json(completed)),
+        image: imageResponse,
+      })
+      const done = callQueueChannelApi(opts(), profile, channel)
+      await vi.advanceTimersByTimeAsync(3000)
+      doc.visibilityState = 'hidden'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      await vi.runAllTimersAsync()
+      await expect(done).resolves.toMatchObject({ images: [expect.any(String)] })
+      expect(reportClientError).not.toHaveBeenCalled()
     })
   })
 })

@@ -324,6 +324,19 @@ it('correlates a cross-origin poll with the stall log without replacing the repo
       },
       {
         kind: 'error',
+        message: 'queue image-exhausted',
+        context: {
+          operation: 'queue.stall',
+          stage: 'image-exhausted',
+          taskId: 'task-stall-789',
+          attempt: 3,
+          index: 1,
+          failureKind: 'timeout',
+          errorName: 'TimeoutError',
+        },
+      },
+      {
+        kind: 'error',
         message: 'unrelated error',
         context: { operation: 'canvas.scene.save', taskId: 'ignored' },
       },
@@ -337,7 +350,7 @@ it('correlates a cross-origin poll with the stall log without replacing the repo
   await setImmediate()
   const records = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
   const stalls = records.filter((record) => record.event === 'client.queue_stall')
-  expect(stalls).toHaveLength(3)
+  expect(stalls).toHaveLength(4)
   expect(stalls[0]).toMatchObject({
     level: 40,
     requestId: reportId,
@@ -382,6 +395,14 @@ it('correlates a cross-origin poll with the stall log without replacing the repo
   })
   expect(stalls[2]).not.toHaveProperty('online')
   expect(stalls[2]).not.toHaveProperty('elapsedMs')
+  expect(stalls[3]).toMatchObject({
+    stage: 'image-exhausted',
+    taskId: 'task-stall-789',
+    attempt: 3,
+    index: 1,
+    failureKind: 'timeout',
+    errorName: 'TimeoutError',
+  })
 })
 
 it('omits invalid stall diagnostics and never logs client messages, URLs or credentials', async () => {
