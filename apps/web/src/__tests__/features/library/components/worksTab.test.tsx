@@ -350,6 +350,29 @@ it('云端总数没回来时页签不写数字，不拿已加载的条数顶替'
   expect(button(/^全部$/)).toBeDefined()
 })
 
+it('点「选择」后，顶部原位就能全选、删除和取消', async () => {
+  auth.user = { id: 'user-1' }
+  cloud.hasMore = false
+  await act(async () => root.render(<WorksTab search="" />))
+  const toolbar = () => host.querySelector('[data-testid="works-toolbar"]')!
+  const labels = () => [...toolbar().querySelectorAll('button')].map((one) => one.textContent)
+  const press = (label: string) =>
+    act(async () =>
+      [...toolbar().querySelectorAll('button')].find((one) => one.textContent === label)!.click(),
+    )
+  expect(labels()).toEqual(['选择'])
+  await press('选择')
+  expect(labels()).toEqual([`全选 ${TOTAL} 条`, '删除', '取消'])
+  await press(`全选 ${TOTAL} 条`)
+  expect(useStore.getState().selectedTaskIds).toHaveLength(TOTAL)
+  await press('删除')
+  expect(useStore.getState().confirmDialog?.message).toContain(String(TOTAL))
+  await press('取消')
+  expect(labels()).toEqual(['选择'])
+  expect(useStore.getState().selectedTaskIds).toEqual([])
+  useStore.setState({ confirmDialog: null })
+})
+
 it('选择模式：点卡片切换选中，全选作用于全部云端作品，改动选中就退回逐条', async () => {
   auth.user = { id: 'u' }
   const works = [0, 1, 2].map((index) => ({ ...task(index), bffRequestId: `server-${index}` }))

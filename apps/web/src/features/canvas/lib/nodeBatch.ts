@@ -1,14 +1,22 @@
 import {
+  buildCanvasRunReview,
   type CanvasNode,
   type CanvasNodeJob,
+  type CanvasOrigin,
+  type CanvasRunFixChoice,
+  type CanvasRunReview,
+  type CanvasRunReviewNodeInput,
   type CanvasSnapshot,
   canvasFingerprint,
+  canvasInputFingerprint,
   canvasMainResult,
   canvasNodeJobs,
   canvasNodeKind,
+  canvasNodeSourceData,
   canvasResults,
   clampGeminiNonMemberRequest,
   orderStageReferences,
+  parseCompleteStageVideoDraft,
   readCanvasDocument,
   resolveStageImageExecution,
   STAGE_RUN_MAX_RETRIES,
@@ -19,8 +27,12 @@ import {
   stageNodePrompt,
   stageNodeRunnable,
   stageSubmittedFileIds,
+  updateCanvasNode,
+  type VideoNodeMode,
+  validateCanvasWiring,
   videoRequestRejection,
 } from '@image-playground/shared'
+import { type ModelCostTier, modelCostTier } from '@image-playground/shared/model-catalog'
 import type * as Y from 'yjs'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
 import { accountScope } from '../../../lib/authScope'
@@ -86,6 +98,12 @@ export interface NodeBatchJob {
   dependencies: string[]
   /** 这个节点自己开跑前就被拦下的原因；智能体运行回报按它说明缺什么。 */
   blocked?: StageRunReason
+  /** 输入指纹未变且上游无需重跑时为 true，可在预检中跳过以节省积分。 */
+  reusable?: boolean
+  /** 存在模式或规格冲突时的合法一键修正候选项。 */
+  fixChoices?: readonly CanvasRunFixChoice[]
+  /** 模型成本分层展示标签（draft / standard / flagship）。 */
+  costTier?: ModelCostTier
 }
 export interface NodeBatchPlan {
   jobs: NodeBatchJob[]
@@ -94,6 +112,8 @@ export interface NodeBatchPlan {
   blocked?: boolean
   blockedReason?: string
   error?: NodeBatchError
+  review?: CanvasRunReview
+  reusableCount?: number
   settings: AppSettings
   params: TaskParams
   member?: boolean
@@ -130,6 +150,8 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
   )
   const ids = new Set(nodes.map((node) => node.id))
   const jobs: NodeBatchJob[] = []
+  const reviewInputs: CanvasRunReviewNodeInput[] = []
+  const resolvedVideoModes: Record<string, VideoNodeMode> = {}
   let error: NodeBatchError | undefined
   for (const node of nodes) {
     if (node.type !== 'image' && node.type !== 'video') continue
@@ -159,6 +181,8 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     let activeRefs = refs,
       roles: Record<string, string> = {},
       draft: VideoDraft | undefined,
+      videoOption: VideoModelOption | undefined,
+      videoRequestedMode: VideoNodeMode | undefined,
       model = imageProfile.model,
       quantity = ['frame', 'grid'].includes(meta.storyboardRole ?? '') ? 1 : params.n,
       unitMultiplier: number | undefined
@@ -179,6 +203,11 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     }
     if (kind === 'video') {
       const config = nodeVideoConfiguration(meta, refs, input.videoDraft, input.options)
+      videoOption = config.option
+      resolvedVideoModes[node.id] = config.mode
+      videoRequestedMode =
+        (meta.nodeVideoMode as VideoNodeMode | undefined) ??
+        (config.legacyLast ? 'frames' : config.legacyFirst ? 'first' : undefined)
       if (!config.option) block('model', 'model_unavailable')
       draft = config.draft
       model = config.spec.model
@@ -253,10 +282,46 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       )
     )
       block('media', 'missing_media')
+    const dependencies = activeRefs.filter((ref) => ids.has(ref.id)).map((ref) => ref.id)
+    const label = node.data.name || meta.nodePrompt?.slice(0, 60) || ''
+    const main = canvasMainResult(input.document, node.id)
+    // 与 canvas-storyboard-flow.ts 保持一致：仅对已将提示词/分镜修订纳入 inputFingerprint 的分镜出图节点
+    // 判定可复用，避免视频节点或普通自由节点在切换模型/规格/提示词后被误跳过。
+    const fingerprintTracksInputs = Boolean(
+      kind === 'image' && meta.storyboardId && meta.storyboardRole,
+    )
+    const fresh = Boolean(
+      fingerprintTracksInputs &&
+        main?.inputFingerprint &&
+        main.inputFingerprint === canvasInputFingerprint(input.document, node.id),
+    )
+    const savedVideoDraft =
+      kind === 'video' ? parseCompleteStageVideoDraft(meta.nodeVideoDraft) : undefined
+    reviewInputs.push({
+      id: node.id,
+      kind,
+      label,
+      dependencies,
+      fresh,
+      ...(blocked ? { blocked } : {}),
+      ...(kind === 'video' && videoOption
+        ? {
+            video: {
+              requestedMode: videoRequestedMode,
+              duration: savedVideoDraft?.duration ?? draft?.duration,
+              resolution: savedVideoDraft?.resolution ?? draft?.resolution,
+              aspectRatio: savedVideoDraft?.aspectRatio ?? draft?.aspectRatio,
+              hasVoices: Boolean((savedVideoDraft?.voices ?? draft?.voices)?.length),
+              support: videoOption.support,
+            },
+          }
+        : {}),
+    })
+    const costTier = kind === 'image' ? modelCostTier(model) : undefined
     jobs.push({
       id: node.id,
       kind,
-      label: node.data.name || meta.nodePrompt?.slice(0, 60) || '',
+      label,
       model,
       quantity,
       ...(unitMultiplier === undefined ? {} : { unitMultiplier }),
@@ -265,10 +330,31 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       roles,
       temporary,
       ...(draft ? { draft } : {}),
-      dependencies: activeRefs.filter((ref) => ids.has(ref.id)).map((ref) => ref.id),
+      dependencies,
       ...(blocked ? { blocked } : {}),
+      ...(costTier ? { costTier } : {}),
     })
   }
+  const wiringWarnings = validateCanvasWiring(snapshot, [...ids], resolvedVideoModes).filter(
+    (issue) => issue.severity === 'warning',
+  )
+  const review = buildCanvasRunReview({ nodes: reviewInputs, warnings: wiringWarnings })
+  const reviewById = new Map(review.rows.map((row) => [row.id, row]))
+  for (const job of jobs) {
+    const row = reviewById.get(job.id)
+    if (!row) continue
+    if (row.state === 'reuse') job.reusable = true
+    if (row.choices.length) job.fixChoices = row.choices
+    if (
+      row.state === 'blocked' &&
+      (row.reason === 'model_unavailable' || row.reason === 'video_spec') &&
+      !job.blocked
+    ) {
+      job.blocked = 'model_unavailable'
+      error ??= 'model'
+    }
+  }
+  const reusableCount = review.rows.filter((row) => row.state === 'reuse').length
   const sorted: NodeBatchJob[] = [],
     remaining = [...jobs]
   while (remaining.length) {
@@ -302,10 +388,12 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     JSON.stringify({
       settings,
       params,
-      jobs: jobs.map(({ label: _label, ...job }) => ({
-        ...job,
-        refs: job.refs.map((ref) => (ids.has(ref.id) ? { id: ref.id, kind: ref.kind } : ref)),
-      })),
+      jobs: jobs.map(
+        ({ label: _label, fixChoices: _fix, reusable: _reusable, costTier: _tier, ...job }) => ({
+          ...job,
+          refs: job.refs.map((ref) => (ids.has(ref.id) ? { id: ref.id, kind: ref.kind } : ref)),
+        }),
+      ),
       external: snapshot.nodes
         .filter(
           (node) =>
@@ -322,6 +410,8 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     credits,
     blockedReason: guards.find((guard) => guard.blocked)?.disabledReason,
     error: error ?? (jobs.length ? undefined : 'empty'),
+    review,
+    reusableCount,
     settings: structuredClone(settings),
     params:
       imageProfile.provider === 'gemini'
@@ -329,6 +419,35 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
         : { ...params },
     member: input.member,
   }
+}
+
+export function applyCanvasRunFixChoice(
+  doc: Y.Doc,
+  nodeId: string,
+  choice: CanvasRunFixChoice,
+  origin: CanvasOrigin,
+): boolean {
+  const sourceData = canvasNodeSourceData(doc, nodeId)
+  if (!sourceData || 'text' in sourceData || 'clips' in sourceData || 'shots' in sourceData)
+    return false
+  const meta: Record<string, string> = { ...(sourceData.meta ?? {}) }
+  if (choice.kind === 'video_mode') {
+    meta.nodeVideoMode = choice.mode
+  } else {
+    const existing = parseCompleteStageVideoDraft(meta.nodeVideoDraft)
+    const fallback = useVideoStore.getState().draft
+    const base = existing ?? fallback
+    const nextDraft = {
+      model: base.model,
+      duration: choice.duration ?? base.duration,
+      resolution: choice.resolution ?? base.resolution,
+      aspectRatio: choice.aspectRatio ?? base.aspectRatio,
+      ...(base.voices?.length ? { voices: base.voices } : {}),
+    }
+    meta.nodeVideoDraft = JSON.stringify(nextDraft)
+  }
+  updateCanvasNode(doc, nodeId, { data: { ...sourceData, meta } }, origin)
+  return true
 }
 
 export function currentNodeBatch(

@@ -16,11 +16,12 @@ import {
   recordCanvasResult,
   ungroupCanvasNodes,
   updateCanvasNode,
+  type VideoNodeMode,
 } from '@image-playground/shared'
 import type * as Y from 'yjs'
 import { throwCanvasInvalid } from './errors'
 
-export type CanvasVideoMode = 'text' | 'first' | 'frames' | 'reference'
+export type CanvasVideoMode = VideoNodeMode
 
 export interface CanvasNodePatchFields {
   id: string

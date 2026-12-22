@@ -13,6 +13,8 @@
     "deselectAll": "取消全选",
     "selectAllVisible": "全选当前可见",
     "delete": "删除选中",
+    "deleteShort": "删除",
+    "cancel": "取消",
     "export": "导出所选",
     "selectAllMatching_other": "全选 {{count}} 条",
     "deleteAllMessage_other": "确定要删除全部 {{count}} 条作品吗？生成中的会保留，删除后不可恢复。"

@@ -15,11 +15,16 @@ export type PublishedImageCapabilities = Omit<ImageCapabilities, 'wire' | 'tiers
 
 export interface PublishedModelCapabilities {
   readonly family: ModelSpec['family']
+  readonly costTier?: ModelSpec['costTier']
   readonly image: PublishedImageCapabilities
 }
 
 /** 目录条目 → 下发形态。返回新对象，调用方改它不会污染目录。 */
 export function publishModelCapabilities(spec: ModelSpec): PublishedModelCapabilities {
   const { wire: _wire, ...image } = structuredClone(spec.image)
-  return { family: spec.family, image }
+  return {
+    family: spec.family,
+    ...(spec.costTier ? { costTier: spec.costTier } : {}),
+    image,
+  }
 }

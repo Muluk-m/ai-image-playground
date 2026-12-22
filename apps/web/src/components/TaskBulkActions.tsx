@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { taskExportSources } from '../features/image-export/sources'
 import { openImageExport } from '../features/image-export/store'
 import { useAnimatedNumber } from '../hooks/useAnimatedNumber'
@@ -34,6 +35,7 @@ export default function TaskBulkActions({
   matching,
   selecting = false,
   onExit,
+  toolbar,
 }: {
   /** 调用方自己筛过的可见卡片；不给就按创作页的搜索与筛选算。 */
   visibleTaskIds?: readonly string[]
@@ -44,6 +46,8 @@ export default function TaskBulkActions({
   /** 选择模式：一张没选也留着操作条，关闭时由 `onExit` 退出。 */
   selecting?: boolean
   onExit?: () => void
+  /** 页面顶部放「全选 / 删除 / 取消」的位置：从哪里进的选择，就在哪里接着操作。 */
+  toolbar?: HTMLElement | null
 } = {}) {
   const { t } = useTranslation(['composer', 'errors'])
   const tasks = useHistoryTasks()
@@ -193,7 +197,11 @@ export default function TaskBulkActions({
 
   if (!open) return null
 
-  return (
+  const selectAllLabel = allSelected
+    ? t('bulk.deselectAll')
+    : t('bulk.selectAllMatching', { count: matching?.count ?? selectableIds.length })
+
+  const bar = (
     <div
       className={cn(
         'pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4',
@@ -201,7 +209,7 @@ export default function TaskBulkActions({
       )}
       style={{ paddingLeft: 'var(--app-sidebar-width)' }}
     >
-      <div className="animate-sheet-up-in pointer-events-auto flex items-center rounded-full border border-border/50 bg-card/90 p-1 shadow-popover backdrop-blur">
+      <div className="animate-sheet-up-in pointer-events-auto flex items-center rounded-full border border-border bg-card p-1 shadow-popover">
         <Hint tooltip={t('bulk.clearSelection')}>
           <Button
             variant="ghost"
@@ -279,10 +287,10 @@ export default function TaskBulkActions({
           </>
         )}
         <div className="mx-1 h-5 w-px bg-muted" />
-        <Hint tooltip={t('bulk.delete')}>
+        <Hint tooltip={placement === 'page' ? undefined : t('bulk.delete')}>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size={placement === 'page' ? 'xs' : 'icon-sm'}
             type="button"
             disabled={bulkDeleting || selectedCount === 0}
             aria-busy={bulkDeleting}
@@ -294,9 +302,38 @@ export default function TaskBulkActions({
               name={bulkDeleting ? 'loading' : 'delete'}
               className={bulkDeleting ? 'animate-spin' : undefined}
             />
+            {placement === 'page' && t('bulk.deleteShort')}
           </Button>
         </Hint>
       </div>
     </div>
+  )
+
+  return (
+    <>
+      {toolbar &&
+        createPortal(
+          <>
+            <Button type="button" variant="outline" size="xs" onClick={handleSelectAllToggle}>
+              {selectAllLabel}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="xs"
+              disabled={bulkDeleting || selectedCount === 0}
+              aria-busy={bulkDeleting}
+              onClick={handleDeleteSelected}
+            >
+              {t('bulk.deleteShort')}
+            </Button>
+            <Button type="button" variant="ghost" size="xs" onClick={exit}>
+              {t('bulk.cancel')}
+            </Button>
+          </>,
+          toolbar,
+        )}
+      {bar}
+    </>
   )
 }

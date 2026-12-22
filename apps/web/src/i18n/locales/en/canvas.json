@@ -691,6 +691,23 @@
     "stop": "Stop remaining jobs",
     "close": "Close",
     "refresh": "Refresh estimate",
+    "reusable": "Reusable",
+    "skipReusable_one": "Skip {{count}} unchanged node",
+    "skipReusable_other": "Skip {{count}} unchanged nodes",
+    "includeReusable": "Include unchanged nodes",
+    "allReusable": "All selected nodes are unchanged and can be reused.",
+    "aspectMismatch": "Mixed video aspect ratios ({{detail}})",
+    "missingReferenceWarning": "Some reference-video nodes have no reference images connected.",
+    "videoMode": {
+      "text": "Text to video",
+      "first": "First frame",
+      "frames": "First & last frame",
+      "reference": "Reference images"
+    },
+    "costTier": {
+      "draft": "Draft",
+      "flagship": "Flagship"
+    },
     "empty": "No generation nodes are selected.",
     "cycle": "The references form a cycle. Adjust the connections first.",
     "busy": "A selected node is generating or uploading. Wait for it to finish.",

@@ -12,6 +12,16 @@ import { type Static, type TSchema, Type } from 'typebox'
 export const IMAGE_TIERS = ['512', '1K', '2K', '4K'] as const
 export type ImageTier = (typeof IMAGE_TIERS)[number]
 
+/** 成本分层展示标签（仅用于草稿试错 vs 旗舰精修引导，不参与计价与结算）。 */
+export const MODEL_COST_TIERS = ['draft', 'standard', 'flagship'] as const
+export type ModelCostTier = (typeof MODEL_COST_TIERS)[number]
+
+const CostTier = Type.Union([
+  Type.Literal('draft'),
+  Type.Literal('standard'),
+  Type.Literal('flagship'),
+])
+
 /**
  * 目录认得的全部比例：现有界面里出现过的比例，不开放 1:4、4:1、1:8 这类长条比例。
  * 每个模型实际支持哪些写在 image.ratios，每个界面给哪些写在 image.surfaces。
@@ -229,6 +239,8 @@ const ModelSpec = Type.Object(
       Type.Literal('agnes'),
     ]),
     media: Type.Literal('image'),
+    /** 成本分层展示标签，用于区分低成本草稿档、常规档与旗舰精修档。 */
+    costTier: Type.Optional(CostTier),
     image: ImageCapabilities,
     pricing: Type.Object(
       {

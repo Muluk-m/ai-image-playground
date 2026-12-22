@@ -7,6 +7,7 @@
       "vendor": "openai",
       "family": "gpt",
       "media": "image",
+      "costTier": "draft",
       "image": {
         "operations": [
           "generate",
@@ -164,6 +165,7 @@
       "vendor": "openai",
       "family": "gpt",
       "media": "image",
+      "costTier": "flagship",
       "image": {
         "operations": [
           "generate",
@@ -316,11 +318,12 @@
         "待实测：参考图上限"
       ]
     },
-{
+    {
       "id": "gpt-image-2.6-flare",
       "vendor": "openai",
       "family": "gpt",
       "media": "image",
+      "costTier": "standard",
       "image": {
         "operations": [
           "generate",
@@ -478,6 +481,7 @@
       "vendor": "openai",
       "family": "gpt",
       "media": "image",
+      "costTier": "flagship",
       "image": {
         "operations": [
           "generate",
@@ -635,6 +639,7 @@
       "vendor": "xai",
       "family": "grok",
       "media": "image",
+      "costTier": "standard",
       "image": {
         "operations": [
           "generate",
@@ -769,6 +774,7 @@
       "vendor": "google",
       "family": "gemini",
       "media": "image",
+      "costTier": "standard",
       "image": {
         "operations": [
           "generate",
@@ -904,6 +910,7 @@
       "vendor": "google",
       "family": "gemini",
       "media": "image",
+      "costTier": "flagship",
       "image": {
         "operations": [
           "generate",
@@ -1072,6 +1079,7 @@
       "vendor": "google",
       "family": "gemini",
       "media": "image",
+      "costTier": "standard",
       "image": {
         "operations": [
           "generate",
@@ -1242,6 +1250,7 @@
       "vendor": "google",
       "family": "gemini",
       "media": "image",
+      "costTier": "flagship",
       "image": {
         "operations": [
           "generate",
@@ -1412,6 +1421,7 @@
       "vendor": "google",
       "family": "gemini",
       "media": "image",
+      "costTier": "draft",
       "image": {
         "operations": [
           "generate",
@@ -1543,6 +1553,7 @@
       "vendor": "agnes",
       "family": "agnes",
       "media": "image",
+      "costTier": "draft",
       "image": {
         "operations": [
           "generate",

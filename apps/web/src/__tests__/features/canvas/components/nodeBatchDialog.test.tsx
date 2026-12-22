@@ -14,6 +14,7 @@ import { useStore } from '../../../../store'
 const mocks = vi.hoisted(() => ({
   current: vi.fn(),
   run: vi.fn(async () => {}),
+  applyFix: vi.fn(() => true),
   tiers: ['1K', '2K', '4K'],
 }))
 vi.mock('../../../../lib/gptPremium', () => ({
@@ -37,6 +38,7 @@ vi.mock('../../../../lib/channels/publicChannels', async (original) => ({
 }))
 vi.mock('../../../../features/canvas/lib/nodeBatch', async (original) => ({
   ...(await original<typeof import('../../../../features/canvas/lib/nodeBatch')>()),
+  applyCanvasRunFixChoice: mocks.applyFix,
   currentNodeBatch: mocks.current,
   runNodeBatch: mocks.run,
 }))
@@ -155,5 +157,101 @@ it.each([
     doc.destroy()
     useStore.setState({ params: savedParams })
     mocks.tiers = ['1K', '2K', '4K']
+  }
+})
+
+it('shows reusable badge, skips unchanged nodes on toggle, and applies one-click fix choices', async () => {
+  const doc = new Y.Doc()
+  const origin = canvasOrigin('user', 'run-review')
+  const undo = createCanvasUndoManager(doc, origin)
+  const canvas = { doc, origin, undo, destroy: async () => {} }
+  const editor = new CanvasEditor(new CanvasDoc())
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  mocks.run.mockClear()
+  mocks.applyFix.mockClear()
+
+  const fullPlan = {
+    signature: 'sig-full',
+    reusableCount: 1,
+    jobs: [
+      {
+        id: 'a',
+        kind: 'image' as const,
+        label: '已生成分镜',
+        model: 'fixture',
+        quantity: 1,
+        reusable: true,
+      },
+      {
+        id: 'b',
+        kind: 'video' as const,
+        label: '镜头二',
+        model: 'fixture-video',
+        quantity: 5,
+        blocked: 'model_unavailable' as const,
+        fixChoices: [{ kind: 'video_mode' as const, mode: 'first' as const }],
+      },
+    ],
+    settings: useStore.getState().settings,
+    params: useStore.getState().params,
+  }
+  const skippedPlan = {
+    ...fullPlan,
+    signature: 'sig-skipped',
+    reusableCount: 0,
+    jobs: [fullPlan.jobs[1]!],
+  }
+  mocks.current.mockImplementation((_doc, _editor, ids: readonly string[]) =>
+    ids.length === 1 ? skippedPlan : fullPlan,
+  )
+
+  try {
+    await act(async () =>
+      root.render(
+        <NodeBatchDialog
+          canvas={canvas}
+          editor={editor}
+          ids={['a', 'b']}
+          snapshot={{
+            ...readCanvasDocument(doc),
+            nodes: [
+              { id: 'a', type: 'image', z: 0, x: 0, y: 0, width: 100, height: 100, data: {} },
+              { id: 'b', type: 'image', z: 1, x: 0, y: 0, width: 100, height: 100, data: {} },
+            ],
+          }}
+          onClose={() => {}}
+        />,
+      ),
+    )
+
+    const dialog = document.querySelector('[role=dialog]')!
+    expect(dialog.textContent).toContain('可复用')
+    expect(dialog.textContent).toContain('跳过 1 个未变更节点')
+    expect(dialog.textContent).toContain('首帧图生')
+
+    const fixButton = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === '首帧图生',
+    )!
+    await act(async () => fixButton.click())
+    expect(mocks.applyFix).toHaveBeenCalledWith(
+      doc,
+      'b',
+      { kind: 'video_mode', mode: 'first' },
+      origin,
+    )
+
+    const skipButton = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('跳过 1 个未变更节点'),
+    )!
+    await act(async () => skipButton.click())
+    expect(dialog.textContent).toContain('包含未变更节点')
+    expect(dialog.textContent).not.toContain('已生成分镜')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    undo.destroy()
+    doc.destroy()
   }
 })
