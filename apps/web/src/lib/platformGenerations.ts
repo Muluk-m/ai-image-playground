@@ -234,6 +234,18 @@ export async function dropPlatformGeneration(id: string): Promise<void> {
   await dropPlatformGenerations(new Set([id]))
 }
 
+/** 云端作品被一次清空，开着的作品页要重读总数。 */
+export const cloudWorksClearedEvent = 'image-playground:cloud-works-cleared'
+
+/** 平台已经清空全部作品，本机缓存跟着清；生成中的平台没删，这里也留着。 */
+export async function dropSettledPlatformGenerations(): Promise<void> {
+  const settled = getAppStorePort()
+    .getState()
+    .platformGenerations.filter((row) => statusFromGeneration(row.record.status) !== 'running')
+  await dropPlatformGenerations(new Set(settled.map((row) => row.id)))
+  window.dispatchEvent(new Event(cloudWorksClearedEvent))
+}
+
 export async function dropPlatformGenerations(ids: ReadonlySet<string>): Promise<void> {
   const rows = getAppStorePort().getState().platformGenerations
   await commit(

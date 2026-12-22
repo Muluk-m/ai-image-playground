@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { authenticatedBffFetch } from '../lib/authClient'
 import { scopedStorageName } from '../lib/authScope'
 import { flushFavorites, migrateLocalFavorites } from '../lib/favorites'
-import { receivePlatformPage } from '../lib/platformGenerations'
+import { cloudWorksClearedEvent, receivePlatformPage } from '../lib/platformGenerations'
 import { canvasWorkPromotedEvent } from '../lib/promoteCanvasWork'
 import { bffBaseUrl } from '../lib/runtimeConfig'
 import { isVideoRecord, sourceOfRecord, type WorkSource, type WorksSnapshot } from '../lib/works'
@@ -131,10 +131,12 @@ export function useCloudGenerations(enabled: boolean): CloudGenerations {
       return
     }
     void load(null)
-    const onPromoted = () => void load(null)
-    window.addEventListener(canvasWorkPromotedEvent, onPromoted)
+    const restart = () => void load(null)
+    window.addEventListener(canvasWorkPromotedEvent, restart)
+    window.addEventListener(cloudWorksClearedEvent, restart)
     return () => {
-      window.removeEventListener(canvasWorkPromotedEvent, onPromoted)
+      window.removeEventListener(canvasWorkPromotedEvent, restart)
+      window.removeEventListener(cloudWorksClearedEvent, restart)
       epoch.current += 1
       request.current?.abort()
     }

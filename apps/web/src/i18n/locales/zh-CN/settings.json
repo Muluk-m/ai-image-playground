@@ -24,7 +24,7 @@
   "data": {
     "exportTitle": "导出数据",
     "importTitle": "导入数据",
-    "clearTitle": "清除本机数据",
+    "clearTitle": "清除数据",
     "includeConfig": "包含配置",
     "includeTasks": "包含任务和图片",
     "exportSelected": "导出所选数据",
@@ -35,6 +35,8 @@
     "importConfirmMessage": "将从「{{name}}」导入所选配置或任务记录，并合并到当前本地数据中。",
     "clearSelected": "清空所选数据",
     "clearing": "清空中…",
-    "clearMessage": "将清除此设备上的所选数据，不可恢复。云端作品会保留，可在「资产 → 作品」中删除。"
+    "clearMessage": "将清除此设备上的所选数据，不可恢复。",
+    "includeCloudWorks": "全部作品（含云端）",
+    "clearCloudMessage": "将永久删除账号下的全部作品，包括云端和收藏的，其他设备上也会消失。生成中的会保留。"
   }
 }

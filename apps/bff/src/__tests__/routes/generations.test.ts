@@ -615,7 +615,10 @@ it('批量删除只动自己的；按筛选删全部时保留生成中和更新�
   expect(await videos.json()).toEqual({ deleted: 1 })
   expect(await ids(deviceA)).toEqual([4, 5, 9])
 
-  const all = await request('/api/generations/delete-matching', deviceA, { until: 9 })
+  // 设置里「清除全部作品」用的上界：接口允许的最大时间。
+  const all = await request('/api/generations/delete-matching', deviceA, {
+    until: 253402300799999,
+  })
   expect(await all.json()).toEqual({ deleted: 2 })
   expect(await ids(deviceA)).toEqual([4])
   expect(await ids(stranger)).toEqual([6])

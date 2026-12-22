@@ -1,6 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describeError, i18next, UserFacingError } from '../i18n'
 import { DEFAULT_SETTINGS, mergeImportedSettings, normalizeSettings } from '../lib/apiProfiles'
+import { accountScope, isUserStorageScope } from '../lib/authScope'
+import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import {
   clearImages,
   clearTasks as dbClearTasks,
@@ -18,11 +20,21 @@ import {
   clearImageCaches,
   scheduleThumbnailBackfill,
 } from '../lib/imageCache'
+import { dropSettledPlatformGenerations } from '../lib/platformGenerations'
+import { deleteRemoteGenerationsMatching } from '../lib/remoteGenerations'
 import { DEFAULT_PARAMS, type ExportData } from '../types'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 
-/** 清空数据 */
+/** 清空全部不看本机时钟（可能偏慢，会漏掉最近的）：用接口接受的最大时间，以平台执行那一刻为准。 */
+const NO_UPPER_BOUND = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+
+/** 登录并开了云同步时，作品的权威在平台：只清本机，刷新又会回来。 */
+export function worksLiveInCloud(): boolean {
+  return isUserStorageScope() && isClientCapabilityEnabled('accounts:sync')
+}
+
+/** 清空数据。作品在云端时连云端一起删；云端没删成就什么都不动，免得看着清了、刷新又回来。 */
 export async function clearData(options: ClearOptions = { clearConfig: true, clearTasks: true }) {
   const {
     setTasks,
@@ -36,6 +48,16 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   } = useStore.getState()
 
   try {
+    if (options.clearTasks && worksLiveInCloud()) {
+      const sameAccount = accountScope()
+      const deleted = await deleteRemoteGenerationsMatching({ until: NO_UPPER_BOUND })
+      if (!sameAccount()) return
+      if (!deleted) {
+        showToast(i18next.t('toast.taskDeleteFailed', { ns: 'store' }), 'error')
+        return
+      }
+      await dropSettledPlatformGenerations()
+    }
     if (options.clearTasks) {
       await dbClearTasks()
       await clearImages()
