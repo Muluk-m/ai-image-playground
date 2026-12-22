@@ -3,6 +3,7 @@ import {
   aspectLabel,
   clearRatioCache,
   dimensionsForItem,
+  inspirationCoverOriginalUrl,
   inspirationCoverReportSrc,
   inspirationImageUrl,
   ratioForItem,
@@ -58,7 +59,7 @@ describe('image ratios', () => {
     expect(inspirationImageUrl('https://example.com/a.jpg', 480)).toBe('https://example.com/a.jpg')
   })
 
-  it('forces jpeg via cdn-cgi for cms-r2 covers and leaves other hosts alone', () => {
+  it('forces jpeg via cdn-cgi for verified inspiration hosts and leaves other hosts alone', () => {
     expect(
       inspirationImageUrl('https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg?w=320&q=85', 480),
     ).toBe(
@@ -85,11 +86,49 @@ describe('image ratios', () => {
         'https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png',
         480,
       ),
-    ).toBe('https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png')
+    ).toBe(
+      'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png',
+    )
+    expect(
+      inspirationImageUrl(
+        'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png',
+        1400,
+      ),
+    ).toBe(
+      'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=1400,quality=85,format=jpeg/inspirations/2026-09-28/cover.png',
+    )
+    expect(inspirationImageUrl('https://assets.muvloom.online/inspirations/cover.png', 480)).toBe(
+      'https://assets.muvloom.online/inspirations/cover.png',
+    )
     expect(inspirationImageUrl('not a url', 480)).toBe('not a url')
     expect(inspirationImageUrl('https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg', 0)).toBe(
       'https://cms-r2.deepclick.com/r26-25-c2dece10aadf.jpg',
     )
+  })
+
+  it('unwraps cdn-cgi paths for verified inspiration hosts when resolving original fallback URLs', () => {
+    const stubThumb = (src: string) =>
+      ({ src, baseURI: 'https://muvloom.online/explore' }) as HTMLImageElement
+    expect(
+      inspirationCoverOriginalUrl(
+        'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png',
+        stubThumb(
+          'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png',
+        ),
+      ),
+    ).toBe('https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png')
+    expect(
+      inspirationCoverOriginalUrl(
+        'https://cms-r2.deepclick.com/cdn-cgi/image/width=480/https://evil.example/secret.jpg',
+        stubThumb('https://cms-r2.deepclick.com/other.jpg'),
+      ),
+    ).toBeUndefined()
+    expect(
+      inspirationCoverOriginalUrl(
+        'https://cms-r2.deepclick.com/cdn-cgi/image/width=480/',
+        stubThumb('https://cms-r2.deepclick.com/other.jpg'),
+      ),
+    ).toBeUndefined()
   })
 
   it('strips query and hash from cover error report URLs', () => {
