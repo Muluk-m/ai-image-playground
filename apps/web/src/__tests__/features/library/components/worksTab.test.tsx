@@ -69,7 +69,6 @@ let observers: { callback: IntersectionObserverCallback; nodes: Element[] }[]
 
 beforeEach(() => {
   preview.url = null
-  preview.loading = false
   auth.user = null
   cloud.snapshot = null
   removeMatchingWorks.mockClear()
@@ -133,6 +132,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  preview.loading = false
   act(() => root.unmount())
   host.remove()
   vi.restoreAllMocks()
@@ -279,6 +279,16 @@ it('图还没加载时卡片是骨架，失败卡仍是原来的错误图标', a
   expect(failed?.querySelector('img')).toBeNull()
 })
 
+it('预览还在取时画骨架，取不到才画占位图标', async () => {
+  useStore.setState({ tasks: [task(0)] })
+  preview.loading = true
+  await act(async () => root.render(<WorksTab search="" />))
+  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).not.toBeNull()
+  preview.loading = false
+  await act(async () => useStore.setState({ tasks: [{ ...task(0) }] }))
+  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).toBeNull()
+})
+
 it('键盘：卡片自身回车打开详情，卡里按钮的回车留给按钮自己', async () => {
   useStore.setState({ detailTaskId: null })
   await act(async () => root.render(<WorksTab search="" />))
@@ -296,16 +306,6 @@ it('键盘：卡片自身回车打开详情，卡里按钮的回车留给按钮�
     )
   })
   expect(useStore.getState().detailTaskId).toBe('task-0')
-})
-
-it('预览还在取时画骨架，取不到才画占位图标', async () => {
-  useStore.setState({ tasks: [task(0)] })
-  preview.loading = true
-  await act(async () => root.render(<WorksTab search="" />))
-  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).not.toBeNull()
-  preview.loading = false
-  await act(async () => useStore.setState({ tasks: [{ ...task(0) }] }))
-  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).toBeNull()
 })
 
 const button = (name: RegExp) =>
