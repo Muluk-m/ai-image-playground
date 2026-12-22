@@ -9,6 +9,8 @@ import {
   type StageAuthorizationTurn,
   type StageExecutionBinding,
   stageExecutionBinding,
+  type VideoNodeMode,
+  validateCanvasWiring,
 } from '@image-playground/shared'
 import { resolveAgentModel } from '../../../../lib/agent/model-resolution'
 import {
@@ -57,7 +59,9 @@ function stageExecution(
   graph: { nodes: readonly CanvasNode[]; edges: readonly { source: string; target: string }[] },
   authorizedIds: ReadonlySet<string>,
   member: boolean,
-): { charge?: StageChargeInput; binding: StageExecutionBinding } | undefined {
+):
+  | { charge?: StageChargeInput; binding: StageExecutionBinding; videoMode?: VideoNodeMode }
+  | undefined {
   if (node.type !== 'image' && node.type !== 'video') return undefined
   const meta = node.data.meta ?? {}
   const videoKind = canvasNodeKind(node) === 'video'
@@ -123,8 +127,8 @@ function stageExecution(
       !Number.isSafeInteger(resolved.spec.quantity) ||
       resolved.spec.quantity < 1
     )
-      return { binding }
-    return { charge: { nodeId: node.id, ...resolved.spec }, binding }
+      return { binding, ...(resolved ? { videoMode: resolved.mode } : {}) }
+    return { charge: { nodeId: node.id, ...resolved.spec }, binding, videoMode: resolved.mode }
   }
   // 原标签页按工作台配置出图。报价必须用这一条，不能改成对话模型或渠道里的另一条。
   const imageModel =
@@ -142,6 +146,26 @@ function stageExecution(
   return { ...(image ? { charge: { nodeId: node.id, ...image } } : {}), binding }
 }
 
+function wiringIssueMessage(
+  issue: ReturnType<typeof validateCanvasWiring>[number],
+  nodes: readonly CanvasNode[],
+): string {
+  const node = nodes.find((item) => item.id === issue.nodeId)
+  const label = node ? canvasStageNodeName(node) : issue.nodeId
+  switch (issue.code) {
+    case 'missing_first_frame':
+      return `节点「${label}」需要首帧图片，但尚未连接上游图片节点，请先连线后再请求授权。`
+    case 'missing_last_frame':
+      return `节点「${label}」为首尾帧模式，需要连接至少两张上游图片并指定尾帧，请先连线后再请求授权。`
+    case 'missing_reference_image':
+      return `节点「${label}」为参考图生视频模式，但尚未连接参考图节点，请先连线后再请求授权。`
+    case 'invalid_edge':
+      return `节点「${label}」存在不合法的连线（${issue.detail ?? issue.edgeId ?? ''}），请修正后再请求授权。`
+    default:
+      return `节点「${label}」连线校验未通过。`
+  }
+}
+
 /** 按节点规格冻结报价与执行快照。只读画布，不写库。 */
 function quoteCanvasStage(
   context: AgentToolContext,
@@ -152,12 +176,14 @@ function quoteCanvasStage(
   const billing = isCapabilityEnabled('billing:credits')
   const charges: StageChargeInput[] = []
   const bindings: StageExecutionBinding[] = []
+  const resolvedVideoModes: Record<string, VideoNodeMode> = {}
   const authorizedIds = new Set(nodes.map((node) => node.id))
   for (const node of nodes) {
     const quoted = stageExecution(node, context.params, graph, authorizedIds, member)
     if (!quoted)
       return invalidCanvasToolParam(`无法为节点「${canvasStageNodeName(node)}」建立执行快照。`)
     bindings.push(quoted.binding)
+    if (quoted.videoMode) resolvedVideoModes[node.id] = quoted.videoMode
     if (!quoted.charge) {
       if (billing)
         return invalidCanvasToolParam(
@@ -168,6 +194,12 @@ function quoteCanvasStage(
     }
     charges.push(quoted.charge)
   }
+  const wiringError = validateCanvasWiring(
+    { nodes: graph.nodes, edges: graph.edges },
+    nodes.map((node) => node.id),
+    resolvedVideoModes,
+  ).find((issue) => issue.severity === 'error')
+  if (wiringError) return invalidCanvasToolParam(wiringIssueMessage(wiringError, nodes))
   return { charges, bindings }
 }
 

@@ -669,6 +669,18 @@
     "stop": "停止后续任务",
     "close": "关闭",
     "refresh": "重新预估",
+    "reusable": "可复用",
+    "skipReusable_other": "跳过 {{count}} 个未变更节点",
+    "includeReusable": "包含未变更节点",
+    "allReusable": "所选节点均未变更，无需重复执行。",
+    "aspectMismatch": "本批视频画幅不一致（{{detail}}）",
+    "missingReferenceWarning": "部分参考图生视频节点尚未连接参考图。",
+    "videoMode": {
+      "text": "文生视频",
+      "first": "首帧图生",
+      "frames": "首尾帧",
+      "reference": "参考图"
+    },
     "empty": "选中的内容没有可执行的生成节点。",
     "cycle": "节点引用形成循环，请先调整连线。",
     "busy": "选中节点正在生成或上传，请完成后再执行。",
