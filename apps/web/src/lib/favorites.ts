@@ -52,13 +52,22 @@ export function flushFavorites(): Promise<FavoriteFlush> {
 
 async function send(key: string): Promise<FavoriteFlush> {
   const missing = new Set<string>()
+  let reporting = false
   const sameAccount = () => scopedStorageName(FAVORITES_KEY) === key
   // 先让出一拍，`flushing` 登记好之后才开始，避免同步重入。
   await Promise.resolve()
   while (sameAccount()) {
-    const entries = Object.entries(readFavorites().pending)
+    const { pending: queued, migrated, reported } = readFavorites()
+    const entries = Object.entries(queued)
     const first = entries[0]
-    if (!first) break
+    if (!first) {
+      if (!migrated || reported || reporting) break
+      reporting = true
+      if ((await reportFavoritesSynced()) && sameAccount())
+        writeFavorites({ ...readFavorites(), reported: true })
+      // 等回应的时候用户可能又点了收藏，回头再看一眼清单。
+      continue
+    }
     const favorite = first[1]
     const ids = entries.filter(([, value]) => value === favorite).map(([id]) => id)
     const result = await setRemoteFavorites(ids, favorite)
@@ -75,11 +84,6 @@ async function send(key: string): Promise<FavoriteFlush> {
     }
     writeFavorites({ ...state, pending })
     if (result.failed.size) return { failed: new Set(Object.keys(pending)), missing }
-  }
-  if (sameAccount()) {
-    const { migrated, reported } = readFavorites()
-    if (migrated && !reported && (await reportFavoritesSynced()) && sameAccount())
-      writeFavorites({ ...readFavorites(), reported: true })
   }
   return { failed: new Set(), missing }
 }

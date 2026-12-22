@@ -196,3 +196,22 @@ it('读盘失败不算没有收藏：不报告平台，也不覆盖盘上的旧�
   await flushFavorites()
   expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
 })
+
+it('报告补传完成的途中点的收藏，也在这一次里发出去', async () => {
+  let answer = () => {}
+  reportFavoritesSynced.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve(true)
+      }),
+  )
+  await migrateLocalFavorites()
+  const first = flushFavorites()
+  await vi.waitFor(() => expect(reportFavoritesSynced).toHaveBeenCalledTimes(1))
+  const clicked = setTasksFavorite(shown(), true)
+  answer()
+  await Promise.all([first, clicked])
+  expect(setRemoteFavorites).toHaveBeenCalledTimes(1)
+  expect(pendingFavorites()).toEqual({})
+  expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
+})
