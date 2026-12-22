@@ -527,14 +527,19 @@ function DetailSingleImage({
   const small = inspirationImageUrl(url, 480)
   const large = inspirationImageUrl(url, 1400)
   const [src, setSrc] = useState(small)
-  const fallbackAttemptedRef = useRef(false)
+  const largeLoadedRef = useRef(false)
+  const fallbackStateRef = useRef<'none' | 'trying' | 'loaded' | 'failed'>('none')
 
   useEffect(() => {
-    if (small === large || fallbackAttemptedRef.current) return
+    if (small === large) return
     let cancelled = false
     const image = new Image()
     image.onload = () => {
-      if (!cancelled && !fallbackAttemptedRef.current) setSrc(large)
+      if (cancelled) return
+      largeLoadedRef.current = true
+      if (fallbackStateRef.current === 'none' || fallbackStateRef.current === 'failed') {
+        setSrc(large)
+      }
     }
     image.src = large
     return () => {
@@ -548,13 +553,28 @@ function DetailSingleImage({
       src={src}
       alt={alt}
       className="max-h-full max-w-full rounded-lg object-contain"
-      onLoad={(event) => onMeasured(event.currentTarget)}
+      onLoad={(event) => {
+        if (fallbackStateRef.current === 'trying') {
+          fallbackStateRef.current = 'loaded'
+        }
+        onMeasured(event.currentTarget)
+      }}
       onError={(event) => {
-        if (fallbackAttemptedRef.current) return
-        const original = inspirationCoverOriginalUrl(url, event.currentTarget)
-        if (!original) return
-        fallbackAttemptedRef.current = true
-        setSrc(original)
+        if (fallbackStateRef.current === 'none') {
+          const original = inspirationCoverOriginalUrl(url, event.currentTarget)
+          if (original) {
+            fallbackStateRef.current = 'trying'
+            setSrc(original)
+            return
+          }
+          fallbackStateRef.current = 'failed'
+          if (largeLoadedRef.current && src !== large) setSrc(large)
+          return
+        }
+        if (fallbackStateRef.current === 'trying') {
+          fallbackStateRef.current = 'failed'
+          if (largeLoadedRef.current && src !== large) setSrc(large)
+        }
       }}
     />
   )

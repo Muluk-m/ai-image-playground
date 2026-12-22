@@ -160,10 +160,9 @@ function boundedContext(
  * 都没有才取最近一次失败的 BFF 请求作兜底。
  */
 function reportTraceId(error: unknown, context?: Record<string, unknown>): string | undefined {
-  // 队列卡顿/取图失败优先用本次响应头里的链路；轮询超时没收到响应头时不要借用其他并发任务的链路。
+  // 队列轮询与取图卡顿只关联本次请求自身携带的链路；未收到响应头时留空，不借用其他并发任务最近失败的全局链路。
   if (context?.operation === 'queue.stall') {
-    if (isTraceId(context.traceId)) return context.traceId
-    if (context.pollRequestId) return undefined
+    return isTraceId(context.traceId) ? context.traceId : undefined
   }
   const seen = new Set<unknown>()
   let current = error

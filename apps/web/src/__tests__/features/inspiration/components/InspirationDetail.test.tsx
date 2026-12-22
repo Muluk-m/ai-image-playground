@@ -100,12 +100,50 @@ it('卡片回退原图后打开单图详情：变换图失败时同样自动回�
   })
   expect(detailImg().src).toBe(legacyPng)
 
-  // 即使预加载回调晚到或原图再次触发 error，也不会切回变换地址或重复循环。
+  // 原图已成功显示后，即使预加载回调晚到也不会覆盖原图。
   act(() => {
+    detailImg().dispatchEvent(new Event('load'))
     preloads[0]?.onload?.()
+  })
+  expect(detailImg().src).toBe(legacyPng)
+})
+
+it('单图详情 480px 瞬时失败且原图回退也失败时，允许采用已预加载成功的 1400px 大图', async () => {
+  const preloads: Array<{ onload: (() => void) | null; src: string }> = []
+  const OriginalImage = globalThis.Image
+  vi.spyOn(globalThis, 'Image').mockImplementation(function MockImage() {
+    const mock = { onload: null as (() => void) | null, src: '' }
+    preloads.push(mock)
+    return mock as unknown as HTMLImageElement
+  } as unknown as typeof OriginalImage)
+
+  useInspirationStore.setState({ items: [singleItem], detailItemId: singleItem.id })
+  await act(async () => root.render(<InspirationDetail />))
+
+  const detailImg = () =>
+    document.body.querySelector('[data-testid="inspiration-detail"] img') as HTMLImageElement
+  expect(detailImg().src).toBe(legacy480)
+
+  // 480px 失败切入原图回退期间 1400px 预加载成功，随后原图也失败 → 自动落到可用的 1400px 大图且不循环。
+  act(() => {
     detailImg().dispatchEvent(new Event('error'))
   })
   expect(detailImg().src).toBe(legacyPng)
+
+  act(() => {
+    preloads[0]?.onload?.()
+  })
+  expect(detailImg().src).toBe(legacyPng)
+
+  act(() => {
+    detailImg().dispatchEvent(new Event('error'))
+  })
+  expect(detailImg().src).toBe(legacy1400)
+
+  act(() => {
+    detailImg().dispatchEvent(new Event('error'))
+  })
+  expect(detailImg().src).toBe(legacy1400)
 })
 
 it('双栏参考图对比详情默认走 1400px JPEG 变换，失败后各自回退一次原图', async () => {

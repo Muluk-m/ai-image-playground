@@ -1151,11 +1151,18 @@ export async function fetchImageDataUrl(
         if (error instanceof RequestTimeoutError) failureKind = 'timeout'
         else if (oversized) failureKind = 'oversize'
         else if (httpStatus !== undefined && httpStatus >= 400) failureKind = 'http'
+        const ownTraceId =
+          responseTraceId ??
+          (error !== null &&
+          typeof error === 'object' &&
+          typeof Reflect.get(error, 'traceId') === 'string'
+            ? (Reflect.get(error, 'traceId') as string)
+            : undefined)
         reportQueueStall('image-exhausted', requestId, {
           attempt,
           index,
           ...(httpStatus !== undefined ? { httpStatus } : {}),
-          ...(responseTraceId ? { traceId: responseTraceId } : {}),
+          ...(ownTraceId ? { traceId: ownTraceId } : {}),
           failureKind,
           errorName: error instanceof RequestTimeoutError ? 'TimeoutError' : errorNameOf(error),
         })
