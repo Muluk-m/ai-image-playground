@@ -15,7 +15,12 @@ import {
   inspirationShareUrl,
   writeInspirationHash,
 } from '../lib/hashRoute'
-import { aspectText, inspirationImageUrl, rememberRatio } from '../lib/imageRatio'
+import {
+  aspectText,
+  inspirationCoverOriginalUrl,
+  inspirationImageUrl,
+  rememberRatio,
+} from '../lib/imageRatio'
 import { inspirationTitle } from '../lib/labels'
 import { plainPrompt, promptHasArguments, promptSegments } from '../lib/promptArgs'
 import { visibleInspirationItems } from '../lib/visibleItems'
@@ -302,21 +307,21 @@ export default function InspirationDetail() {
           {reference ? (
             <div className="grid h-full w-full grid-cols-2 gap-2">
               <figure className="relative flex min-h-0 items-center justify-center">
-                <img
-                  src={reference.url}
+                <DetailComparisonImage
+                  key={`${item.id}:before:${reference.url}`}
+                  url={reference.url}
                   alt={t('card.beforeAlt', { title: inspirationTitle(item) })}
-                  className="max-h-full max-w-full rounded-lg object-contain"
                 />
                 <Badge tone="overlay" className="absolute bottom-2 left-2">
                   {t('card.before')}
                 </Badge>
               </figure>
               <figure className="relative flex min-h-0 items-center justify-center">
-                <img
-                  src={outputUrl}
+                <DetailComparisonImage
+                  key={`${item.id}:after:${outputUrl}`}
+                  url={outputUrl}
                   alt={t('card.afterAlt', { title: inspirationTitle(item) })}
-                  className="max-h-full max-w-full rounded-lg object-contain"
-                  onLoad={(event) => remember(event.currentTarget)}
+                  onMeasured={remember}
                 />
                 <Badge tone="overlay" className="absolute bottom-2 left-2">
                   {t('card.after')}
@@ -526,5 +531,32 @@ export default function InspirationDetail() {
         </div>
       </div>
     </Overlay>
+  )
+}
+
+function DetailComparisonImage({
+  url,
+  alt,
+  onMeasured,
+}: {
+  url: string
+  alt: string
+  onMeasured?: (image: HTMLImageElement) => void
+}) {
+  const previewSrc = inspirationImageUrl(url, 1400)
+  const [src, setSrc] = useState(previewSrc)
+  const fallbackAttempted = src !== previewSrc
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="max-h-full max-w-full rounded-lg object-contain"
+      onLoad={onMeasured ? (event) => onMeasured(event.currentTarget) : undefined}
+      onError={(event) => {
+        if (fallbackAttempted) return
+        const original = inspirationCoverOriginalUrl(url, event.currentTarget)
+        if (original) setSrc(original)
+      }}
+    />
   )
 }

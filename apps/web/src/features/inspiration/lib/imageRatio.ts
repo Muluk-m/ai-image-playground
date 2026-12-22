@@ -135,25 +135,34 @@ export function aspectText(item: InspirationItem): string | null {
   return aspectLabel(size.width, size.height)
 }
 
-const CMS_R2_HOST = 'cms-r2.deepclick.com'
-const CMS_R2_TRANSFORM = /^\/cdn-cgi\/image\/[^/]+\/(.*)$/
+const CLOUDFLARE_IMAGE_HOSTS = new Set([
+  'cms-r2.deepclick.com',
+  'muvloom-inspiration-assets.deepclick.com',
+])
+const CLOUDFLARE_IMAGE_TRANSFORM = /^\/cdn-cgi\/image\/[^/]+\/(.*)$/
 
-/** cms-r2 走已验证的 /cdn-cgi/image 强制 JPEG，避免 format=auto 按 Accept 返回 AVIF/WebP。其他域名保持原地址。 */
+function unwrapCloudflareImagePath(pathname: string): string | null {
+  const matched = CLOUDFLARE_IMAGE_TRANSFORM.exec(pathname)
+  const path = (matched?.[1] ?? pathname).replace(/^\/+/, '')
+  if (!path || path.includes('://') || path.split('/').includes('..')) return null
+  return path
+}
+
+/** 已验证支持 /cdn-cgi/image 的素材域名强制输出 JPEG，避免原图过大或 format=auto 按 Accept 返回 AVIF/WebP。其他域名保持原地址。 */
 export function inspirationImageUrl(url: string, width: number): string {
   if (!Number.isFinite(width) || width <= 0) return url
   try {
     const parsed = new URL(url)
-    if (parsed.hostname !== CMS_R2_HOST) return url
-    const matched = CMS_R2_TRANSFORM.exec(parsed.pathname)
-    const path = (matched?.[1] ?? parsed.pathname).replace(/^\/+/, '')
-    if (!path || path.includes('://') || path.split('/').includes('..')) return url
-    return `https://${CMS_R2_HOST}/cdn-cgi/image/width=${Math.round(width)},quality=85,format=jpeg/${path}`
+    if (!CLOUDFLARE_IMAGE_HOSTS.has(parsed.hostname)) return url
+    const path = unwrapCloudflareImagePath(parsed.pathname)
+    if (!path) return url
+    return `https://${parsed.hostname}/cdn-cgi/image/width=${Math.round(width)},quality=85,format=jpeg/${path}`
   } catch {
     return url
   }
 }
 
-/** 封面失败时直接访问素材地址，不再走 CMS 缩略图变换。 */
+/** 封面失败时直接访问素材地址，不再走 Cloudflare 缩略图变换。 */
 export function inspirationCoverOriginalUrl(
   url: string,
   thumbnail: HTMLImageElement,
@@ -162,9 +171,14 @@ export function inspirationCoverOriginalUrl(
     const parsed = new URL(url, thumbnail.baseURI)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
     if (parsed.username || parsed.password) return undefined
-    const path =
-      parsed.hostname === CMS_R2_HOST ? CMS_R2_TRANSFORM.exec(parsed.pathname)?.[1] : undefined
-    if (path) parsed.pathname = `/${path}`
+    if (
+      CLOUDFLARE_IMAGE_HOSTS.has(parsed.hostname) &&
+      CLOUDFLARE_IMAGE_TRANSFORM.test(parsed.pathname)
+    ) {
+      const path = unwrapCloudflareImagePath(parsed.pathname)
+      if (!path) return undefined
+      parsed.pathname = `/${path}`
+    }
     // 与浏览器解析后的地址比较。片段不参与请求，签名等查询参数则必须保留。
     if (parsed.href.split('#', 1)[0] === thumbnail.src.split('#', 1)[0]) return undefined
     return parsed.href
