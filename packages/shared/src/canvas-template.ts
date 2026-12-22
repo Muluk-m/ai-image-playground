@@ -88,7 +88,7 @@ function assertNoEmbeddedImage(value: string, code: string): void {
 }
 
 function stripEmbeddedImage(value: string): string {
-  return value.replaceAll('data:image/', '')
+  return value.replace(/data:image\//g, '')
 }
 
 function slotFieldAllowedForNodeType(
