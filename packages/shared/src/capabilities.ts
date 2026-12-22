@@ -34,8 +34,13 @@ export const CAPABILITIES = {
   'operator:console': { defaultValue: false, clientExposed: false },
   'quota:daily': { defaultValue: false, clientExposed: true },
   /**
-   * 生成记录与孤儿媒体的回收真正动手删除（#440）。关着时回收任务照常扫描，但只记日志统计
-   * 「会删多少」（dry-run），不删任何记录或对象；保留天数见 `sync:generation-retention-days`。
+   * 真正删除用户已删除超过一天的作品，以及没有任何引用的媒体（#440）。关着时回收任务照常扫描，
+   * 但只记日志统计「会删多少」（dry-run），不删任何记录或对象。
+   */
+  'sync:media-cleanup': { defaultValue: false, clientExposed: false },
+  /**
+   * 真正删除超过保留期、用户没删的作品；要求 `sync:media-cleanup` 也开着，关着时只统计。
+   * 保留天数见 `sync:generation-retention-days`。
    */
   'sync:media-retention': { defaultValue: false, clientExposed: false },
 } as const satisfies Record<`${string}:${string}`, CapabilityDefinition>
@@ -151,7 +156,7 @@ export const QUOTAS = {
   'sync:project-document-bytes': { defaultValue: PROJECT_DOCUMENT_MAX_BYTES },
   'sync:project-elements': { defaultValue: PROJECT_ELEMENT_MAX_COUNT },
   'sync:project-recycle-days': { defaultValue: 30 },
-  /** 生成记录（作品）保留天数；被素材、画布、对话引用的图片不受影响。0 表示回收任务完全停掉。 */
+  /** 生成记录（作品）保留天数；被素材、画布、对话引用的图片不受影响。0 表示不按时间删除。 */
   'sync:generation-retention-days': { defaultValue: 30 },
   'sync:user-projects': { defaultValue: 1000 },
 } as const satisfies Record<`${string}:${string}`, QuotaDefinition>
@@ -328,17 +333,24 @@ const OPERATOR_METADATA: Readonly<Record<string, Partial<OperatorRegistryEntry>>
     description: '已删除项目在回收站保留的天数',
     unit: 'days',
   },
-  'sync:media-retention': {
-    name: '媒体回收删除',
+  'sync:media-cleanup': {
+    name: '已删作品清理',
     description:
-      '开启后真正删除超期生成记录、已删作品与孤儿媒体并释放容量；关闭时只统计不删（dry-run）',
+      '开启后真正删除用户已删除超过一天的作品和无人引用的媒体，并释放容量；关闭时只统计不删',
     group: 'sync',
     risk: 'high',
     dependencies: ['accounts:sync'],
   },
+  'sync:media-retention': {
+    name: '作品到期删除',
+    description: '开启后真正删除超过保留期的作品；关闭时只统计不删',
+    group: 'sync',
+    risk: 'high',
+    dependencies: ['accounts:sync', 'sync:media-cleanup'],
+  },
   'sync:generation-retention-days': {
     name: '生成记录保留',
-    description: '生成记录保留的天数，素材、画布、对话里用到的图片永久保留；0 表示停用回收',
+    description: '生成记录保留的天数，素材、画布、对话里用到的图片永久保留；0 表示不按时间删除',
     group: 'sync',
     unit: 'days',
     min: 0,

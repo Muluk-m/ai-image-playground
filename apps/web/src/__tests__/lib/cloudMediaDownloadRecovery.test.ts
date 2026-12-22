@@ -5,7 +5,7 @@ import { resolveMediaSource } from '../../lib/cloudMedia'
 
 vi.mock('../../lib/db', () => ({
   getCachedMedia: async () => undefined,
-  pruneCachedMedia: async () => {},
+  pruneCachedMedia: async () => 0,
   putCachedMedia: async () => {},
 }))
 vi.mock('../../lib/authClient', () => ({

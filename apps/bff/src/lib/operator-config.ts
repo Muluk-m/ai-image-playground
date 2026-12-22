@@ -403,8 +403,10 @@ export function mediaLimits(config: ResolvedOperatorConfig): MediaLimits | undef
  */
 export function generationRetentionDays(config: ResolvedOperatorConfig): number | undefined {
   const days = config.quotas['sync:generation-retention-days']
-  if (!config.capabilities['accounts:sync'] || !config.capabilities['sync:media-retention'])
-    return undefined
+  const enabled = (['accounts:sync', 'sync:media-cleanup', 'sync:media-retention'] as const).every(
+    (key) => config.capabilities[key],
+  )
+  if (!enabled) return undefined
   return days > 0 ? days : undefined
 }
 

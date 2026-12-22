@@ -7,15 +7,25 @@ import { subscribeImageThumbnail } from '../store'
  * 后台生成，好了再经订阅推回来；平台图没有这一步，拿到临时 URL 就结束。
  */
 export function useImagePreview(ref: string | undefined): ImagePreview | null {
+  return useImagePreviewState(ref).preview
+}
+
+/** 同上，另给 `loading`：还在取时画骨架，取不到才画占位图标。 */
+export function useImagePreviewState(ref: string | undefined): {
+  preview: ImagePreview | null
+  loading: boolean
+} {
   const [preview, setPreview] = useState<ImagePreview | null>(null)
+  const [settledRef, setSettledRef] = useState<string>()
 
   useEffect(() => {
     setPreview(null)
+    setSettledRef(undefined)
     if (!ref) return
 
-    let cancelled = false
+    const controller = new AbortController()
     const apply = (next: ImagePreview) => {
-      if (!cancelled) setPreview(next)
+      if (!controller.signal.aborted) setPreview(next)
     }
     const unsubscribe = isMediaRef(ref)
       ? undefined
@@ -24,15 +34,17 @@ export function useImagePreview(ref: string | undefined): ImagePreview | null {
         )
     // loadImagePreview 自己吞掉失败：读不到就保持 null，让调用方渲染占位图，
     // 绝不能把空 src 交给 <img>。
-    void loadImagePreview(ref).then((next) => {
+    void loadImagePreview(ref, controller.signal).then((next) => {
+      if (controller.signal.aborted) return
       if (next) apply(next)
+      setSettledRef(ref)
     })
 
     return () => {
-      cancelled = true
+      controller.abort()
       unsubscribe?.()
     }
   }, [ref])
 
-  return preview
+  return { preview, loading: Boolean(ref) && !preview && settledRef !== ref }
 }

@@ -141,7 +141,8 @@
       "billing:credits": true,
       "generation:video": true,
       "operator:console": true,
-      "quota:daily": false
+      "quota:daily": false,
+      "sync:media-cleanup": true
     },
     "quotas": {
       "agent:analysis-concurrency": 1,
