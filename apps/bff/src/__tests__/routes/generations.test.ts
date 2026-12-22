@@ -452,7 +452,13 @@ it('历史按有界页遍历，页面之间新提交不会造成重复或漏掉�
   const first = await (await request('/api/generations?limit=2', deviceB)).json()
   expect(first.items).toHaveLength(2)
   // 总数只在第一页给：资产页的计数照它显示，不用把整段历史拉下来数。
-  expect(first.totals).toEqual({ all: 5, studio: 5, agent: 0, canvas: 0 })
+  expect(first.totals).toEqual({
+    all: 5,
+    studio: 5,
+    agent: 0,
+    canvas: 0,
+    video: { all: 0, studio: 0, agent: 0, canvas: 0 },
+  })
   await request('/v1/queue/openai-compat/gpt-image-2/submit', deviceA, {
     ...input,
     client_request_id: 'pagination-new-command',
