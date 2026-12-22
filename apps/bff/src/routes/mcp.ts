@@ -6,6 +6,7 @@ import type { CliScope } from '../lib/cli/auth'
 import { cliBoundary } from '../lib/cli/boundary'
 import { availableImageModels } from '../lib/cli/images'
 import { availableVideoModels } from '../lib/cli/videos'
+import { log } from '../lib/logger'
 import { handleMcpJsonRpc } from '../lib/mcp/handler'
 import { listRecentProjects } from '../lib/projects'
 import { loadSkillSopBundle } from '../modules/agent'
@@ -116,18 +117,27 @@ export const mcpRoutes = new Elysia().use(cliBoundary()).post(
       }
       return response
     } catch (error) {
+      const requestId =
+        !Array.isArray(body) &&
+        body &&
+        typeof body === 'object' &&
+        (typeof (body as { id?: unknown }).id === 'string' ||
+          typeof (body as { id?: unknown }).id === 'number')
+          ? (body as { id: string | number }).id
+          : null
       if (error instanceof CanvasSyncError) {
         return {
           jsonrpc: '2.0',
-          id:
-            typeof (body as { id?: unknown }).id === 'string' ||
-            typeof (body as { id?: unknown }).id === 'number'
-              ? (body as { id: string | number }).id
-              : null,
+          id: requestId,
           error: { code: -32004, message: error.message },
         }
       }
-      throw error
+      log.error({ err: error, userId: cli.user.id }, 'MCP request execution failed')
+      return {
+        jsonrpc: '2.0',
+        id: requestId,
+        error: { code: -32603, message: 'Internal error' },
+      }
     }
   },
   { parse: 'none' },

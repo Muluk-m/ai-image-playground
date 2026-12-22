@@ -180,39 +180,106 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+function requireMcpScope(deps: McpRuntimeDeps, scope: CliScope): string | null {
+  return deps.scopes.has(scope) ? null : `missing_scope:${scope}`
+}
+
 function parseProjectId(args: Record<string, unknown>): string | null {
   const raw = args.projectId
   return typeof raw === 'string' && UUID_RE.test(raw) ? raw : null
 }
 
-function parseStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+function parseOptionalStringArray(
+  value: unknown,
+): { readonly ok: true; readonly value: string[] | undefined } | { readonly ok: false } {
+  if (value === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(value)) return { ok: false }
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim()) return { ok: false }
+    out.push(item)
+  }
+  return { ok: true, value: out }
 }
 
-function requireMcpScope(deps: McpRuntimeDeps, scope: CliScope): string | null {
-  return deps.scopes.has(scope) ? null : `missing_scope:${scope}`
+function parseOptionalSlotValues(
+  value: unknown,
+):
+  | { readonly ok: true; readonly value: Record<string, string> | undefined }
+  | { readonly ok: false } {
+  if (value === undefined) return { ok: true, value: undefined }
+  if (!isRecord(value)) return { ok: false }
+  const out: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string') return { ok: false }
+    out[key] = item
+  }
+  return { ok: true, value: out }
 }
+
+function parseOptionalOffset(
+  value: unknown,
+):
+  | { readonly ok: true; readonly value: { readonly x: number; readonly y: number } | undefined }
+  | { readonly ok: false } {
+  if (value === undefined) return { ok: true, value: undefined }
+  if (
+    !isRecord(value) ||
+    typeof value.x !== 'number' ||
+    !Number.isFinite(value.x) ||
+    typeof value.y !== 'number' ||
+    !Number.isFinite(value.y)
+  )
+    return { ok: false }
+  return { ok: true, value: { x: value.x, y: value.y } }
+}
+
+const MCP_MAX_BATCH_SIZE = 20
 
 /**
- * 处理单条 Streamable HTTP MCP JSON-RPC 2.0 请求。
- * 通知类请求（如 `notifications/initialized`）返回 `null`，由路由回 `202 Accepted`。
+ * 处理单条或批量（JSON-RPC 2.0 数组）Streamable HTTP MCP 请求。
+ * 仅含通知时返回 `null`，由路由回 `202 Accepted`。
  */
 export async function handleMcpJsonRpc(
+  raw: unknown,
+  deps: McpRuntimeDeps,
+): Promise<JsonRpcResponse | JsonRpcResponse[] | null> {
+  if (Array.isArray(raw)) {
+    if (raw.length === 0 || raw.length > MCP_MAX_BATCH_SIZE) {
+      return err(null, -32600, 'Invalid JSON-RPC batch size')
+    }
+    const responses: JsonRpcResponse[] = []
+    for (const item of raw) {
+      const res = await handleSingleMcpRequest(item, deps)
+      if (res !== null) responses.push(res)
+    }
+    return responses.length > 0 ? responses : null
+  }
+  return handleSingleMcpRequest(raw, deps)
+}
+
+async function handleSingleMcpRequest(
   raw: unknown,
   deps: McpRuntimeDeps,
 ): Promise<JsonRpcResponse | null> {
   if (!isRecord(raw) || raw.jsonrpc !== '2.0' || typeof raw.method !== 'string') {
     return err(null, -32600, 'Invalid JSON-RPC 2.0 request')
   }
-  const hasId = 'id' in raw && raw.id !== undefined
-  const id =
-    typeof raw.id === 'string' || typeof raw.id === 'number' || raw.id === null ? raw.id : null
+  const hasId = Object.prototype.hasOwnProperty.call(raw, 'id') && raw.id !== undefined
+  if (hasId && typeof raw.id !== 'string' && typeof raw.id !== 'number' && raw.id !== null) {
+    return err(null, -32600, 'Invalid JSON-RPC request id')
+  }
+  const id = hasId ? (raw.id as string | number | null) : null
   const method = raw.method
   const params = isRecord(raw.params) ? raw.params : {}
 
-  if (method === 'notifications/initialized' || (!hasId && method.startsWith('notifications/'))) {
+  // JSON-RPC 2.0：无 id 字段一律视为通知，不返回 JSON-RPC 响应，也不触发任何工具写操作。
+  if (!hasId) {
     return null
+  }
+
+  if (method === 'notifications/initialized') {
+    return err(id, -32600, 'notifications/initialized must be sent as a notification without id')
   }
 
   if (method === 'initialize') {
@@ -319,11 +386,13 @@ export async function handleMcpJsonRpc(
         if (scopeErr) return err(id, -32003, scopeErr)
         const projectId = parseProjectId(args)
         if (!projectId) return err(id, -32602, 'projectId must be a valid UUID')
-        const nodeIds = parseStringArray(args.nodeIds)
+        const parsedNodeIds = parseOptionalStringArray(args.nodeIds)
+        if (!parsedNodeIds.ok)
+          return err(id, -32602, 'nodeIds must be an array of non-empty strings')
         const doc = await deps.readCanvasDoc(projectId)
         try {
           const snapshot = readCanvasDocument(doc)
-          const issues = validateCanvasWiring(snapshot, nodeIds)
+          const issues = validateCanvasWiring(snapshot, parsedNodeIds.value)
           return ok(
             id,
             toolResult({
@@ -356,20 +425,22 @@ export async function handleMcpJsonRpc(
             'projectId (UUID), templateId (1-64 chars), and name (1-120 chars) are required',
           )
         }
-        const nodeIds = parseStringArray(args.nodeIds)
+        const parsedNodeIds = parseOptionalStringArray(args.nodeIds)
+        if (!parsedNodeIds.ok)
+          return err(id, -32602, 'nodeIds must be an array of non-empty strings')
         const doc = await deps.readCanvasDoc(projectId)
         try {
           const pkg = exportSanitizedCanvasTemplate(doc, {
             id: templateId,
             name: templateName,
-            ...(nodeIds ? { nodeIds } : {}),
+            ...(parsedNodeIds.value ? { nodeIds: parsedNodeIds.value } : {}),
           })
           return ok(id, toolResult(pkg))
         } catch (error) {
-          return ok(
-            id,
-            toolResult({ error: error instanceof Error ? error.message : 'export_failed' }, true),
-          )
+          if (error instanceof Error && KNOWN_TEMPLATE_ERRORS.has(error.message)) {
+            return ok(id, toolResult({ error: error.message }, true))
+          }
+          throw error
         } finally {
           doc.destroy()
         }
@@ -381,6 +452,14 @@ export async function handleMcpJsonRpc(
         const projectId = parseProjectId(args)
         if (!projectId || !isRecord(args.template)) {
           return err(id, -32602, 'projectId and template object are required')
+        }
+        const parsedSlotValues = parseOptionalSlotValues(args.slotValues)
+        if (!parsedSlotValues.ok) {
+          return err(id, -32602, 'slotValues must be an object with string values')
+        }
+        const parsedOffset = parseOptionalOffset(args.offset)
+        if (!parsedOffset.ok) {
+          return err(id, -32602, 'offset must be an object with finite numeric x and y')
         }
         let parsedTemplate: CanvasTemplatePackage
         try {
@@ -394,17 +473,8 @@ export async function handleMcpJsonRpc(
             ),
           )
         }
-        const slotValues = isRecord(args.slotValues)
-          ? (Object.fromEntries(
-              Object.entries(args.slotValues).filter(([, v]) => typeof v === 'string'),
-            ) as Record<string, string>)
-          : undefined
-        const offset =
-          isRecord(args.offset) &&
-          typeof args.offset.x === 'number' &&
-          typeof args.offset.y === 'number'
-            ? { x: args.offset.x, y: args.offset.y }
-            : undefined
+        const slotValues = parsedSlotValues.value
+        const offset = parsedOffset.value
 
         let created: {
           readonly nodeIds: readonly string[]

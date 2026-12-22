@@ -84,7 +84,7 @@ describe('MCP JSON-RPC handler', () => {
     const { deps } = createDeps()
 
     const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, deps)
-    expect(init?.result).toMatchObject({
+    expect(Array.isArray(init) ? null : init?.result).toMatchObject({
       protocolVersion: MCP_PROTOCOL_VERSION,
       serverInfo: { name: 'muvloom-mcp', version: '0.4.0-test' },
     })
@@ -96,16 +96,24 @@ describe('MCP JSON-RPC handler', () => {
     expect(notif).toBeNull()
 
     const ping = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, deps)
-    expect(ping?.result).toEqual({})
+    expect(Array.isArray(ping) ? null : ping?.result).toEqual({})
 
     const tools = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, deps)
-    expect((tools?.result as { tools: unknown[] }).tools.length).toBe(6)
+    expect(
+      ((Array.isArray(tools) ? null : tools?.result) as { tools: unknown[] }).tools.length,
+    ).toBe(6)
 
     const resources = await handleMcpJsonRpc(
       { jsonrpc: '2.0', id: 4, method: 'resources/list' },
       deps,
     )
-    expect((resources?.result as { resources: Array<Record<string, unknown>> }).resources).toEqual([
+    expect(
+      (
+        (Array.isArray(resources) ? null : resources?.result) as {
+          resources: Array<Record<string, unknown>>
+        }
+      ).resources,
+    ).toEqual([
       {
         uri: 'muvloom://skills/storyboard-director',
         name: '分镜导演',
@@ -123,9 +131,19 @@ describe('MCP JSON-RPC handler', () => {
       },
       deps,
     )
-    expect((readRes?.result as { contents: Array<{ text: string }> }).contents[0]?.text).toBe(
-      '# 分镜导演 SOP',
+    expect(
+      ((Array.isArray(readRes) ? null : readRes?.result) as { contents: Array<{ text: string }> })
+        .contents[0]?.text,
+    ).toBe('# 分镜导演 SOP')
+
+    const batch = await handleMcpJsonRpc(
+      [
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 'b1', method: 'ping' },
+      ],
+      deps,
     )
+    expect(batch).toEqual([{ jsonrpc: '2.0', id: 'b1', result: {} }])
   })
 
   it('audits wiring, exports sanitized template, and atomically instantiates template into canvas', async () => {
@@ -141,7 +159,8 @@ describe('MCP JSON-RPC handler', () => {
       deps,
     )
     const auditPayload = JSON.parse(
-      (audit?.result as { content: Array<{ text: string }> }).content[0]!.text,
+      ((Array.isArray(audit) ? null : audit?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
     )
     expect(auditPayload.ok).toBe(false)
     expect(auditPayload.issues).toEqual([
@@ -161,7 +180,8 @@ describe('MCP JSON-RPC handler', () => {
       deps,
     )
     const templatePkg = JSON.parse(
-      (exported?.result as { content: Array<{ text: string }> }).content[0]!.text,
+      ((Array.isArray(exported) ? null : exported?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
     )
     expect(templatePkg.nodes).toHaveLength(2)
 
@@ -182,7 +202,8 @@ describe('MCP JSON-RPC handler', () => {
       deps,
     )
     const instPayload = JSON.parse(
-      (inst?.result as { content: Array<{ text: string }> }).content[0]!.text,
+      ((Array.isArray(inst) ? null : inst?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
     )
     expect(instPayload.saved).toBe(true)
     expect(instPayload.nodeIds).toHaveLength(2)
@@ -204,10 +225,41 @@ describe('MCP JSON-RPC handler', () => {
       },
       deps,
     )
-    expect(forbidden?.error).toEqual({ code: -32003, message: 'missing_scope:images:write' })
+    expect(Array.isArray(forbidden) ? null : forbidden?.error).toEqual({
+      code: -32003,
+      message: 'missing_scope:images:write',
+    })
 
     const invalid = await handleMcpJsonRpc({ method: 'ping' }, deps)
-    expect(invalid?.error?.code).toBe(-32600)
+    expect(Array.isArray(invalid) ? null : invalid?.error?.code).toBe(-32600)
+
+    const badNodeIds = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 22,
+        method: 'tools/call',
+        params: {
+          name: 'audit_canvas_wiring',
+          arguments: { projectId: PROJECT_ID, nodeIds: 'n1' },
+        },
+      },
+      deps,
+    )
+    expect(Array.isArray(badNodeIds) ? null : badNodeIds?.error?.code).toBe(-32602)
+
+    const badOffset = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 23,
+        method: 'tools/call',
+        params: {
+          name: 'instantiate_canvas_template',
+          arguments: { projectId: PROJECT_ID, template: {}, offset: { x: 100 } },
+        },
+      },
+      createDeps(['images:read', 'images:write']).deps,
+    )
+    expect(Array.isArray(badOffset) ? null : badOffset?.error?.code).toBe(-32602)
 
     const unknownTool = await handleMcpJsonRpc(
       {
@@ -218,6 +270,6 @@ describe('MCP JSON-RPC handler', () => {
       },
       deps,
     )
-    expect(unknownTool?.error?.code).toBe(-32601)
+    expect(Array.isArray(unknownTool) ? null : unknownTool?.error?.code).toBe(-32601)
   })
 })
