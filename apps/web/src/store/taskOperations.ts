@@ -809,16 +809,12 @@ export async function removeMatchingWorks(
     return false
   }
 
-  // 范围删除已经在服务端做完。再按 loadedIds 打 `/api/generations/delete` 会重复请求，
-  // 网络抖动时还会误报「删除失败」。这里只清本机：页面上的那些，加上此刻缓存里仍符合范围的。
+  // 范围删除已经在服务端做完。只把缓存里确认落在同一范围内的记录当作已删；
+  // loadedIds 里比 until 更新、或还没进平台列表的本机任务，仍按 id 走远端删除。
   const { tasks, platformGenerations } = useStore.getState()
   const alreadyDeletedRemotely = new Set(
     platformGenerations.filter((row) => matchesDeleteScope(row.record, scope)).map((row) => row.id),
   )
-  for (const id of loadedIds) {
-    const task = tasks.find((one) => one.id === id)
-    alreadyDeletedRemotely.add(task?.bffRequestId ?? id)
-  }
   const localCovered = tasks
     .filter(
       (task) =>
