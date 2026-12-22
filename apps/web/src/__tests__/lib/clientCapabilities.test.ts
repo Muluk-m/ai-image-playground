@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   bootstrapClientCapabilities,
   getClientCapabilityManifest,
-  getGenerationRetentionDays,
+  getGenerationRetention,
   isClientCapabilityEnabled,
   supportsCanvasPendingMedia,
 } from '../../lib/clientCapabilities'
@@ -28,19 +28,20 @@ describe('client capability bootstrap', () => {
         'fetch',
         vi.fn(async () => Response.json({ ...allCapabilitiesOff(), ...body })),
       )
-    serve({ 'accounts:sync': true, generationRetentionDays: 30 })
+    serve({ 'accounts:sync': true, generationRetentionDays: 30, generationRetentionStartsAt: 9 })
     await bootstrapClientCapabilities(true, 'https://bff.example.com')
-    expect(getGenerationRetentionDays()).toBe(30)
+    expect(getGenerationRetention()).toEqual({ days: 30, startsAt: 9 })
 
     for (const body of [
-      { 'accounts:sync': false, generationRetentionDays: 30 },
-      { 'accounts:sync': true, generationRetentionDays: 0 },
-      { 'accounts:sync': true, generationRetentionDays: '30' },
+      { 'accounts:sync': false, generationRetentionDays: 30, generationRetentionStartsAt: 9 },
+      { 'accounts:sync': true, generationRetentionDays: 0, generationRetentionStartsAt: 9 },
+      { 'accounts:sync': true, generationRetentionDays: '30', generationRetentionStartsAt: 9 },
+      { 'accounts:sync': true, generationRetentionDays: 30 },
       { 'accounts:sync': true },
     ]) {
       serve(body)
       await bootstrapClientCapabilities(true, 'https://bff.example.com')
-      expect(getGenerationRetentionDays()).toBeUndefined()
+      expect(getGenerationRetention()).toBeUndefined()
     }
   })
 

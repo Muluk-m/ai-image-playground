@@ -210,6 +210,8 @@
     "empty": "No works yet",
     "noMatch": "No matching works",
     "retry": "Reload",
-    "select": "Select"
+    "select": "Select",
+    "retention": "Images are deleted after {{days}} days unless you favorite them",
+    "retentionFrom": "From {{date}}, images are deleted after {{days}} days unless you favorite them"
   }
 }

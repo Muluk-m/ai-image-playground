@@ -28,7 +28,7 @@ import { useImagePreviewState } from '../../../hooks/useImagePreview'
 import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
-import { isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
+import { getGenerationRetention, isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
@@ -43,7 +43,7 @@ import {
   workSource,
   worksCounts,
 } from '../../../lib/works'
-import { removeMatchingWorks, reuseConfig, useStore } from '../../../store'
+import { removeMatchingWorks, reuseConfig, setTasksFavorite, useStore } from '../../../store'
 import type { TaskRecord } from '../../../types'
 import { columnsForWidth, MASONRY_GAP, MASONRY_GAP_COMPACT } from '../../inspiration/lib/masonry'
 import { openWorkProject } from '../lib/openWorkProject'
@@ -87,7 +87,7 @@ function matchesSearch(task: TaskRecord, query: string): boolean {
  * 离底部 240px 就读下一页；卡片按窗口虚拟化，只挂视口附近的。
  */
 export default function WorksTab({ search }: { search: string }) {
-  const { t } = useTranslation('library')
+  const { t, i18n } = useTranslation('library')
   const userId = useAuth().user?.id
   const synced = Boolean(userId) && isClientCapabilityEnabled('accounts:sync')
   const cloud = useCloudGenerations(synced)
@@ -153,6 +153,19 @@ export default function WorksTab({ search }: { search: string }) {
       },
     }
   }, [synced, hasMore, query, counts, filter, mediaFilter, rows, visible, reload])
+  // 到期会真的删图，用户得事先知道，也得知道怎么留住。
+  const retention = synced ? getGenerationRetention() : undefined
+  const retentionNotice =
+    retention &&
+    (retention.startsAt > Date.now()
+      ? t('works.retentionFrom', {
+          days: retention.days,
+          date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
+            dateStyle: 'long',
+            timeZone: 'Asia/Shanghai',
+          }).format(retention.startsAt),
+        })
+      : t('works.retention', { days: retention.days }))
   const exitSelecting = useCallback(() => setSelecting(false), [])
 
   // 离开作品页签时清掉选中，免得回到创作页还挂着这里的批量操作条。
@@ -198,6 +211,7 @@ export default function WorksTab({ search }: { search: string }) {
           )}
         </div>
       </div>
+      {retentionNotice && <p className="mb-4 text-sm text-muted-foreground">{retentionNotice}</p>}
       {loading ? (
         <WorksSkeleton />
       ) : visible.length > 0 ? (
@@ -544,6 +558,18 @@ const WorkTile = memo(function WorkTile({
       )}
       {task.status === 'done' && !selecting && (
         <div className="absolute inset-x-0 bottom-0 flex justify-end gap-1 bg-gradient-to-t from-black/50 to-transparent p-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          <TooltipIconButton
+            tooltip={tTask(task.isFavorite ? 'action.unfavorite' : 'action.favorite')}
+            side="top"
+            aria-pressed={Boolean(task.isFavorite)}
+            className="bg-black/40 text-white hover:bg-black/60 hover:text-white"
+            onClick={(event) => {
+              event.stopPropagation()
+              void setTasksFavorite([task], !task.isFavorite)
+            }}
+          >
+            <Icon name="favorite" filled={task.isFavorite} />
+          </TooltipIconButton>
           <TooltipIconButton
             tooltip={t('works.continue')}
             side="top"

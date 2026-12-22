@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from '../i18n'
+import { pendingFavorites, subscribeFavorites } from '../lib/favoriteState'
 import { mergeHistory } from '../lib/platformGenerations'
 import { useStore } from '../store'
 import type { TaskRecord } from '../types'
@@ -15,8 +16,9 @@ export function useHistoryTasks(): TaskRecord[] {
   const { i18n } = useTranslation('errors')
   const tasks = useStore((s) => s.tasks)
   const platformGenerations = useStore((s) => s.platformGenerations)
+  const favorites = useSyncExternalStore(subscribeFavorites, pendingFavorites, pendingFavorites)
   return useMemo(
-    () => mergeHistory(tasks, platformGenerations),
-    [tasks, platformGenerations, i18n.resolvedLanguage],
+    () => mergeHistory(tasks, platformGenerations, favorites),
+    [tasks, platformGenerations, favorites, i18n.resolvedLanguage],
   )
 }

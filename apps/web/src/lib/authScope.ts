@@ -22,6 +22,9 @@ export const SYNC_CHECKPOINT_KEY = 'image-playground-sync'
 export const AGENT_CONVERSATION_KEY = 'image-playground.agent_conversation_id'
 export const CANVAS_PROJECT_KEY = 'image-playground.canvas_project_id'
 
+/** 收藏的待发送清单，见 `lib/favoriteState.ts`。 */
+export const FAVORITES_KEY = 'image-playground.favorites'
+
 /** 智能体输入框里发出去过的那些提示词，按浏览器留一份。 */
 export const AGENT_PROMPT_HISTORY_KEY = 'image-playground.agent_prompt_history'
 
@@ -35,6 +38,7 @@ export const SCOPED_LOCAL_STORAGE_KEYS = [
   AGENT_CONVERSATION_KEY,
   CANVAS_PROJECT_KEY,
   AGENT_PROMPT_HISTORY_KEY,
+  FAVORITES_KEY,
 ]
 
 /**

@@ -7,7 +7,7 @@ import { useHistoryTasks } from '../hooks/useHistoryTasks'
 import { useTranslation } from '../i18n'
 import { taskMatchesStatusFilter } from '../lib/taskStatusFilter'
 import { cn } from '../lib/utils'
-import { removeMultipleTasks, setTaskFavorite, useStore } from '../store'
+import { removeMultipleTasks, setTasksFavorite, useStore } from '../store'
 import type { TaskRecord } from '../types'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
 import { Button } from './ui/button'
@@ -135,11 +135,13 @@ export default function TaskBulkActions({
   const handleToggleFavorite = useCallback(() => {
     if (selectedTasks.length === 0) return
     const isFavorite = !allFavorited
-    for (const task of selectedTasks) void setTaskFavorite(task, isFavorite)
-    showToast(
-      t(isFavorite ? 'bulk.favorited' : 'bulk.unfavorited', { count: selectedTasks.length }),
-      'success',
-    )
+    void setTasksFavorite(selectedTasks, isFavorite).then((saved) => {
+      if (!saved) return
+      showToast(
+        t(isFavorite ? 'bulk.favorited' : 'bulk.unfavorited', { count: selectedTasks.length }),
+        'success',
+      )
+    })
     clearSelection()
   }, [selectedTasks, allFavorited, showToast, clearSelection, t])
 

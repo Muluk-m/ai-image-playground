@@ -21,6 +21,7 @@ import {
 import { getAppStorePort } from './appStorePort'
 import { getPublicChannels } from './channels/publicChannels'
 import { deleteCachedGeneration, getCachedGenerations, putCachedGeneration } from './db'
+import { favoritesMigrated } from './favoriteState'
 import { activityFromServerStatus, projectGenerationActivity } from './generationActivity'
 import { mediaRef, readRemoteGeneration } from './remoteGenerations'
 import type { CloudReuseSource } from './reuseCloudGeneration'
@@ -36,7 +37,8 @@ import { isVideoTask, taskVideoMetaFromRequest } from './taskVideo'
  * 早先的实现把它当本机记录写进 `tasks` 表，于是平台删掉的记录在本机变成永远删不掉的幽灵卡，
  * 状态、参考图、产出各要一条回头路去对账。
  *
- * 收藏是本机对这条平台记录的标注，不随缓存刷新丢失。
+ * 收藏以平台为准（`record.favorite`），还没被平台确认的意图在 `lib/favoriteState.ts` 的清单里。
+ * 行上的 `favorite` 是旧版只存在本机的收藏，只给迁移读。
  */
 export interface PlatformGenerationRow {
   id: string
@@ -51,7 +53,7 @@ const MAX_CACHED = 500
 /** 平台记录 → 作品卡。像素留在平台，用 `aip-media:<id>` 引用（和云端画布同一个原语）。 */
 export function taskFromGeneration(
   item: GenerationSummary | GenerationDetail,
-  favorite?: true,
+  favorite: boolean | undefined = item.favorite,
 ): TaskRecord {
   const cover = item.cover ? [mediaRef(item.cover.mediaId)] : []
   // 列表只给封面，详情给整组产出；读到哪一份就用哪一份。
@@ -125,6 +127,7 @@ export async function receivePlatformPage(
   items: readonly GenerationSummary[],
   { until = Number.POSITIVE_INFINITY, hasMore = false } = {},
 ): Promise<{ dropped: string[] }> {
+  items = items.map(withConfirmedFavorite)
   const returned = new Map(items.map((item) => [item.id, item]))
   // 这一页读满了、后面还有，就只能替换到最后一条为止；读到底了，下界就是时间线的开头。
   const since = hasMore
@@ -155,7 +158,12 @@ export async function receivePlatformPage(
       // 别的设备删过一张、封面没变时，张数对不上：丢掉旧的整组产出，展开时重读。
       (item.outputCount === undefined || item.outputCount === detailed.outputs.length)
     const record = sameOutputs ? { ...item, outputs: detailed.outputs } : item
-    return { id: item.id, record, fetchedAt: now, ...(prior?.favorite ? { favorite: true } : {}) }
+    return {
+      id: item.id,
+      record,
+      fetchedAt: now,
+      ...(prior?.favorite ? { favorite: true } : {}),
+    }
   })
   const rows = sortRows([...kept, ...received])
   // 内存里留着这次会话翻到的全部记录（作品页要一直往下翻）；落盘只留最近一段，供下次第一帧。
@@ -178,9 +186,9 @@ export async function refreshPlatformGeneration(record: GenerationDetail): Promi
   const existing = rows.find((row) => row.id === record.id)
   const next: PlatformGenerationRow = {
     id: record.id,
-    record,
+    record: withConfirmedFavorite(record),
     fetchedAt: Date.now(),
-    ...(existing?.favorite ? { favorite: existing.favorite } : {}),
+    ...(existing?.favorite ? { favorite: true } : {}),
   }
   const merged = existing
     ? rows.map((row) => (row.id === record.id ? next : row))
@@ -188,18 +196,37 @@ export async function refreshPlatformGeneration(record: GenerationDetail): Promi
   await commit(merged, [next], [])
 }
 
-/** 收藏是本机标注，写在缓存行上，刷新缓存时留着。 */
-export async function setPlatformFavorite(id: string, favorite: boolean): Promise<void> {
-  const rows = getAppStorePort().getState().platformGenerations
-  const existing = rows.find((row) => row.id === id)
-  if (!existing) return
-  const { favorite: _previous, ...rest } = existing
-  const next: PlatformGenerationRow = favorite ? { ...rest, favorite: true } : rest
-  await commit(
-    rows.map((row) => (row.id === id ? next : row)),
-    [next],
-    [],
-  )
+/** 平台刚确认的收藏。确认之前发出的列表或详情可能晚到，带着旧值，这段时间内以确认的为准。 */
+const CONFIRMED_WINS_MS = 60_000
+const confirmed = new Map<string, { favorite: boolean; until: number }>()
+
+function withConfirmedFavorite<T extends GenerationSummary>(record: T): T {
+  const known = confirmed.get(record.id)
+  if (!known) return record
+  if (known.until < Date.now()) {
+    confirmed.delete(record.id)
+    return record
+  }
+  return record.favorite === known.favorite ? record : { ...record, favorite: known.favorite }
+}
+
+/** 平台收下了这批收藏，写进缓存行。 */
+export async function confirmPlatformFavorites(
+  ids: ReadonlySet<string>,
+  favorite: boolean,
+): Promise<void> {
+  const until = Date.now() + CONFIRMED_WINS_MS
+  for (const id of ids) confirmed.set(id, { favorite, until })
+  const written: PlatformGenerationRow[] = []
+  const rows = getAppStorePort()
+    .getState()
+    .platformGenerations.map((row) => {
+      if (!ids.has(row.id)) return row
+      const next = { ...row, record: { ...row.record, favorite } }
+      written.push(next)
+      return next
+    })
+  if (written.length) await commit(rows, written, [])
 }
 
 /** 平台删成功之后把这行也丢了；本机丢不算删，删除的权威在平台。 */
@@ -251,6 +278,7 @@ export function isPlatformGeneration(id: string): boolean {
 export function mergeHistory(
   tasks: readonly TaskRecord[],
   rows: readonly PlatformGenerationRow[],
+  pending: Readonly<Record<string, boolean>> = {},
 ): TaskRecord[] {
   const remoteById = new Map(rows.map((row) => [row.id, row]))
   const owned = new Set<string>()
@@ -258,11 +286,15 @@ export function mergeHistory(
     owned.add(task.id)
     if (task.bffRequestId) owned.add(task.bffRequestId)
   }
-  const reconciled = tasks.map((task) => {
-    const remote = remoteById.get(task.bffRequestId ?? task.id)
+  const reconciled = tasks.map((local) => {
+    const remote = remoteById.get(local.bffRequestId ?? local.id)
+    const task = withFavorite(
+      local,
+      pending[local.bffRequestId ?? local.id] ?? remote?.record.favorite,
+    )
     if (!remote || remote.record.status === 'queued' || remote.record.status === 'in_progress')
       return task
-    const settled = taskFromGeneration(remote.record, remote.favorite)
+    const settled = taskFromGeneration(remote.record)
     if (task.status === 'done' && task.outputImages.length) return task
     // 本机完成的视频任务在队列期 outputImages 为空；云端归档就绪后接过持久化 `aip-media:` 引用。
     if (
@@ -303,8 +335,16 @@ export function mergeHistory(
   })
   const projected = rows
     .filter((row) => !owned.has(row.id))
-    .map((row) => taskFromGeneration(row.record, row.favorite))
+    .map((row) =>
+      taskFromGeneration(row.record, pending[row.id] ?? row.record.favorite ?? row.favorite),
+    )
   return [...reconciled, ...projected]
+}
+
+/** 用户刚点的优先，其次是平台记录（别的设备可能改过）；两边都不知道才看本机记录自己的。 */
+function withFavorite(task: TaskRecord, favorite: boolean | undefined): TaskRecord {
+  if (favorite === undefined || favorite === Boolean(task.isFavorite)) return task
+  return { ...task, isFavorite: favorite }
 }
 
 const watched = new Set<string>()
@@ -350,6 +390,8 @@ async function commit(
   removed: readonly string[],
 ): Promise<void> {
   getAppStorePort().getState().setPlatformGenerations(rows)
+  // 盘上的旧收藏还没读进清单之前不覆盖它，否则就再也找不回来了。
+  if (!favoritesMigrated()) return
   await Promise.all([
     ...written.map((row) => putCachedGeneration(row).catch(() => undefined)),
     ...removed.map((id) => deleteCachedGeneration(id).catch(() => undefined)),

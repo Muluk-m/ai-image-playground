@@ -44,7 +44,7 @@ export {
   retryTask,
   reuseConfig,
   sendTaskToCanvas,
-  setTaskFavorite,
+  setTasksFavorite,
 } from './store/taskOperations'
 export {
   getTaskApiProfile,

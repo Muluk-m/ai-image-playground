@@ -11,7 +11,8 @@ import {
   normalizeSettings,
 } from '../lib/apiProfiles'
 import { applyVideoDraftToStore, getCanvasWorkspaceProvider } from '../lib/appStorePort'
-import { accountScope } from '../lib/authScope'
+import { accountScope, isUserStorageScope } from '../lib/authScope'
+import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
 import {
   deleteTask as dbDeleteTask,
@@ -20,6 +21,8 @@ import {
   hashDataUrl,
   putTask,
 } from '../lib/db'
+import { queueFavorites } from '../lib/favoriteState'
+import { flushFavorites } from '../lib/favorites'
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
 import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'
@@ -37,7 +40,6 @@ import {
   dropPlatformGenerations,
   isPlatformGeneration,
   promptFromGeneration,
-  setPlatformFavorite,
 } from '../lib/platformGenerations'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
@@ -46,6 +48,7 @@ import {
   deleteRemoteGenerationOutput,
   deleteRemoteGenerations,
   deleteRemoteGenerationsMatching,
+  isGenerationId,
   mediaRef,
   readRemoteGeneration,
 } from '../lib/remoteGenerations'
@@ -75,6 +78,7 @@ import {
   imageIdsInUse,
   referencedNow,
   updateTaskInStore,
+  updateTasksInStore,
   useStore,
 } from './state'
 import {
@@ -776,16 +780,38 @@ export async function removeMatchingWorks(
     )
 }
 
-/**
- * 收藏是本机对一条记录的标注。本机记录写在记录本身上；平台记录写在它的缓存行上——
- * 平台不知道也不该知道谁收藏了什么，缓存刷新时这个标注留着。
- */
-export async function setTaskFavorite(task: TaskRecord, favorite: boolean): Promise<void> {
-  if (task.remoteOnly) {
-    await setPlatformFavorite(task.id, favorite)
-    return
-  }
-  updateTaskInStore(task.id, { isFavorite: favorite })
+const platformIdOf = (task: TaskRecord) => task.bffRequestId ?? task.id
+
+/** 平台上可能有对应记录的那些 id；没登录或没开云同步时收藏只存在本机。 */
+function favoritePlatformIds(tasks: readonly TaskRecord[]): string[] {
+  if (!isUserStorageScope() || !isClientCapabilityEnabled('accounts:sync')) return []
+  return tasks.map(platformIdOf).filter(isGenerationId)
+}
+
+/** 收藏 / 取消收藏。平台没收下时意图留在清单里重试，并告诉用户还没同步上。 */
+export async function setTasksFavorite(
+  tasks: readonly TaskRecord[],
+  favorite: boolean,
+): Promise<boolean> {
+  const changed = tasks.filter((task) => Boolean(task.isFavorite) !== favorite)
+  updateTasksInStore(
+    new Map(
+      changed.filter((task) => !task.remoteOnly).map((task) => [task.id, { isFavorite: favorite }]),
+    ),
+  )
+  const ids = favoritePlatformIds(changed)
+  if (!ids.length) return true
+  const sameAccount = accountScope()
+  queueFavorites(ids, favorite)
+  const { failed, missing } = await flushFavorites()
+  if (!sameAccount()) return false
+  // 本机作品在平台上可以没有对应记录，收藏留在本机；只在平台上的没有了就是没留住。
+  const lost = changed.some(
+    (task) => failed.has(platformIdOf(task)) || (task.remoteOnly && missing.has(task.id)),
+  )
+  if (lost)
+    useStore.getState().showToast(i18next.t('toast.favoriteFailed', { ns: 'store' }), 'error')
+  return !lost
 }
 
 /**

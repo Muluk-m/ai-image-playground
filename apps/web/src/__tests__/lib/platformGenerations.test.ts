@@ -11,11 +11,11 @@ import { getCachedGenerations } from '../../lib/db'
 import { awaitingQueuePhase } from '../../lib/generationProgress'
 import {
   cloudReuseSourceFromGeneration,
+  confirmPlatformFavorites,
   loadPlatformGenerations,
   mergeHistory,
   receivePlatformPage,
   refreshPlatformGeneration,
-  setPlatformFavorite,
   taskFromGeneration,
 } from '../../lib/platformGenerations'
 import { useStore } from '../../store'
@@ -263,7 +263,12 @@ it('第二页只替换它自己覆盖的那一段，上一页的记录不受影�
 
 it('收藏是本机标注，刷新缓存时留着', async () => {
   await receivePlatformPage([summary])
-  await setPlatformFavorite(summary.id, true)
+  useStore.setState((state) => ({
+    platformGenerations: state.platformGenerations.map((row) => ({
+      ...row,
+      favorite: true as const,
+    })),
+  }))
 
   await receivePlatformPage([{ ...summary, prompt: '改过的提示词' }])
 
@@ -273,6 +278,22 @@ it('收藏是本机标注，刷新缓存时留着', async () => {
     prompt: '改过的提示词',
     isFavorite: true,
   })
+})
+
+it('收藏以平台为准，还没确认的意图优先', async () => {
+  await receivePlatformPage([{ ...summary, favorite: false }])
+  const rows = () => useStore.getState().platformGenerations
+  const local = { ...taskFromGeneration(summary), remoteOnly: undefined, isFavorite: true }
+  const shown = (pending?: Record<string, boolean>) =>
+    Boolean(mergeHistory([local], rows(), pending)[0]!.isFavorite)
+  expect(shown()).toBe(false)
+  expect(shown({ [summary.id]: true })).toBe(true)
+
+  await confirmPlatformFavorites(new Set([summary.id]), true)
+  expect(shown()).toBe(true)
+  // 确认之前发出的列表晚到，带着旧值。
+  await receivePlatformPage([{ ...summary, favorite: false }])
+  expect(shown()).toBe(true)
 })
 
 it('列表刷新不抹掉同一封面详情里的多张产出', async () => {

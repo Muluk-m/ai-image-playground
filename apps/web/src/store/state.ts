@@ -661,6 +661,27 @@ export function updateTaskInStore(taskId: string, patch: Partial<TaskRecord>) {
   }
 }
 
+/** 一次改多条，只写一次 store。 */
+export function updateTasksInStore(patches: ReadonlyMap<string, Partial<TaskRecord>>) {
+  if (!patches.size) return
+  const { tasks, setTasks } = useStore.getState()
+  const changed: TaskRecord[] = []
+  setTasks(
+    tasks.map((task) => {
+      const patch = patches.get(task.id)
+      if (!patch) return task
+      const next = { ...task, ...patch }
+      changed.push(next)
+      return next
+    }),
+  )
+  for (const task of changed) {
+    void putTask(task).catch((error) => {
+      console.error('[tasks] failed to persist task update', task.id, error)
+    })
+  }
+}
+
 /** 只读过列表的平台记录只有封面一张；展开详情时才去补齐全部产出。补到的写回缓存，不写进本机任务。 */
 const hydratingGenerations = new Set<string>()
 async function hydratePlatformGeneration(id: string) {
