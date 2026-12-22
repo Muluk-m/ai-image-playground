@@ -286,7 +286,7 @@ export async function setGenerationFavorites(
   const updated = await db
     .update(table)
     .set({
-      favorited_at: favorite ? sql`coalesce(${table.favorited_at}, ${Date.now()}::bigint)` : null,
+      favorited_at: favorite ? sql`coalesce(${table.favorited_at}, now())` : null,
     })
     .where(and(eq(table.user_id, userId), inArray(table.id, [...ids]), isNull(table.deleted_at)))
     .returning({ id: table.id })

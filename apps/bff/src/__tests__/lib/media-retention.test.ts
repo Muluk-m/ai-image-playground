@@ -354,7 +354,7 @@ describe('media retention (#440)', () => {
 
     expect(report).toMatchObject({ cleanup: 'dry-run', expiry: 'dry-run' })
     expect(report.expiredGenerations).toMatchObject({ eligible: 1, removed: 0 })
-    expect(report.media).toMatchObject({ eligible: 2, removed: 0, bytes: 2200 })
+    expect(report.media).toMatchObject({ eligible: 2, removed: 0, bytes: 0, eligibleBytes: 2200 })
     expect(report.storage).toMatchObject({ scanned: true, objects: 1, bytes: 50, removed: 0 })
     expect(await generationIds()).toEqual(['g-old'])
     expect(await mediaIds()).toEqual(['m-old', 'm-orphan'])
@@ -375,7 +375,7 @@ describe('media retention (#440)', () => {
     })
 
     const dry = await runMediaRetention({ now: NOW, settings: DRY_RUN })
-    expect(dry.media).toMatchObject({ eligible: 3, bytes: 3300 })
+    expect(dry.media).toMatchObject({ eligible: 3, bytes: 0, eligibleBytes: 3300 })
 
     resetMediaRetentionStateForTesting()
     const real = await runMediaRetention({ now: NOW, settings: ENFORCE })
@@ -457,6 +457,7 @@ describe('media retention (#440)', () => {
       expiry: 'dry-run',
       deletedGenerations: { removed: 1 },
       expiredGenerations: { eligible: 1, removed: 0 },
+      media: { bytes: 2200, eligibleBytes: 1100 },
     })
     expect(await generationIds()).toEqual(['g-expired'])
     expect(await mediaIds()).toEqual(['m-expired'])
