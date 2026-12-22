@@ -37,6 +37,7 @@ export {
   editImageInComposer,
   editOutputImage,
   materializeRemoteTask,
+  removeMatchingWorks,
   removeMultipleTasks,
   removeTask,
   removeTaskOutput,

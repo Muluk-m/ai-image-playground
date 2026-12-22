@@ -74,6 +74,16 @@ export interface GenerationTotals {
   agent: number
   /** 画布入选。旧响应可缺席，按 0。 */
   canvas?: number
+  /** 其中的视频条数，同样按来源分；图片数由总数减出。旧响应可缺席。 */
+  video?: { all: number; studio: number; agent: number; canvas: number }
+}
+
+/** 「删除当前筛选下全部作品」的范围，和作品页签的计数同一套口径。 */
+export interface GenerationDeleteScope {
+  source?: 'studio' | 'agent' | 'canvas'
+  media?: 'image' | 'video'
+  /** 只删这一刻（含）之前创建的，用户没见过的新作品不受影响。 */
+  until: number
 }
 
 export interface GenerationPage {

@@ -24,7 +24,7 @@
   "data": {
     "exportTitle": "Export data",
     "importTitle": "Import data",
-    "clearTitle": "Clear data",
+    "clearTitle": "Clear data on this device",
     "includeConfig": "Include settings",
     "includeTasks": "Include tasks and images",
     "exportSelected": "Export selected data",
@@ -35,6 +35,6 @@
     "importConfirmMessage": "Import the selected settings or tasks from “{{name}}” and merge them into your local data?",
     "clearSelected": "Clear selected data",
     "clearing": "Clearing…",
-    "clearMessage": "Clear the selected data? This cannot be undone."
+    "clearMessage": "The selected data will be permanently cleared from this device. Works in the cloud are kept; delete them in Assets → Works."
   }
 }

@@ -81,7 +81,40 @@ export function workRatio(task: TaskRecord): number {
 export interface WorksSnapshot {
   readonly totals: GenerationTotals
   readonly known: ReadonlyMap<string, WorkSource>
+  /** `known` 里的视频记录。 */
+  readonly knownVideos?: ReadonlySet<string>
   readonly at: number
+}
+
+/** 与服务端计数、`taskFromGeneration` 同一判据。 */
+export function isVideoRecord(record: Pick<GenerationSummary, 'parameters' | 'cover'>): boolean {
+  return (
+    Boolean(record.parameters.video) || Boolean(record.cover?.contentType?.startsWith('video/'))
+  )
+}
+
+/** 把快照收窄到一种媒体类型；旧服务端没给视频数时返回 null，页签就不写数字。 */
+export function snapshotForMedia(
+  snapshot: WorksSnapshot,
+  media: WorksMediaFilter,
+): WorksSnapshot | null {
+  if (media === 'all') return snapshot
+  const { totals, known, knownVideos } = snapshot
+  const { video } = totals
+  if (!video || !knownVideos) return null
+  const wantVideo = media === 'video'
+  return {
+    ...snapshot,
+    totals: wantVideo
+      ? video
+      : {
+          all: totals.all - video.all,
+          studio: totals.studio - video.studio,
+          agent: totals.agent - video.agent,
+          canvas: (totals.canvas ?? 0) - video.canvas,
+        },
+    known: new Map([...known].filter(([id]) => knownVideos.has(id) === wantVideo)),
+  }
 }
 
 /**
