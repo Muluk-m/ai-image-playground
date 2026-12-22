@@ -160,6 +160,27 @@ it('云同步清除时保留生成中的本机任务及其引用图片，已结�
   expect(await getImage('orphan')).toBeUndefined()
 })
 
+it('内存已完成而落盘仍是 running 时，保留完成态和产出图，不写回生成中', async () => {
+  const finished: TaskRecord = {
+    ...running,
+    status: 'done',
+    finishedAt: 2,
+    elapsed: 1,
+    outputImages: ['out-running'],
+  }
+  await putTask(running)
+  await storeImage('ref-running')
+  await storeImage('mask-running')
+  await storeImage('out-running')
+  useStore.setState({ tasks: [finished] })
+
+  await clearData({ clearTasks: true })
+
+  expect(useStore.getState().tasks).toMatchObject([{ id: 'running-1', status: 'done' }])
+  expect(await getAllTasks()).toMatchObject([{ id: 'running-1', status: 'done' }])
+  expect(await getImage('out-running')).toBeTruthy()
+})
+
 it('未登录时确认框不承诺保留生成中，本机任务和图片仍整表清空', async () => {
   setClientStorageScope(null)
   await clearTasks()

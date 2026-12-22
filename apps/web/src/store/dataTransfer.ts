@@ -8,6 +8,7 @@ import {
   clearTasks as dbClearTasks,
   deleteImage,
   deleteTask,
+  getAllImageIds,
   getAllImages,
   getAllTasks,
   getImageThumbnail,
@@ -97,55 +98,98 @@ function taskReferencedImageIds(task: TaskRecord): string[] {
   ]
 }
 
-/** 内存或落盘任一处仍是 running 就留下，避免提交后尚未写盘或写盘后内存尚未刷新时被清掉。 */
-function runningLocalTasks(
+function latestTasksById(
   memory: readonly TaskRecord[],
   persisted: readonly TaskRecord[],
-): TaskRecord[] {
-  const persistedById = new Map(persisted.map((task) => [task.id, task]))
-  const memoryById = new Map(memory.map((task) => [task.id, task]))
-  const runningIds = new Set<string>()
+): Map<string, TaskRecord> {
+  const byId = new Map<string, TaskRecord>()
+  for (const task of persisted) byId.set(task.id, task)
+  // 内存是当前会话的事实源：落盘的 putTask 是 fire-and-forget，完成态可能还没写下去。
+  for (const task of memory) byId.set(task.id, task)
+  return byId
+}
+
+function collectRunningIds(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): Set<string> {
+  const ids = new Set<string>()
   for (const task of memory) {
-    if (task.status === 'running') runningIds.add(task.id)
+    if (task.status === 'running') ids.add(task.id)
   }
   for (const task of persisted) {
-    if (task.status === 'running') runningIds.add(task.id)
+    if (task.status === 'running') ids.add(task.id)
   }
+  return ids
+}
 
+function orderedKeptTasks(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+  keepIds: ReadonlySet<string>,
+): TaskRecord[] {
+  const byId = latestTasksById(memory, persisted)
   const kept: TaskRecord[] = []
   const seen = new Set<string>()
   for (const task of memory) {
-    if (!runningIds.has(task.id) || seen.has(task.id)) continue
-    const stored = persistedById.get(task.id)
-    kept.push(task.status === 'running' ? task : (stored ?? task))
+    if (!keepIds.has(task.id) || seen.has(task.id)) continue
+    kept.push(byId.get(task.id) ?? task)
     seen.add(task.id)
   }
   for (const task of persisted) {
-    if (!runningIds.has(task.id) || seen.has(task.id)) continue
-    kept.push(memoryById.get(task.id) ?? task)
+    if (!keepIds.has(task.id) || seen.has(task.id)) continue
+    kept.push(byId.get(task.id) ?? task)
     seen.add(task.id)
   }
   return kept
 }
 
+async function readLocalTasks(): Promise<{ memory: TaskRecord[]; persisted: TaskRecord[] }> {
+  return { memory: useStore.getState().tasks, persisted: await getAllTasks() }
+}
+
 async function clearSettledLocalWorks(): Promise<void> {
-  const { tasks, setTasks } = useStore.getState()
-  const persisted = await getAllTasks()
-  const kept = runningLocalTasks(tasks, persisted)
-  const keptIds = new Set(kept.map((task) => task.id))
-  const referenced = new Set(kept.flatMap(taskReferencedImageIds))
+  const started = await readLocalTasks()
+  // 清除开始时还在生成的，即使中途完成也留下，避免把刚写出的结果清掉。
+  const keepIds = collectRunningIds(started.memory, started.persisted)
+  const imageIdsAtStart = new Set(await getAllImageIds())
+
+  const afterRead = await readLocalTasks()
+  for (const id of collectRunningIds(afterRead.memory, afterRead.persisted)) keepIds.add(id)
 
   const staleIds = new Set<string>()
-  for (const task of tasks) staleIds.add(task.id)
-  for (const task of persisted) staleIds.add(task.id)
-  await Promise.all([...staleIds].filter((id) => !keptIds.has(id)).map((id) => deleteTask(id)))
-  await Promise.all(kept.map((task) => putTask(task)))
+  for (const task of afterRead.memory) staleIds.add(task.id)
+  for (const task of afterRead.persisted) staleIds.add(task.id)
+  await Promise.all([...staleIds].filter((id) => !keepIds.has(id)).map((id) => deleteTask(id)))
 
-  const images = await getAllImages()
+  const beforeWrite = await readLocalTasks()
+  for (const id of collectRunningIds(beforeWrite.memory, beforeWrite.persisted)) keepIds.add(id)
+  const persistedById = new Map(beforeWrite.persisted.map((task) => [task.id, task]))
+  // 只把内存里已经结束、或尚未落盘的保留任务写回去，避免用旧的 running 快照盖掉刚完成的记录。
   await Promise.all(
-    images.filter((image) => !referenced.has(image.id)).map((image) => deleteImage(image.id)),
+    orderedKeptTasks(beforeWrite.memory, beforeWrite.persisted, keepIds).map((task) => {
+      const current = useStore.getState().tasks.find((item) => item.id === task.id) ?? task
+      const stored = persistedById.get(task.id)
+      if (current.status !== 'running' || !stored) return putTask(current)
+      return Promise.resolve()
+    }),
   )
-  setTasks(kept)
+
+  const beforeImages = await readLocalTasks()
+  for (const id of collectRunningIds(beforeImages.memory, beforeImages.persisted)) keepIds.add(id)
+  const referenced = new Set(
+    orderedKeptTasks(beforeImages.memory, beforeImages.persisted, keepIds).flatMap(
+      taskReferencedImageIds,
+    ),
+  )
+  // 只删清除开始时就在库里的图，生成过程中新写入的产出留给完成路径。
+  await Promise.all(
+    [...imageIdsAtStart].filter((id) => !referenced.has(id)).map((id) => deleteImage(id)),
+  )
+
+  const finished = await readLocalTasks()
+  for (const id of collectRunningIds(finished.memory, finished.persisted)) keepIds.add(id)
+  useStore.getState().setTasks(orderedKeptTasks(finished.memory, finished.persisted, keepIds))
 }
 
 /** 从 dataUrl 解析出 MIME 扩展名和二进制数据 */
