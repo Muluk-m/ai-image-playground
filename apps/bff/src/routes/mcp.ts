@@ -109,6 +109,11 @@ export const mcpRoutes = new Elysia().use(cliBoundary()).post(
           })
           return { found: bundle.found, text: bundle.body }
         },
+        mapError: (error) =>
+          error instanceof CanvasSyncError ? { code: -32004, message: error.message } : null,
+        onError: (error) => {
+          log.error({ err: error, userId: cli.user.id }, 'MCP request execution failed')
+        },
       })
 
       if (response === null) {

@@ -144,6 +144,32 @@ describe('MCP JSON-RPC handler', () => {
       deps,
     )
     expect(batch).toEqual([{ jsonrpc: '2.0', id: 'b1', result: {} }])
+
+    // 批处理内单项异常应被隔离为带原始 id 的安全错误，不影响其余请求继续执行
+    const failingDeps: McpRuntimeDeps = {
+      ...deps,
+      readCanvasDoc: async () => {
+        throw new Error('db connection dropped')
+      },
+    }
+    const partialBatch = await handleMcpJsonRpc(
+      [
+        { jsonrpc: '2.0', id: 'ok-1', method: 'ping' },
+        {
+          jsonrpc: '2.0',
+          id: 'fail-2',
+          method: 'tools/call',
+          params: { name: 'read_canvas', arguments: { projectId: PROJECT_ID } },
+        },
+        { jsonrpc: '2.0', id: 'ok-3', method: 'ping' },
+      ],
+      failingDeps,
+    )
+    expect(partialBatch).toEqual([
+      { jsonrpc: '2.0', id: 'ok-1', result: {} },
+      { jsonrpc: '2.0', id: 'fail-2', error: { code: -32603, message: 'Internal error' } },
+      { jsonrpc: '2.0', id: 'ok-3', result: {} },
+    ])
   })
 
   it('audits wiring, exports sanitized template, and atomically instantiates template into canvas', async () => {

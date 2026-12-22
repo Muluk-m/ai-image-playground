@@ -80,6 +80,9 @@ export interface McpRuntimeDeps {
   readonly readSkillSop: (
     skillName: string,
   ) => Promise<{ readonly found: boolean; readonly text: string }>
+  /** 将底层领域异常（如 CanvasSyncError）映射为安全的 JSON-RPC 错误；返回 null 表示未知异常。 */
+  readonly mapError?: (error: unknown) => { readonly code: number; readonly message: string } | null
+  readonly onError?: (error: unknown) => void
 }
 
 const MCP_TOOLS = [
@@ -282,6 +285,22 @@ async function handleSingleMcpRequest(
     return err(id, -32600, 'notifications/initialized must be sent as a notification without id')
   }
 
+  try {
+    return await dispatchMcpRequest(id, method, params, deps)
+  } catch (error) {
+    const mapped = deps.mapError?.(error)
+    if (mapped) return err(id, mapped.code, mapped.message)
+    deps.onError?.(error)
+    return err(id, -32603, 'Internal error')
+  }
+}
+
+async function dispatchMcpRequest(
+  id: string | number | null,
+  method: string,
+  params: Record<string, unknown>,
+  deps: McpRuntimeDeps,
+): Promise<JsonRpcResponse> {
   if (method === 'initialize') {
     return ok(id, {
       protocolVersion: MCP_PROTOCOL_VERSION,
