@@ -1,3 +1,5 @@
+import type { CanvasTemplatePackage } from './canvas-template'
+
 export const INSPIRATION_KINDS = ['showcase', 'template', 'skill'] as const
 export type InspirationKind = (typeof INSPIRATION_KINDS)[number]
 
@@ -39,6 +41,8 @@ export interface InspirationItem {
   referenceImages?: InspirationReference[]
   skill?: string
   slots?: string[]
+  /** 可一键 Remix 到画布的轻量节点模板包（脱敏 JSON，不含私有媒体与对话）。 */
+  canvasTemplate?: CanvasTemplatePackage
   /** 封面图的像素宽高。缺省时前端在图片加载后自己量。 */
   thumbWidth?: number
   thumbHeight?: number
