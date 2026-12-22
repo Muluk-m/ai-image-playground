@@ -9,6 +9,7 @@ export {
   prepareReviewImages,
   REVIEW_READ_PARALLELISM,
 } from './review-images'
+export { buildSopSystemPrompt, loadSkillSopBundle, type SkillSopBundle } from './sop-loader'
 export {
   appendAgentTurnEvents,
   createLocalTurnBroker,

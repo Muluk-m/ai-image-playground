@@ -133,6 +133,8 @@ export interface ChannelModel {
    * 只增不删：旧前端忽略它。
    */
   family?: PublishedModelCapabilities['family']
+  /** 成本分层展示标签（draft / standard / flagship），仅用于界面引导，不参与计价与结算。 */
+  costTier?: PublishedModelCapabilities['costTier']
   /**
    * 图片能力：档位与实测像素、各界面的比例、张数、参考图、质量、预估耗时。来自能力目录，
    * 目录里没有的模型不带这个字段，前端按「能力未知」处理。`capabilities` 仍是现行判定依据。

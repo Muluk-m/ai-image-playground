@@ -60,6 +60,11 @@ export default function NodeBatchJobs({
               <p className="break-words text-xs text-muted-foreground">
                 {job.model} · {job.quantity}
                 {t(job.kind === 'image' ? 'nodeBatch.images' : 'nodeBatch.seconds')}
+                {job.costTier === 'draft'
+                  ? ` · ${t('nodeBatch.costTier.draft')}`
+                  : job.costTier === 'flagship'
+                    ? ` · ${t('nodeBatch.costTier.flagship')}`
+                    : ''}
               </p>
             </div>
             {outcomes?.[job.id] ? (

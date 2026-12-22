@@ -74,6 +74,22 @@
             "type": "string",
             "const": "image"
           },
+          "costTier": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "draft"
+              },
+              {
+                "type": "string",
+                "const": "standard"
+              },
+              {
+                "type": "string",
+                "const": "flagship"
+              }
+            ]
+          },
           "image": {
             "type": "object",
             "required": [
