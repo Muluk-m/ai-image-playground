@@ -20,6 +20,11 @@ export function findCatalogModel(id: string): ModelSpec | undefined {
   return BY_ID.get(id)
 }
 
+/** 查询模型的成本分层展示标签（draft / standard / flagship）；未登记返回 undefined。 */
+export function modelCostTier(id: string): ModelSpec['costTier'] {
+  return BY_ID.get(id)?.costTier
+}
+
 export * from './publish'
 export * from './resolve'
 export * from './schema'
