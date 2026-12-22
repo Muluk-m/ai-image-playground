@@ -105,21 +105,28 @@ export default function TaskBulkActions({
       ? matching
       : null
 
+  // 全选不带生成中的：删掉就看不到已扣费的结果；要删可以单独点选。
+  const selectableIds = useMemo(() => {
+    const running = new Set(
+      tasks.filter((task) => task.status === 'running').map((task) => task.id),
+    )
+    return visibleIds.filter((id) => !running.has(id))
+  }, [tasks, visibleIds])
   const loadedSelected = useMemo(() => {
-    if (!visibleIds.length) return false
+    if (!selectableIds.length) return false
     const selected = new Set(selectedTaskIds)
-    return visibleIds.every((id) => selected.has(id))
-  }, [visibleIds, selectedTaskIds])
+    return selectableIds.every((id) => selected.has(id))
+  }, [selectableIds, selectedTaskIds])
   const allSelected = matching ? Boolean(everything) : loadedSelected
 
   const handleSelectAllToggle = useCallback(() => {
     if (allSelected) clearSelection()
     else {
-      const ids = [...visibleIds]
+      const ids = [...selectableIds]
       setSelectedTaskIds(ids)
       setMatchingAll(matching ? { key: matching.key, ids } : null)
     }
-  }, [allSelected, visibleIds, clearSelection, setSelectedTaskIds, matching])
+  }, [allSelected, selectableIds, clearSelection, setSelectedTaskIds, matching])
 
   const handleToggleFavorite = useCallback(() => {
     if (selectedTasks.length === 0) return

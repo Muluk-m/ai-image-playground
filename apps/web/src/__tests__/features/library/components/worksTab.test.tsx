@@ -324,7 +324,28 @@ it('选择模式：点卡片切换选中，全选作用于全部云端作品，�
     known: new Map(),
     at: TOTAL,
   }
-  useStore.setState({ tasks: works, detailTaskId: null, confirmDialog: null })
+  useStore.setState({
+    tasks: works,
+    platformGenerations: [
+      {
+        id: 'server-0',
+        record: {
+          source: { kind: 'studio' },
+          status: 'completed',
+          createdAt: 777,
+          parameters: {},
+          cover: null,
+          inputs: [],
+          mask: null,
+          prompt: 'p0',
+          actualParameters: {},
+        },
+        fetchedAt: 1,
+      },
+    ] as never,
+    detailTaskId: null,
+    confirmDialog: null,
+  })
   await act(async () => root.render(<WorksTab search="" />))
   await act(async () => button(/^选择$/)!.click())
   await act(async () => cards()[0]!.click())
@@ -342,7 +363,7 @@ it('选择模式：点卡片切换选中，全选作用于全部云端作品，�
   await act(async () => {
     await dialog?.action?.()
   })
-  expect(removeMatchingWorks).toHaveBeenCalledWith({ until: 0 }, ['task-0', 'task-1', 'task-2'])
+  expect(removeMatchingWorks).toHaveBeenCalledWith({ until: 777 }, ['task-0', 'task-1', 'task-2'])
   expect(useStore.getState().selectedTaskIds).toEqual([])
   expect(cloud.reload).toHaveBeenCalled()
   expect(button(/^选择$/)).toBeDefined()

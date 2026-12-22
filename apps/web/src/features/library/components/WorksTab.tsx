@@ -133,7 +133,7 @@ export default function WorksTab({ search }: { search: string }) {
 
   // 还有没翻到的记录时，全选与删除交给服务端按同一筛选做；搜索只在本机过滤，不走这条。
   const matching = useMemo((): BulkMatching | undefined => {
-    if (!synced || !hasMore || query || !counts) return undefined
+    if (!synced || !hasMore || query || !counts || rows.length === 0) return undefined
     return {
       key: `${filter}:${mediaFilter}`,
       count: counts[filter],

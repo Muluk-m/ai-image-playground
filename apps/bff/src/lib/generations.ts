@@ -182,32 +182,29 @@ export async function listGenerations(
  * 量级是这个用户自己的记录数（目前最多千余条），不扫全表。
  */
 export async function countGenerations(userId: string): Promise<GenerationTotals> {
-  const kind = sql`${table.source} ->> 'kind'`
-  const [row] = await db
+  // 按「来源 × 是否视频」分组，每行只判一次视频；写成多个 filter 会让那个子查询逐行重复跑。
+  const groups = await db
     .select({
-      all: sql<number>`count(*)::int`,
-      studio: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'studio'))::int`,
-      agent: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'agent'))::int`,
-      canvas: sql<number>`(count(*) filter (where ${table.source} ->> 'kind' = 'canvas'))::int`,
-      videoAll: sql<number>`(count(*) filter (where ${isVideo}))::int`,
-      videoStudio: sql<number>`(count(*) filter (where ${kind} = 'studio' and ${isVideo}))::int`,
-      videoAgent: sql<number>`(count(*) filter (where ${kind} = 'agent' and ${isVideo}))::int`,
-      videoCanvas: sql<number>`(count(*) filter (where ${kind} = 'canvas' and ${isVideo}))::int`,
+      kind: sql<string | null>`${table.source} ->> 'kind'`,
+      video: sql<boolean>`${isVideo}`,
+      count: sql<number>`count(*)::int`,
     })
     .from(table)
     .where(listedGeneration(userId))
-  return {
-    all: row?.all ?? 0,
-    studio: row?.studio ?? 0,
-    agent: row?.agent ?? 0,
-    canvas: row?.canvas ?? 0,
-    video: {
-      all: row?.videoAll ?? 0,
-      studio: row?.videoStudio ?? 0,
-      agent: row?.videoAgent ?? 0,
-      canvas: row?.videoCanvas ?? 0,
-    },
-  }
+    .groupBy(sql`1, 2`)
+  const sum = (video: boolean, kind?: string) =>
+    groups.reduce(
+      (total, group) =>
+        (!video || group.video) && (!kind || group.kind === kind) ? total + group.count : total,
+      0,
+    )
+  const totals = (video: boolean) => ({
+    all: sum(video),
+    studio: sum(video, 'studio'),
+    agent: sum(video, 'agent'),
+    canvas: sum(video, 'canvas'),
+  })
+  return { ...totals(false), video: totals(true) }
 }
 
 export async function readGeneration(
