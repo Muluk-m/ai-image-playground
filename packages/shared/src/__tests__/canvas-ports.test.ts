@@ -129,6 +129,29 @@ describe('canvas-ports', () => {
     ])
   })
 
+  it('respects meta.referenceOrder when auto-selecting the first frame', () => {
+    const imgA = imageNode('a')
+    const imgB = imageNode('b')
+    const vFrames = imageNode('v1', {
+      nodeKind: 'video',
+      nodeVideoMode: 'frames',
+      referenceOrder: JSON.stringify(['a', 'b']),
+      videoLastFrame: 'b',
+    })
+
+    const issues = validateCanvasWiring(
+      {
+        nodes: [imgA, imgB, vFrames],
+        edges: [
+          { id: 'e1', source: 'b', target: 'v1' },
+          { id: 'e2', source: 'a', target: 'v1' },
+        ],
+      },
+      ['v1'],
+    )
+    expect(issues).toEqual([])
+  })
+
   it('warns on aspect ratio mismatch across video nodes in the same scope', () => {
     const v1 = imageNode('v1', {
       nodeKind: 'video',

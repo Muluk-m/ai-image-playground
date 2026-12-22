@@ -62,9 +62,10 @@ export default function NodeBatchDialog({
   const expectedActiveIds = skipReusable
     ? fullCurrent.jobs.filter((job) => !job.reusable).map((job) => job.id)
     : ids
+  const activeIdSet = new Set(activeIds)
+  const expectedIdSet = new Set(expectedActiveIds)
   const activeSetChanged =
-    expectedActiveIds.length !== activeIds.length ||
-    expectedActiveIds.some((id, index) => id !== activeIds[index])
+    expectedIdSet.size !== activeIdSet.size || expectedActiveIds.some((id) => !activeIdSet.has(id))
   const current = skipReusable
     ? currentNodeBatch(canvas.doc, editor, activeIds, membership.member)
     : fullCurrent

@@ -282,13 +282,13 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     const dependencies = activeRefs.filter((ref) => ids.has(ref.id)).map((ref) => ref.id)
     const label = node.data.name || meta.nodePrompt?.slice(0, 60) || ''
     const main = canvasMainResult(input.document, node.id)
-    // 只有已把提示词/修订纳入 inputFingerprint 的分镜与预设节点，才能安全依据指纹判定可复用；
-    // 普通自由节点不把自身 nodePrompt 与全局模型写入 inputFingerprint，避免修改提示词后被误跳过。
-    const fingerprintTracksPrompt = Boolean(
-      (meta.storyboardId && meta.storyboardRole) || meta.nodeImagePreset,
+    // 与 canvas-storyboard-flow.ts 保持一致：仅对已将提示词/分镜修订纳入 inputFingerprint 的分镜出图节点
+    // 判定可复用，避免视频节点或普通自由节点在切换模型/规格/提示词后被误跳过。
+    const fingerprintTracksInputs = Boolean(
+      kind === 'image' && meta.storyboardId && meta.storyboardRole,
     )
     const fresh = Boolean(
-      fingerprintTracksPrompt &&
+      fingerprintTracksInputs &&
         main?.inputFingerprint &&
         main.inputFingerprint === canvasInputFingerprint(input.document, node.id),
     )
@@ -429,12 +429,13 @@ export function applyCanvasRunFixChoice(
   } else {
     const existing = parseCompleteStageVideoDraft(meta.nodeVideoDraft)
     const fallback = useVideoStore.getState().draft
+    const base = existing ?? fallback
     const nextDraft = {
-      model: existing?.model ?? fallback.model,
-      duration: choice.duration ?? existing?.duration ?? fallback.duration,
-      resolution: choice.resolution ?? existing?.resolution ?? fallback.resolution,
-      aspectRatio: choice.aspectRatio ?? existing?.aspectRatio ?? fallback.aspectRatio,
-      ...(existing?.voices?.length ? { voices: existing.voices } : {}),
+      model: base.model,
+      duration: choice.duration ?? base.duration,
+      resolution: choice.resolution ?? base.resolution,
+      aspectRatio: choice.aspectRatio ?? base.aspectRatio,
+      ...(base.voices?.length ? { voices: base.voices } : {}),
     }
     meta.nodeVideoDraft = JSON.stringify(nextDraft)
   }

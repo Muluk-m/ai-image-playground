@@ -5,6 +5,7 @@ import {
   canvasNodeKind,
   canvasNodeRegistry,
 } from './canvas-registry'
+import { orderStageReferences } from './stage-execution'
 import type { VideoNodeMode } from './video-presets'
 
 export type CanvasPortChannel = 'text' | 'image' | 'video'
@@ -149,8 +150,9 @@ export function validateCanvasWiring(
     const meta = node.data.meta ?? {}
     const incoming = incomingByTarget.get(node.id) ?? []
     const incomingImages = incoming.filter((src) => canvasNodeKind(src) === 'image')
-    const incomingFrameImages = incomingImages.filter(
-      (src) => src.type === 'image' && src.data.meta?.nodeKind !== 'asset',
+    const incomingFrameImages = orderStageReferences(
+      incomingImages.filter((src) => src.type === 'image' && src.data.meta?.nodeKind !== 'asset'),
+      meta.referenceOrder,
     )
     const legacyFirst = incomingFrameImages.find((img) => meta[`role:${img.id}`] === 'first')?.id
     const legacyLast = incomingFrameImages.find((img) => meta[`role:${img.id}`] === 'last')?.id

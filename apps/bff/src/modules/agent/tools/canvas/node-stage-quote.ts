@@ -59,7 +59,9 @@ function stageExecution(
   graph: { nodes: readonly CanvasNode[]; edges: readonly { source: string; target: string }[] },
   authorizedIds: ReadonlySet<string>,
   member: boolean,
-): { charge?: StageChargeInput; binding: StageExecutionBinding } | undefined {
+):
+  | { charge?: StageChargeInput; binding: StageExecutionBinding; videoMode?: VideoNodeMode }
+  | undefined {
   if (node.type !== 'image' && node.type !== 'video') return undefined
   const meta = node.data.meta ?? {}
   const videoKind = canvasNodeKind(node) === 'video'
@@ -125,8 +127,8 @@ function stageExecution(
       !Number.isSafeInteger(resolved.spec.quantity) ||
       resolved.spec.quantity < 1
     )
-      return { binding }
-    return { charge: { nodeId: node.id, ...resolved.spec }, binding }
+      return { binding, ...(resolved ? { videoMode: resolved.mode } : {}) }
+    return { charge: { nodeId: node.id, ...resolved.spec }, binding, videoMode: resolved.mode }
   }
   // 原标签页按工作台配置出图。报价必须用这一条，不能改成对话模型或渠道里的另一条。
   const imageModel =
@@ -181,7 +183,7 @@ function quoteCanvasStage(
     if (!quoted)
       return invalidCanvasToolParam(`无法为节点「${canvasStageNodeName(node)}」建立执行快照。`)
     bindings.push(quoted.binding)
-    if (quoted.binding.video?.mode) resolvedVideoModes[node.id] = quoted.binding.video.mode
+    if (quoted.videoMode) resolvedVideoModes[node.id] = quoted.videoMode
     if (!quoted.charge) {
       if (billing)
         return invalidCanvasToolParam(
