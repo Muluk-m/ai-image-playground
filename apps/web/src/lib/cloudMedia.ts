@@ -39,20 +39,27 @@ let diskBudget = 512 * 1024 * 1024
 export function setMediaDiskBudgetForTesting(bytes: number): void {
   diskBudget = bytes
 }
-/** 同时回源的路数。预览只有几十 KB，两路铺不满一屏；再多会挤占同时进行的上传与原图下载。 */
-const MAX_ACTIVE = 6
-let active = 0
+interface Lane {
+  readonly limit: number
+  active: number
+  readonly waiting: Waiting[]
+}
+/** 预览很小，可以多路铺满一屏；原图一张就占几十 MB 内存，仍只放两路，免得移动端页面被撑崩。 */
+const lanes: Record<Variant, Lane> = {
+  preview: { limit: 6, active: 0, waiting: [] },
+  original: { limit: 2, active: 0, waiting: [] },
+}
 interface Waiting {
+  readonly lane: Lane
   /** 用户点出来的取图排在前面。 */
   urgent: boolean
   resume: () => void
   /** 没人再要这张图了就放弃排队并返回 true。 */
   abandon: () => boolean
 }
-const waiting: Waiting[] = []
 
 /**
- * 回源路数有上限。作品页一进来就在铺几十张预览，用户这时点「复用配置」「编辑」「看原图」，
+ * 预览与原图各有回源上限。作品页一进来就在铺几十张预览，用户这时点「复用配置」「编辑」「看原图」，
  * 要取的那几张会排在整页预览后面——2026-09-22 生产实测，刚加载完就点复用要等 21s。
  * 所以队列分两档：用户点出来的插到所有背景预览之前，背景之间仍按先来后到。
  */
@@ -62,6 +69,7 @@ const queued = new Map<string, Waiting>()
 const urgentIntent = new Set<string>()
 
 function enqueue(entry: Waiting): void {
+  const { waiting } = entry.lane
   const firstBackground = entry.urgent ? waiting.findIndex((item) => !item.urgent) : -1
   if (firstBackground >= 0) waiting.splice(firstBackground, 0, entry)
   else waiting.push(entry)
@@ -70,6 +78,7 @@ function enqueue(entry: Waiting): void {
 function promote(key: string): void {
   const entry = queued.get(key)
   if (!entry || entry.urgent) return
+  const { waiting } = entry.lane
   const index = waiting.indexOf(entry)
   // 已出队、正等被唤醒的那一路不在 waiting 里了，不能 splice(-1) 误删队尾别人的请求。
   if (index < 0) return
@@ -78,10 +87,27 @@ function promote(key: string): void {
   enqueue(entry)
 }
 
-async function bounded<T>(work: () => Promise<T>, urgent: boolean, key: string): Promise<T> {
-  if (active >= MAX_ACTIVE) {
+/** 没人再要就同步摘掉登记：滑回来重新要这张图时必须另起一次，不能接到这个将被拒绝的请求上。 */
+function dropUnwanted(key: string): boolean {
+  if (loading.get(key)?.wanted !== 0) return false
+  loading.delete(key)
+  return true
+}
+
+const unwanted = () => new DOMException('Media preview no longer needed', 'AbortError')
+
+async function bounded<T>(
+  lane: Lane,
+  work: () => Promise<T>,
+  urgent: boolean,
+  key: string,
+): Promise<T> {
+  // 查本机缓存那会儿就已经滑走的，不占名额。
+  if (!urgent && dropUnwanted(key)) throw unwanted()
+  if (lane.active >= lane.limit) {
     await new Promise<void>((resolve, reject) => {
       const entry: Waiting = {
+        lane,
         urgent,
         resume: () => {
           // 出队即同步摘掉，避免唤醒前的微任务窗口里还能被 promote 找到。
@@ -89,25 +115,23 @@ async function bounded<T>(work: () => Promise<T>, urgent: boolean, key: string):
           resolve()
         },
         abandon: () => {
-          if (entry.urgent || loading.get(key)?.wanted !== 0) return false
-          // 同步摘掉：滑回来重新要这张图时必须另起一次，不能接到这个将被拒绝的请求上。
-          loading.delete(key)
+          if (entry.urgent || !dropUnwanted(key)) return false
           if (queued.get(key) === entry) queued.delete(key)
-          reject(new DOMException('Media preview no longer needed', 'AbortError'))
+          reject(unwanted())
           return true
         },
       }
       queued.set(key, entry)
       enqueue(entry)
     })
-  } else active++
+  } else lane.active++
   try {
     return await work()
   } finally {
-    let next = waiting.shift()
-    while (next?.abandon()) next = waiting.shift()
+    let next = lane.waiting.shift()
+    while (next?.abandon()) next = lane.waiting.shift()
     if (next) next.resume()
-    else active--
+    else lane.active--
   }
 }
 
@@ -185,15 +209,33 @@ function remember(key: string, data: string): void {
   cacheSize += data.length
 }
 
+/** 本会话估算的缓存占用。覆盖写会多算、别的标签页写入会少算，下次扫表时归正。 */
+let diskUsage: { scope: string; bytes: number } | undefined
+/** 落盘排队做：几路同时写会各扫一遍表。 */
+let persistTail: Promise<unknown> = Promise.resolve()
+
 /** 缓存是尽力而为：配额满、隐私模式、库被清掉都只该退化成回源，不该让取图失败。 */
 async function persist(media: CachedMedia): Promise<boolean> {
-  try {
-    await pruneCachedMedia(Math.max(diskBudget - media.bytes, 0))
-    await putCachedMedia(media)
-    return true
-  } catch {
-    return false
-  }
+  const scope = scopedStorageName('media')
+  const run = persistTail.then(async () => {
+    try {
+      const known = diskUsage?.scope === scope ? diskUsage.bytes : undefined
+      let bytes = known ?? Number.POSITIVE_INFINITY
+      // 只在本会话第一次、或估算超限时才扫全表；多腾一成，免得缓存满了以后每张图都扫一遍。
+      if (bytes + media.bytes > diskBudget)
+        bytes = await pruneCachedMedia(
+          Math.max((known === undefined ? diskBudget : diskBudget * 0.9) - media.bytes, 0),
+        )
+      await putCachedMedia(media)
+      diskUsage = { scope, bytes: bytes + media.bytes }
+      return true
+    } catch {
+      diskUsage = undefined
+      return false
+    }
+  })
+  persistTail = run
+  return run
 }
 
 /**
@@ -249,6 +291,7 @@ export async function resolveMediaSource(
       return data
     }
     return bounded(
+      lanes[variant],
       async () => {
         assertScope()
         const deadline = variant === 'original' ? new AbortController() : undefined
