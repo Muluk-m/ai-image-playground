@@ -1112,9 +1112,14 @@ export async function fetchImageDataUrl(
   const attempts = options?.attempts ?? IMAGE_FETCH_ATTEMPTS
   const maxBytes = options?.maxBytes ?? IMAGE_MAX_BYTES
   for (let attempt = 1; ; attempt++) {
+    let httpStatus: number | undefined
+    let responseTraceId: string | undefined
+    let oversized = false
     try {
       const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
         const res = await authenticatedBffFetch(url, { signal: inner })
+        httpStatus = res.status
+        responseTraceId = traceIdOf(res)
         touch()
         if (!res.ok) {
           if (options?.completedResult && (await isMissingQueueResult(res, 'image_not_found'))) {
@@ -1123,19 +1128,35 @@ export async function fetchImageDataUrl(
           return { ok: false } as const
         }
         const mime = res.headers.get('content-type') ?? fallbackMime
-        return { ok: true, mime, bytes: await readBodyWithProgress(res, touch, maxBytes) } as const
+        try {
+          return {
+            ok: true,
+            mime,
+            bytes: await readBodyWithProgress(res, touch, maxBytes),
+          } as const
+        } catch (readErr) {
+          if (readErr instanceof UserFacingError) oversized = true
+          throw readErr
+        }
       })
       if (!fetched.ok) {
         throw new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
       }
       return bytesToDataUrl(fetched.bytes, fetched.mime)
     } catch (error) {
-      if (error instanceof UserFacingError || signal?.aborted) throw error
-      if (attempt >= attempts) {
+      if (signal?.aborted) throw error
+      const nonRetryable = error instanceof UserFacingError
+      if (nonRetryable || attempt >= attempts) {
+        let failureKind: 'timeout' | 'http' | 'oversize' | 'network' = 'network'
+        if (error instanceof RequestTimeoutError) failureKind = 'timeout'
+        else if (oversized) failureKind = 'oversize'
+        else if (httpStatus !== undefined && httpStatus >= 400) failureKind = 'http'
         reportQueueStall('image-exhausted', requestId, {
           attempt,
           index,
-          failureKind: error instanceof RequestTimeoutError ? 'timeout' : 'network',
+          ...(httpStatus !== undefined ? { httpStatus } : {}),
+          ...(responseTraceId ? { traceId: responseTraceId } : {}),
+          failureKind,
           errorName: error instanceof RequestTimeoutError ? 'TimeoutError' : errorNameOf(error),
         })
         throw error

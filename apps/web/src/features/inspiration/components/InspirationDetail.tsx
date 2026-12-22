@@ -61,7 +61,6 @@ export default function InspirationDetail() {
   const togglePin = useStore((s) => s.toggleInspirationPin)
   const showToast = useStore((s) => s.showToast)
   const { t } = useTranslation(['inspiration', 'common'])
-  const [imageSrc, setImageSrc] = useState('')
   const [, setMeasured] = useState(0)
   const [pendingAction, setPendingAction] = useState<'apply' | 'reference' | null>(null)
   const pendingRef = useRef(false)
@@ -116,24 +115,6 @@ export default function InspirationDetail() {
       if (inspirationDetailIdFromHash() === item.id) writeInspirationHash(null)
     }
   }, [item])
-
-  useEffect(() => {
-    if (!item || item.referenceImages?.length) return
-    const small = inspirationImageUrl(outputUrl, 480)
-    const large = inspirationImageUrl(outputUrl, 1400)
-    setImageSrc(small)
-    if (small === large) return
-    let cancelled = false
-    const image = new Image()
-    image.onload = () => {
-      if (!cancelled) setImageSrc(large)
-    }
-    image.src = large
-    return () => {
-      cancelled = true
-      image.onload = null
-    }
-  }, [item, outputUrl])
 
   useEffect(() => {
     for (const neighbor of [previous, next]) {
@@ -329,11 +310,11 @@ export default function InspirationDetail() {
               </figure>
             </div>
           ) : (
-            <img
-              src={imageSrc || inspirationImageUrl(outputUrl, 480)}
+            <DetailSingleImage
+              key={`${item.id}:${outputUrl}`}
+              url={outputUrl}
               alt={inspirationTitle(item)}
-              className="max-h-full max-w-full rounded-lg object-contain"
-              onLoad={(event) => remember(event.currentTarget)}
+              onMeasured={remember}
             />
           )}
           <Button
@@ -531,6 +512,51 @@ export default function InspirationDetail() {
         </div>
       </div>
     </Overlay>
+  )
+}
+
+function DetailSingleImage({
+  url,
+  alt,
+  onMeasured,
+}: {
+  url: string
+  alt: string
+  onMeasured: (image: HTMLImageElement) => void
+}) {
+  const small = inspirationImageUrl(url, 480)
+  const large = inspirationImageUrl(url, 1400)
+  const [src, setSrc] = useState(small)
+  const fallbackAttemptedRef = useRef(false)
+
+  useEffect(() => {
+    if (small === large || fallbackAttemptedRef.current) return
+    let cancelled = false
+    const image = new Image()
+    image.onload = () => {
+      if (!cancelled && !fallbackAttemptedRef.current) setSrc(large)
+    }
+    image.src = large
+    return () => {
+      cancelled = true
+      image.onload = null
+    }
+  }, [small, large])
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="max-h-full max-w-full rounded-lg object-contain"
+      onLoad={(event) => onMeasured(event.currentTarget)}
+      onError={(event) => {
+        if (fallbackAttemptedRef.current) return
+        const original = inspirationCoverOriginalUrl(url, event.currentTarget)
+        if (!original) return
+        fallbackAttemptedRef.current = true
+        setSrc(original)
+      }}
+    />
   )
 }
 

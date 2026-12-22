@@ -169,7 +169,7 @@ const STALL_STAGES = [
   'image-exhausted',
 ]
 const STALL_PHASES = [...TASK_PROGRESS_PHASES, 'running']
-const STALL_FAILURES = ['timeout', 'network', 'http', 'decode']
+const STALL_FAILURES = ['timeout', 'network', 'http', 'decode', 'oversize']
 const STALL_ERRORS = [
   'Error',
   'TypeError',
@@ -178,6 +178,8 @@ const STALL_ERRORS = [
   'NetworkError',
   'SecurityError',
   'TimeoutError',
+  'UserFacingError',
+  'ImageDeliveryError',
 ]
 
 function allowedValue(value: unknown, allowed: readonly string[]): string | undefined {
