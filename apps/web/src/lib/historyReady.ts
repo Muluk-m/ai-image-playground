@@ -16,6 +16,16 @@ export function isHistoryReady(): boolean {
   return ready
 }
 
+export function whenHistoryReady(): Promise<void> {
+  if (ready) return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = subscribeHistoryReady(() => {
+      stop()
+      resolve()
+    })
+  })
+}
+
 export function subscribeHistoryReady(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)

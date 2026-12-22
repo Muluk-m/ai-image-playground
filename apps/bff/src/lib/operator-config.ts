@@ -13,6 +13,7 @@ import {
   type QuotaValues,
   RETIRED_CAPABILITIES,
   RETIRED_QUOTAS,
+  retentionStartsAt,
 } from '@image-playground/shared'
 import { MEDIA_UPLOAD_MAX_PIXELS } from './media-image-limits'
 import { isObject } from './type-guards'
@@ -399,15 +400,19 @@ export function mediaLimits(config: ResolvedOperatorConfig): MediaLimits | undef
 }
 
 /**
- * 生成记录保留天数，只在回收真正删东西时给出：dry-run 或停用时不对用户承诺「只留 N 天」。
+ * 生成记录的保留天数与开始日期，只在到期删除真正启用时给出：dry-run 或没填日期时不对用户承诺「只留 N 天」。
+ * 开始日期之前就给，前端据此提前预告。
  */
-export function generationRetentionDays(config: ResolvedOperatorConfig): number | undefined {
+export function generationRetention(
+  config: ResolvedOperatorConfig,
+): { days: number; startsAt: number } | undefined {
   const days = config.quotas['sync:generation-retention-days']
   const enabled = (['accounts:sync', 'sync:media-cleanup', 'sync:media-retention'] as const).every(
     (key) => config.capabilities[key],
   )
   if (!enabled) return undefined
-  return days > 0 ? days : undefined
+  const startsAt = retentionStartsAt(config.quotas['sync:generation-retention-start'])
+  return days > 0 && startsAt !== undefined ? { days, startsAt } : undefined
 }
 
 export function clientCapabilityManifest(config: ResolvedOperatorConfig): ClientCapabilityManifest {
@@ -415,11 +420,16 @@ export function clientCapabilityManifest(config: ResolvedOperatorConfig): Client
   for (const key of clientCapabilityKeys) manifest[key] = config.capabilities[key]
   const limits = attachmentLimits(config)
   const media = mediaLimits(config)
-  const retentionDays = generationRetentionDays(config)
+  const retention = generationRetention(config)
   return {
     ...manifest,
     ...(limits ? { attachmentLimits: limits } : {}),
     ...(media ? { mediaLimits: media } : {}),
-    ...(retentionDays ? { generationRetentionDays: retentionDays } : {}),
+    ...(retention
+      ? {
+          generationRetentionDays: retention.days,
+          generationRetentionStartsAt: retention.startsAt,
+        }
+      : {}),
   }
 }

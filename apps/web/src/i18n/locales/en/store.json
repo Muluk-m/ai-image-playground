@@ -50,6 +50,7 @@
     "canvasNotReady": "Wait for the canvas to save, then place it",
     "canvasPlaceFailed": "Could not place it on the canvas, try again later",
     "taskDeleteFailed": "Delete failed, try again later",
+    "favoriteFailed": "Couldn't save the favorite, try again later",
     "dataCleared": "The selected data has been cleared",
     "exported": "Data exported",
     "exportFailed": "Export failed: {{reason}}",

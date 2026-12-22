@@ -15,7 +15,7 @@ import {
   mergeHistory,
   receivePlatformPage,
   refreshPlatformGeneration,
-  setPlatformFavorite,
+  setPlatformFavorites,
   taskFromGeneration,
 } from '../../lib/platformGenerations'
 import { useStore } from '../../store'
@@ -263,7 +263,12 @@ it('第二页只替换它自己覆盖的那一段，上一页的记录不受影�
 
 it('收藏是本机标注，刷新缓存时留着', async () => {
   await receivePlatformPage([summary])
-  await setPlatformFavorite(summary.id, true)
+  useStore.setState((state) => ({
+    platformGenerations: state.platformGenerations.map((row) => ({
+      ...row,
+      favorite: true as const,
+    })),
+  }))
 
   await receivePlatformPage([{ ...summary, prompt: '改过的提示词' }])
 
@@ -273,6 +278,21 @@ it('收藏是本机标注，刷新缓存时留着', async () => {
     prompt: '改过的提示词',
     isFavorite: true,
   })
+})
+
+it('收藏以平台为准；旧版只存在本机的收藏补传前先留着', async () => {
+  await receivePlatformPage([{ ...summary, favorite: false }])
+  const rows = () => useStore.getState().platformGenerations
+  const local = { ...taskFromGeneration(summary), remoteOnly: undefined }
+  const shown = (patch: Partial<typeof local>) =>
+    Boolean(mergeHistory([{ ...local, ...patch }], rows())[0]!.isFavorite)
+
+  expect(shown({ isFavorite: true })).toBe(true)
+  expect(shown({ isFavorite: true, favoriteSynced: true })).toBe(false)
+
+  await setPlatformFavorites(new Map([[summary.id, { confirmed: true }]]))
+  expect(shown({ isFavorite: false })).toBe(true)
+  expect(mergeHistory([], rows())[0]).toMatchObject({ isFavorite: true })
 })
 
 it('列表刷新不抹掉同一封面详情里的多张产出', async () => {

@@ -26,7 +26,7 @@ import {
   taskVideoOutputUrl,
 } from '../lib/taskVideo'
 import { workSource } from '../lib/works'
-import { retryTask, setTaskFavorite, useStore } from '../store'
+import { retryTask, setTasksFavorite, useStore } from '../store'
 import type { TaskRecord } from '../types'
 import { JobProgress } from './assistant-ui/elements/job-progress'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
@@ -666,7 +666,7 @@ export default function TaskCard({
                     size="icon-xs"
                     onClick={() => {
                       if (!task.isFavorite) setFavoritePopSeq((n) => n + 1)
-                      void setTaskFavorite(task, !task.isFavorite)
+                      void setTasksFavorite([task], !task.isFavorite)
                     }}
                     className={
                       task.isFavorite

@@ -11,7 +11,8 @@ import {
   normalizeSettings,
 } from '../lib/apiProfiles'
 import { applyVideoDraftToStore, getCanvasWorkspaceProvider } from '../lib/appStorePort'
-import { accountScope } from '../lib/authScope'
+import { accountScope, isUserStorageScope } from '../lib/authScope'
+import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from '../lib/cloudMedia'
 import {
   deleteTask as dbDeleteTask,
@@ -23,6 +24,7 @@ import {
 import { projectGenerationActivity } from '../lib/generationActivity'
 import { startGeneration } from '../lib/generationJob'
 import { newGenerationConfirmation } from '../lib/generationRetryConfirmation'
+import { whenHistoryReady } from '../lib/historyReady'
 import {
   deleteCachedImageAndThumbnail,
   ensureImageCached,
@@ -37,7 +39,8 @@ import {
   dropPlatformGenerations,
   isPlatformGeneration,
   promptFromGeneration,
-  setPlatformFavorite,
+  setPlatformFavorites,
+  whenPlatformCacheLoaded,
 } from '../lib/platformGenerations'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
@@ -46,8 +49,11 @@ import {
   deleteRemoteGenerationOutput,
   deleteRemoteGenerations,
   deleteRemoteGenerationsMatching,
+  isGenerationId,
   mediaRef,
   readRemoteGeneration,
+  reportFavoritesSynced,
+  setRemoteFavorites,
 } from '../lib/remoteGenerations'
 import { cloudReuseSourceFromTask, reuseCloudGeneration } from '../lib/reuseCloudGeneration'
 import { storedImageDeliveryStatus } from '../lib/taskError'
@@ -75,6 +81,7 @@ import {
   imageIdsInUse,
   referencedNow,
   updateTaskInStore,
+  updateTasksInStore,
   useStore,
 } from './state'
 import {
@@ -776,16 +783,135 @@ export async function removeMatchingWorks(
     )
 }
 
+const platformIdOf = (task: TaskRecord) => task.bffRequestId ?? task.id
+
+/** 平台上可能有对应记录的那些 id；没登录或没开云同步时收藏只存在本机。 */
+function favoritePlatformIds(tasks: readonly TaskRecord[]): string[] {
+  if (!isUserStorageScope() || !isClientCapabilityEnabled('accounts:sync')) return []
+  return tasks.map(platformIdOf).filter(isGenerationId)
+}
+
+/** 收藏请求排队发，连点时平台按点击顺序收到；序号认出哪一次是最后一次。 */
+let favoriteQueue: Promise<unknown> = Promise.resolve()
+const favoriteTurns = new Map<string, number>()
+let favoriteTurn = 0
+
+function sendFavorites(ids: readonly string[], favorite: boolean) {
+  const sameAccount = accountScope()
+  const sent = favoriteQueue.then(() => (sameAccount() ? setRemoteFavorites(ids, favorite) : null))
+  favoriteQueue = sent.catch(() => undefined)
+  return sent
+}
+
 /**
- * 收藏是本机对一条记录的标注。本机记录写在记录本身上；平台记录写在它的缓存行上——
- * 平台不知道也不该知道谁收藏了什么，缓存刷新时这个标注留着。
+ * 收藏 / 取消收藏。收藏着的作品平台不会到期删除，所以要平台收下才算数：
+ * 界面先变、标成待确认，平台没收下就退回原样并提示，不让用户以为已经留住了。
  */
-export async function setTaskFavorite(task: TaskRecord, favorite: boolean): Promise<void> {
-  if (task.remoteOnly) {
-    await setPlatformFavorite(task.id, favorite)
-    return
+export async function setTasksFavorite(
+  tasks: readonly TaskRecord[],
+  favorite: boolean,
+): Promise<boolean> {
+  const changed = tasks.filter((task) => Boolean(task.isFavorite) !== favorite)
+  const remote = new Set(favoritePlatformIds(changed))
+  const sameAccount = accountScope()
+  const { tasks: stored, platformGenerations } = useStore.getState()
+  const tasksBefore = new Map(stored.map((task) => [task.id, task]))
+  const rowsBefore = new Map(platformGenerations.map((row) => [row.id, row]))
+  const turn = ++favoriteTurn
+  for (const id of remote) favoriteTurns.set(id, turn)
+
+  const local = changed.filter((task) => !task.remoteOnly)
+  updateTasksInStore(
+    new Map(local.map((task) => [task.id, { isFavorite: favorite, favoriteSynced: false }])),
+  )
+  await setPlatformFavorites(new Map([...remote].map((id) => [id, { pending: favorite }])))
+  if (!remote.size) return true
+
+  const result = await sendFavorites([...remote], favorite)
+  if (!result || !sameAccount()) return false
+  const latest = (id: string) => favoriteTurns.get(id) === turn
+  // 只在平台上的作品，平台说没有就是没留住；本机作品平台上没有对应记录时，收藏留在本机即可。
+  const lost = (task: TaskRecord) =>
+    result.failed.has(platformIdOf(task)) ||
+    (task.remoteOnly === true && !result.saved.has(platformIdOf(task)))
+  const settled = changed.filter((task) => remote.has(platformIdOf(task)))
+  updateTasksInStore(
+    new Map(
+      settled
+        .filter((task) => !task.remoteOnly && latest(platformIdOf(task)))
+        .map((task) => {
+          const before = tasksBefore.get(task.id)
+          return [
+            task.id,
+            lost(task)
+              ? { isFavorite: before?.isFavorite, favoriteSynced: before?.favoriteSynced }
+              : { favoriteSynced: true },
+          ]
+        }),
+    ),
+  )
+  const rows = useStore.getState().platformGenerations
+  const pendingNow = new Map(rows.map((row) => [row.id, row.favorite]))
+  await setPlatformFavorites(
+    new Map(
+      settled.map((task) => {
+        const id = platformIdOf(task)
+        const pending = latest(id)
+          ? lost(task)
+            ? rowsBefore.get(id)?.favorite
+            : undefined
+          : pendingNow.get(id)
+        return [id, { pending, ...(result.saved.has(id) ? { confirmed: favorite } : {}) }]
+      }),
+    ),
+  )
+  const failed = settled.some((task) => latest(platformIdOf(task)) && lost(task))
+  if (failed)
+    useStore.getState().showToast(i18next.t('toast.favoriteFailed', { ns: 'store' }), 'error')
+  return !failed
+}
+
+let favoritesReported: (() => boolean) | null = null
+
+/**
+ * 补传平台还没确认的收藏：旧版只存在本机的，和上次关页面、断网没发出去的。没传成的下次读作品列表
+ * 时再来。全部传完才告诉平台「补传完了」，在此之前这个账号的作品不会到期。
+ */
+export async function syncLocalFavorites(): Promise<void> {
+  const sameAccount = accountScope()
+  await whenHistoryReady()
+  await whenPlatformCacheLoaded()
+  if (!sameAccount()) return
+  const { tasks, platformGenerations } = useStore.getState()
+  const local = tasks.filter((task) => task.isFavorite && !task.favoriteSynced)
+  for (const favorite of [true, false]) {
+    const rows = platformGenerations.filter((row) => row.favorite === favorite)
+    const ids = [
+      ...new Set([...(favorite ? favoritePlatformIds(local) : []), ...rows.map((row) => row.id)]),
+    ].filter(isGenerationId)
+    if (!ids.length) continue
+    const turns = new Map(ids.map((id) => [id, favoriteTurns.get(id)]))
+    const result = await sendFavorites(ids, favorite)
+    if (!result || !sameAccount()) return
+    // 补传途中用户又点过的，由那一次点击收尾。
+    const done = new Set(
+      ids.filter((id) => !result.failed.has(id) && favoriteTurns.get(id) === turns.get(id)),
+    )
+    if (favorite)
+      updateTasksInStore(
+        new Map(
+          local
+            .filter((task) => done.has(platformIdOf(task)))
+            .map((task) => [task.id, { favoriteSynced: true }]),
+        ),
+      )
+    await setPlatformFavorites(
+      new Map([...done].map((id) => [id, result.saved.has(id) ? { confirmed: favorite } : {}])),
+    )
+    if (result.failed.size) return
   }
-  updateTaskInStore(task.id, { isFavorite: favorite })
+  if (favoritesReported?.()) return
+  if ((await reportFavoritesSynced()) && sameAccount()) favoritesReported = sameAccount
 }
 
 /**

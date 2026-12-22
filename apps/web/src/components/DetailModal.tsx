@@ -28,7 +28,7 @@ import {
   retryTask,
   reuseConfig,
   sendTaskToCanvas,
-  setTaskFavorite,
+  setTasksFavorite,
   useStore,
 } from '../store'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
@@ -341,7 +341,7 @@ export default function DetailModal() {
   }
 
   const handleToggleFavorite = () => {
-    void setTaskFavorite(task, !task.isFavorite)
+    void setTasksFavorite([task], !task.isFavorite)
   }
 
   const activity = activityFromRecord(task)

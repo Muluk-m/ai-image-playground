@@ -96,6 +96,8 @@ async function persistTaskMigration(tasks: readonly TaskRecord[]): Promise<void>
 
 /** 初始化：从 IndexedDB 加载任务与平台记录缓存，按需恢复输入图片，并清理孤立图片 */
 export async function initStore() {
+  // 平台记录的权威在平台，本机只留一份可整体替换的缓存，作品页第一帧靠它有东西可看。
+  void loadPlatformGenerations()
   let tasks: TaskRecord[]
   try {
     const storedTasks = await getAllTasks()
@@ -107,8 +109,6 @@ export async function initStore() {
     // 读盘失败也结束骨架，后面的清理仍不跑。
     markHistoryReady()
   }
-  // 平台记录的权威在平台，本机只留一份可整体替换的缓存，作品页第一帧靠它有东西可看。
-  void loadPlatformGenerations()
   const retiredCustom = tasks.filter((task) => task.customRecoverable)
   if (retiredCustom.length) {
     const cleared = tasks.map((task) =>

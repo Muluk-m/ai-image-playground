@@ -10,7 +10,7 @@
   "privacy": {
     "documentTitle": "Privacy policy - Muvloom",
     "title": "Privacy policy",
-    "updated": "Last updated: 28 October 2026",
+    "updated": "Last updated: 22 December 2026",
     "intro": "This policy describes how Muvloom handles information when you use its AI image and video tools. It applies together with the terms of service. The operator only collects data for capabilities that are actually enabled on this deployment."
   },
   "sections": {
@@ -48,7 +48,7 @@
     },
     "retention": {
       "title": "Retention",
-      "body": "Account details, works, and credit records are kept while the account is active so you can keep creating and syncing. You can delete works in the product. An account-deletion request is handled within a reasonable time, except for transaction, security, or audit records the law requires us to keep.\n\nServer logs are kept only for a shorter period needed to investigate problems. Data stored only in your browser is under your control."
+      "body": "Account details and credit records are kept while the account is active. From 22 January 2027, images in your works are deleted automatically 30 days after they are generated and cannot be recovered. Images you favorite, and images still used in your assets, canvases, or chats, are kept.\n\nYou can delete works in the product. A deleted image that is not used anywhere else starts to be removed from our servers after 1 day and cannot be recovered. An account-deletion request is handled within a reasonable time, except for transaction, security, or audit records the law requires us to keep.\n\nServer logs are kept only for a shorter period needed to investigate problems. Data stored only in your browser is under your control."
     },
     "contact": {
       "title": "Contact",

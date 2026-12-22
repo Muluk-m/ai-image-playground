@@ -16,11 +16,15 @@ const cloud = vi.hoisted(() => ({
 const preview = vi.hoisted(() => ({ url: null as string | null, loading: false }))
 vi.mock('../../../../hooks/useCloudGenerations', () => ({ useCloudGenerations: () => cloud }))
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
+const retention = vi.hoisted(() => ({
+  value: undefined as { days: number; startsAt: number } | undefined,
+}))
 const removeMatchingWorks = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('../../../../auth/AuthContext', () => ({ useAuth: () => auth }))
 vi.mock('../../../../lib/clientCapabilities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/clientCapabilities')>()),
   isClientCapabilityEnabled: () => true,
+  getGenerationRetention: () => retention.value,
 }))
 vi.mock('../../../../store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../store')>()),
@@ -71,6 +75,7 @@ beforeEach(() => {
   preview.url = null
   auth.user = null
   cloud.snapshot = null
+  retention.value = undefined
   removeMatchingWorks.mockClear()
   markHistoryReady()
   cloud.loadMore.mockReset()
@@ -287,6 +292,21 @@ it('预览还在取时画骨架，取不到才画占位图标', async () => {
   preview.loading = false
   await act(async () => useStore.setState({ tasks: [{ ...task(0) }] }))
   expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).toBeNull()
+})
+
+it('到期删除开始前预告日期，开始后只写保留天数；没启用不提示', async () => {
+  auth.user = { id: 'user-1' }
+  const text = async (value: typeof retention.value) => {
+    retention.value = value
+    await act(async () => root.render(<WorksTab key={String(value?.startsAt)} search="" />))
+    return host.textContent ?? ''
+  }
+  expect(await text(undefined)).not.toContain('自动删除')
+  expect(await text({ days: 30, startsAt: Date.now() + 40 * 86_400_000 })).toMatch(
+    /年.*日起，图片保留 30 天后自动删除，收藏的除外/,
+  )
+  expect(await text({ days: 30, startsAt: 1 })).not.toContain('日起')
+  expect(host.textContent).toContain('图片保留 30 天后自动删除，收藏的除外')
 })
 
 it('键盘：卡片自身回车打开详情，卡里按钮的回车留给按钮自己', async () => {

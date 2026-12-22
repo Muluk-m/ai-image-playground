@@ -21,6 +21,7 @@ const columns = {
   startedAt: table.started_at,
   completedAt: table.completed_at,
   revision: sql<string>`${table.revision}::text`,
+  favorite: sql<boolean>`${table.favorited_at} IS NOT NULL`,
   prompt: table.prompt,
   parameters: table.parameters,
   actualParameters: table.actual_parameters,
@@ -274,6 +275,30 @@ export async function deleteGenerations(userId: string, ids: readonly string[]):
     .where(and(eq(table.user_id, userId), inArray(table.id, [...ids]), isNull(table.deleted_at)))
     .returning({ id: table.id })
   return deleted.length
+}
+
+/** 批量收藏 / 取消收藏。别人的、不存在的和已删的 id 略过；重复收藏保留最初的时间。返回真正记下的 id。 */
+export async function setGenerationFavorites(
+  userId: string,
+  ids: readonly string[],
+  favorite: boolean,
+): Promise<string[]> {
+  const updated = await db
+    .update(table)
+    .set({
+      favorited_at: favorite ? sql`coalesce(${table.favorited_at}, now())` : null,
+    })
+    .where(and(eq(table.user_id, userId), inArray(table.id, [...ids]), isNull(table.deleted_at)))
+    .returning({ id: table.id })
+  return updated.map((row) => row.id)
+}
+
+/** 这个账号的旧收藏已经补传完；只记第一次，到期删除从这里再等一个保留期。 */
+export async function markFavoritesSynced(userId: string): Promise<void> {
+  await db
+    .update(schema.users)
+    .set({ favorites_synced_at: Date.now() })
+    .where(and(eq(schema.users.id, userId), isNull(schema.users.favorites_synced_at)))
 }
 
 /** 软删当前筛选下的全部作品，范围与 `countGenerations` 一致；还在生成的保留，免得扣了积分却看不到结果。 */
