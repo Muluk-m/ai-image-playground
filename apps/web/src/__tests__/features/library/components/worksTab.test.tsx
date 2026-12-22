@@ -13,7 +13,7 @@ const cloud = vi.hoisted(() => ({
   loadMore: vi.fn(),
   reload: vi.fn(),
 }))
-const preview = vi.hoisted(() => ({ url: null as string | null }))
+const preview = vi.hoisted(() => ({ url: null as string | null, loading: false }))
 vi.mock('../../../../hooks/useCloudGenerations', () => ({ useCloudGenerations: () => cloud }))
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
 const removeMatchingWorks = vi.hoisted(() => vi.fn(async () => {}))
@@ -27,7 +27,10 @@ vi.mock('../../../../store', async (importOriginal) => ({
   removeMatchingWorks,
 }))
 vi.mock('../../../../hooks/useImagePreview', () => ({
-  useImagePreview: (id?: string) => (id && preview.url ? { url: preview.url } : null),
+  useImagePreviewState: (id?: string) => ({
+    preview: id && preview.url ? { url: preview.url } : null,
+    loading: preview.loading,
+  }),
 }))
 
 import WorksTab from '../../../../features/library/components/WorksTab'
@@ -129,6 +132,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  preview.loading = false
   act(() => root.unmount())
   host.remove()
   vi.restoreAllMocks()
@@ -273,6 +277,16 @@ it('图还没加载时卡片是骨架，失败卡仍是原来的错误图标', a
   const failed = host.querySelector('[data-task-id="failed-work"]')
   expect(failed?.querySelector('[data-testid="work-tile-skeleton"]')).toBeNull()
   expect(failed?.querySelector('img')).toBeNull()
+})
+
+it('预览还在取时画骨架，取不到才画占位图标', async () => {
+  useStore.setState({ tasks: [task(0)] })
+  preview.loading = true
+  await act(async () => root.render(<WorksTab search="" />))
+  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).not.toBeNull()
+  preview.loading = false
+  await act(async () => useStore.setState({ tasks: [{ ...task(0) }] }))
+  expect(cards()[0]?.querySelector('[data-testid="work-tile-skeleton"]')).toBeNull()
 })
 
 it('键盘：卡片自身回车打开详情，卡里按钮的回车留给按钮自己', async () => {

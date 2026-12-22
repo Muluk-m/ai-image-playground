@@ -273,27 +273,33 @@ export function putCachedMedia(media: CachedMedia): Promise<IDBValidKey> {
   return dbTransaction(STORE_MEDIA, 'readwrite', (s) => s.put(media))
 }
 
-/** 把缓存压到 `budget` 字节以内，先删最久没用过的。返回删掉的字节数。 */
+/** 把缓存压到 `budget` 字节以内，先删最久没用过的。返回留下的字节数。 */
 export async function pruneCachedMedia(budget: number): Promise<number> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_MEDIA, 'readwrite')
     const store = tx.objectStore(STORE_MEDIA)
-    const totalRequest = store.getAll()
-    let removed = 0
-    totalRequest.onsuccess = () => {
-      const rows = (totalRequest.result as CachedMedia[]).sort(
-        (a, b) => a.lastUsedAt - b.lastUsedAt,
-      )
-      let total = rows.reduce((sum, row) => sum + row.bytes, 0)
+    const rows: Pick<CachedMedia, 'id' | 'bytes' | 'lastUsedAt'>[] = []
+    let total = 0
+    // 逐条走游标、只留元数据：`getAll` 会把几百 MB 像素一次读进内存。
+    const cursorRequest = store.openCursor()
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result
+      if (cursor) {
+        const { id, bytes, lastUsedAt } = cursor.value as CachedMedia
+        rows.push({ id, bytes, lastUsedAt })
+        total += bytes
+        cursor.continue()
+        return
+      }
+      rows.sort((a, b) => a.lastUsedAt - b.lastUsedAt)
       for (const row of rows) {
         if (total <= budget) break
         store.delete(row.id)
         total -= row.bytes
-        removed += row.bytes
       }
     }
-    tx.oncomplete = () => resolve(removed)
+    tx.oncomplete = () => resolve(total)
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error)
   })

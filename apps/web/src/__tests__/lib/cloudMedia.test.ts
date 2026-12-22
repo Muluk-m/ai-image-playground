@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { resolveMediaSource } from '../../lib/cloudMedia'
 
 /**
- * 回源限流是全局两路。作品页一进来就在铺预览，用户这时点复用 / 编辑 / 看原图，
+ * 回源限流：预览六路、原图两路。作品页一进来就在铺预览，用户这时点复用 / 编辑 / 看原图，
  * 那几张不能排在整页预览后面——2026-09-22 生产实测，刚加载完就点复用要等 21s。
  */
 const id = (n: number) => `aip-media:${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
@@ -21,7 +21,7 @@ beforeEach(() => {
     vi.fn(async (url: string) => {
       if (String(url).endsWith('/access')) {
         accessed.push(String(url))
-        // 取签名地址先挂住，制造「两路都占着、后面排队」的现场。
+        // 取签名地址先挂住，制造「六路都占着、后面排队」的现场。
         if (holding) await new Promise<void>((resolve) => release.push(resolve))
         return Response.json({
           originalUrl: 'https://media.example/bytes',
@@ -41,15 +41,14 @@ afterEach(async () => {
 })
 
 it('用户点出来的那张插在正在铺的预览之前', async () => {
-  const background = [1, 2, 3, 4].map((n) => resolveMediaSource(id(n), 'preview'))
-  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  const background = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => resolveMediaSource(id(n), 'preview'))
+  await vi.waitFor(() => expect(accessed).toHaveLength(6))
 
   const urgent = resolveMediaSource(id(9), 'original', true)
-  // 两路都占着，第三、四张背景预览还在队里；这时放行一路。
-  release.shift()?.()
+  // 预览六路都占着也不挡原图：它走自己的名额。
 
-  await vi.waitFor(() => expect(accessed).toHaveLength(3))
-  expect(accessed[2]).toContain('00000009')
+  await vi.waitFor(() => expect(accessed).toHaveLength(7))
+  expect(accessed[6]).toContain('00000009')
 
   holding = false
   for (const resume of release) resume()
@@ -58,14 +57,16 @@ it('用户点出来的那张插在正在铺的预览之前', async () => {
 })
 
 it('后台已在排队的同一张图，侧栏用 urgent 再要时把它提到队首，不跟着整页预览等', async () => {
-  const background = [11, 12, 13, 14].map((n) => resolveMediaSource(id(n), 'preview'))
-  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  const background = [11, 12, 13, 14, 15, 16, 17, 18].map((n) =>
+    resolveMediaSource(id(n), 'preview'),
+  )
+  await vi.waitFor(() => expect(accessed).toHaveLength(6))
 
-  const sidebar = resolveMediaSource(id(14), 'display', true)
+  const sidebar = resolveMediaSource(id(18), 'display', true)
   release.shift()?.()
 
-  await vi.waitFor(() => expect(accessed).toHaveLength(3))
-  expect(accessed[2]).toContain('00000014')
+  await vi.waitFor(() => expect(accessed).toHaveLength(7))
+  expect(accessed[6]).toContain('00000018')
 
   holding = false
   for (const resume of release) resume()
@@ -74,8 +75,8 @@ it('后台已在排队的同一张图，侧栏用 urgent 再要时把它提到�
 })
 
 it('后台那张还在查本机缓存、没进队列时侧栏就要了，入队时也排到背景预览前面', async () => {
-  const background = [31, 32, 34].map((n) => resolveMediaSource(id(n), 'preview'))
-  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  const background = [31, 32, 34, 35, 36, 37, 38].map((n) => resolveMediaSource(id(n), 'preview'))
+  await vi.waitFor(() => expect(accessed).toHaveLength(6))
   await new Promise((resolve) => setTimeout(resolve, 20))
 
   // 同一拍里：后台先要 33，侧栏紧接着 urgent 再要——这时 33 还在 getCachedMedia 里。
@@ -84,11 +85,62 @@ it('后台那张还在查本机缓存、没进队列时侧栏就要了，入队�
   await new Promise((resolve) => setTimeout(resolve, 20))
   release.shift()?.()
 
-  await vi.waitFor(() => expect(accessed).toHaveLength(3))
-  expect(accessed[2]).toContain('00000033')
+  await vi.waitFor(() => expect(accessed).toHaveLength(7))
+  expect(accessed[6]).toContain('00000033')
 
   holding = false
   for (const resume of release) resume()
   await expect(sidebar).resolves.toContain('data:')
   await Promise.all([...background, late])
+})
+
+it('滑走的预览不再占队：先取眼前的；滑回来能重新取，还有别处在等的不放弃', async () => {
+  const running = [41, 42, 43, 44, 45, 46].map((n) => resolveMediaSource(id(n), 'preview'))
+  await vi.waitFor(() => expect(accessed).toHaveLength(6))
+  const gone = new AbortController()
+  const abandoned = resolveMediaSource(id(47), 'preview', false, gone.signal)
+  const shared = resolveMediaSource(id(48), 'preview', false, gone.signal)
+  const sharedElsewhere = resolveMediaSource(id(48), 'preview')
+  const visible = resolveMediaSource(id(49), 'preview')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  gone.abort()
+  const rejected = expect(abandoned).rejects.toThrow('no longer needed')
+
+  release.shift()?.()
+  await rejected
+  await vi.waitFor(() => expect(accessed).toHaveLength(7))
+  expect(accessed[6]).toContain('00000048')
+
+  const again = resolveMediaSource(id(47), 'preview')
+  holding = false
+  for (const resume of release) resume()
+  await expect(again).resolves.toContain('data:')
+  await Promise.all([...running, shared, sharedElsewhere, visible])
+  expect(accessed.filter((url) => url.includes('00000047'))).toHaveLength(1)
+})
+
+it('原图最多两路同时下载', async () => {
+  const originals = [61, 62, 63].map((n) => resolveMediaSource(id(n), 'original', true))
+  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(accessed).toHaveLength(2)
+  holding = false
+  for (const resume of release) resume()
+  await Promise.all(originals)
+  expect(accessed).toHaveLength(3)
+})
+
+it('还在排队时滑走又滑回，沿用原来的请求，不被放弃', async () => {
+  const running = [71, 72, 73, 74, 75, 76].map((n) => resolveMediaSource(id(n), 'preview'))
+  await vi.waitFor(() => expect(accessed).toHaveLength(6))
+  const gone = new AbortController()
+  const first = resolveMediaSource(id(77), 'preview', false, gone.signal)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  gone.abort()
+  const back = resolveMediaSource(id(77), 'preview')
+  holding = false
+  for (const resume of release) resume()
+  await expect(back).resolves.toContain('data:')
+  await Promise.all([...running, first])
+  expect(accessed.filter((url) => url.includes('00000077'))).toHaveLength(1)
 })
