@@ -61,7 +61,9 @@ export interface MediaRetentionSettings {
 }
 
 export function mediaRetentionSettings(operator = config.operator): MediaRetentionSettings {
-  const cleanup = operator.capabilities['sync:media-cleanup'] === true
+  const cleanup =
+    operator.capabilities['accounts:sync'] === true &&
+    operator.capabilities['sync:media-cleanup'] === true
   return {
     cleanup,
     expire: cleanup && operator.capabilities['sync:media-retention'] === true,
@@ -82,7 +84,8 @@ export interface MediaRetentionReport {
   deletedGenerations: GenerationSweepCounts
   expiredGenerations: GenerationSweepCounts
   deletedOutputs: { scanned: number; eligible: number; removed: number }
-  media: { eligible: number; removed: number; bytes: number }
+  /** `bytes` 是真正释放的，`eligibleBytes` 是只统计不删的那部分预计能释放的。 */
+  media: { eligible: number; removed: number; bytes: number; eligibleBytes: number }
   storage: { scanned: boolean; objects: number; bytes: number; removed: number }
 }
 
@@ -431,7 +434,7 @@ async function sweepGenerations(
       freeable.push(mediaId)
   }
   report.media.eligible += freeable.length
-  report.media.bytes += await reservedBytes(freeable)
+  report.media.eligibleBytes += await reservedBytes(freeable)
 }
 
 type RetireOutcome =
@@ -543,7 +546,7 @@ async function sweepDeletedOutputs(
             )
           if (count <= 1) {
             report.media.eligible += 1
-            report.media.bytes += await reservedBytes([candidate.mediaId])
+            report.media.eligibleBytes += await reservedBytes([candidate.mediaId])
           }
         }
         continue
@@ -660,7 +663,7 @@ async function sweepOrphanMedia(
     if (await mediaHeldOutsideGenerations(db, candidate.userId, candidate.id)) continue
     report.media.eligible += 1
     if (!settings.cleanup) {
-      report.media.bytes += await reservedBytes([candidate.id])
+      report.media.eligibleBytes += await reservedBytes([candidate.id])
       continue
     }
     await reclaimMediaList(candidate.userId, [candidate.id], report, { reason: 'orphan' })
@@ -877,7 +880,7 @@ export async function runMediaRetention(
     deletedGenerations: { scanned: 0, eligible: 0, protected: 0, removed: 0 },
     expiredGenerations: { scanned: 0, eligible: 0, protected: 0, removed: 0 },
     deletedOutputs: { scanned: 0, eligible: 0, removed: 0 },
-    media: { eligible: 0, removed: 0, bytes: 0 },
+    media: { eligible: 0, removed: 0, bytes: 0, eligibleBytes: 0 },
     storage: { scanned: false, objects: 0, bytes: 0, removed: 0 },
   }
   if (options.signal?.aborted) return report
