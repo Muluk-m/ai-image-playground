@@ -2,11 +2,12 @@ import type { GenerationPage } from '@image-playground/shared'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authenticatedBffFetch } from '../lib/authClient'
 import { scopedStorageName } from '../lib/authScope'
+import { flushFavorites, migrateLocalFavorites } from '../lib/favorites'
 import { receivePlatformPage } from '../lib/platformGenerations'
 import { canvasWorkPromotedEvent } from '../lib/promoteCanvasWork'
 import { bffBaseUrl } from '../lib/runtimeConfig'
 import { isVideoRecord, sourceOfRecord, type WorkSource, type WorksSnapshot } from '../lib/works'
-import { syncLocalFavorites, useStore } from '../store'
+import { useStore } from '../store'
 
 const PAGE_SIZE = 50
 
@@ -61,13 +62,15 @@ export function useCloudGenerations(enabled: boolean): CloudGenerations {
           if (!response.ok) throw new Error('load_failed')
           const page: GenerationPage = await response.json()
           if (!current()) return
+          await migrateLocalFavorites()
+          if (!current()) return
           const { dropped } = await receivePlatformPage(page.items, {
             until: cursorCreatedAt(next),
             hasMore: page.nextCursor !== null,
           })
           if (!current()) return
           setCursor(page.nextCursor)
-          if (!next) void syncLocalFavorites()
+          if (!next) void flushFavorites()
           const returned = page.items.map((item): [string, WorkSource] => [
             item.id,
             sourceOfRecord(item),

@@ -45,7 +45,6 @@ export {
   reuseConfig,
   sendTaskToCanvas,
   setTasksFavorite,
-  syncLocalFavorites,
 } from './store/taskOperations'
 export {
   getTaskApiProfile,

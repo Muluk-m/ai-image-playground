@@ -7,10 +7,19 @@ const setRemoteFavorites = vi.hoisted(() =>
   })),
 )
 const reportFavoritesSynced = vi.hoisted(() => vi.fn(async () => true))
+const online = async (ids: readonly string[]) => ({
+  saved: new Set(ids),
+  failed: new Set<string>(),
+})
 const offline = async (ids: readonly string[]) => ({
   saved: new Set<string>(),
   failed: new Set(ids),
 })
+const putCachedGeneration = vi.hoisted(() => vi.fn(async () => undefined))
+const disk = vi.hoisted(() => ({
+  getAllTasks: vi.fn(async (): Promise<unknown[]> => []),
+  getCachedGenerations: vi.fn(async (): Promise<unknown[]> => []),
+}))
 vi.mock('../../lib/remoteGenerations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/remoteGenerations')>()),
   setRemoteFavorites,
@@ -23,13 +32,18 @@ vi.mock('../../lib/clientCapabilities', async (importOriginal) => ({
 vi.mock('../../lib/db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/db')>()),
   putTask: async () => 'ok',
-  putCachedGeneration: async () => undefined,
+  putCachedGeneration,
+  ...disk,
 }))
 
 import { setClientStorageScope } from '../../lib/authScope'
-import { markHistoryReady } from '../../lib/historyReady'
-import { mergeHistory, type PlatformGenerationRow } from '../../lib/platformGenerations'
-import { setTasksFavorite, syncLocalFavorites, useStore } from '../../store'
+import { flushFavorites, migrateLocalFavorites, pendingFavorites } from '../../lib/favorites'
+import {
+  mergeHistory,
+  type PlatformGenerationRow,
+  receivePlatformPage,
+} from '../../lib/platformGenerations'
+import { setTasksFavorite, useStore } from '../../store'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
 
 const LOCAL = '11111111-1111-4111-8111-111111111111'
@@ -74,16 +88,19 @@ const row = (id: string, patch: Partial<PlatformGenerationRow> = {}): PlatformGe
 })
 const shown = () => {
   const { tasks, platformGenerations } = useStore.getState()
-  return mergeHistory(tasks, platformGenerations)
+  return mergeHistory(tasks, platformGenerations, pendingFavorites())
 }
 const favorites = () =>
   shown()
     .filter((one) => one.isFavorite)
     .map((one) => one.id)
 
+let account = 0
 beforeEach(() => {
-  setClientStorageScope('user-1')
-  markHistoryReady()
+  // 每个用例一个账号：清单、已确认的收藏都按账号或作品隔开。
+  setClientStorageScope(`user-${++account}`)
+  disk.getAllTasks.mockResolvedValue([])
+  disk.getCachedGenerations.mockResolvedValue([])
   setRemoteFavorites.mockClear()
   reportFavoritesSynced.mockClear()
   useStore.setState({ tasks: [task(LOCAL)], platformGenerations: [row(REMOTE)], toast: null })
@@ -98,11 +115,14 @@ it('收藏写给平台，本机记录和平台记录一起变', async () => {
   expect(favorites()).toEqual([])
 })
 
-it('平台没收下就退回原样并提示', async () => {
+it('平台没收下：收藏留在清单里重试，并提示还没同步上', async () => {
   setRemoteFavorites.mockImplementationOnce(offline)
   expect(await setTasksFavorite(shown(), true)).toBe(false)
-  expect(favorites()).toEqual([])
   expect(useStore.getState().toast).not.toBeNull()
+  expect(pendingFavorites()).toEqual({ [LOCAL]: true, [REMOTE]: true })
+  await flushFavorites()
+  expect(pendingFavorites()).toEqual({})
+  expect(favorites()).toEqual([LOCAL, REMOTE])
 })
 
 it('没登录时收藏只存在本机', async () => {
@@ -112,44 +132,66 @@ it('没登录时收藏只存在本机', async () => {
   expect(favorites()).toEqual([LOCAL])
 })
 
-it('连点按顺序发，前一次失败不影响最后一次的结果', async () => {
-  setRemoteFavorites.mockImplementationOnce(offline)
-  const first = setTasksFavorite(shown(), true)
-  const second = setTasksFavorite(shown(), false)
-  expect(await Promise.all([first, second])).toEqual([true, true])
-  expect(setRemoteFavorites.mock.calls.map((call) => call[1])).toEqual([true, false])
-  expect(favorites()).toEqual([])
-})
-
 it('平台上已经没有的作品不会显示成已收藏', async () => {
   setRemoteFavorites.mockResolvedValueOnce({ saved: new Set([LOCAL]), failed: new Set<string>() })
   expect(await setTasksFavorite(shown(), true)).toBe(false)
   expect(favorites()).toEqual([LOCAL])
 })
 
-it('旧版收藏补传一次，失败留到下次', async () => {
-  useStore.setState({
-    tasks: [task(LOCAL, { isFavorite: true })],
-    platformGenerations: [row(REMOTE, { favorite: true })],
-  })
-  setRemoteFavorites.mockImplementationOnce(offline)
-  await syncLocalFavorites()
-  expect(favorites()).toEqual([LOCAL, REMOTE])
-  expect(reportFavoritesSynced).not.toHaveBeenCalled()
-
-  await syncLocalFavorites()
-  await syncLocalFavorites()
-  expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
-  expect(setRemoteFavorites).toHaveBeenCalledTimes(2)
-  expect(setRemoteFavorites).toHaveBeenLastCalledWith([LOCAL, REMOTE], true)
-  expect(favorites()).toEqual([LOCAL, REMOTE])
+it('发送途中改主意，最后发出去的是最后一次点的', async () => {
+  let answer = () => {}
+  setRemoteFavorites.mockImplementationOnce(
+    (ids) =>
+      new Promise((resolve) => {
+        answer = () => resolve({ saved: new Set(ids), failed: new Set<string>() })
+      }),
+  )
+  const first = setTasksFavorite(shown(), true)
+  await vi.waitFor(() => expect(setRemoteFavorites).toHaveBeenCalledTimes(1))
+  const second = setTasksFavorite(shown(), false)
+  answer()
+  await Promise.all([first, second])
+  expect(setRemoteFavorites.mock.calls.map((call) => call[1])).toEqual([true, false])
+  expect(favorites()).toEqual([])
+  expect(pendingFavorites()).toEqual({})
 })
 
-it('请求没回来就关页面：留着待确认标记，下次补传', async () => {
-  setRemoteFavorites.mockImplementationOnce(() => new Promise(() => {}))
-  void setTasksFavorite(shown(), true)
-  await vi.waitFor(() => expect(setRemoteFavorites).toHaveBeenCalled())
-  const { tasks, platformGenerations } = useStore.getState()
-  expect(platformGenerations[0]).toMatchObject({ favorite: true, record: { favorite: false } })
-  expect(tasks[0]).toMatchObject({ isFavorite: true, favoriteSynced: false })
+it('连点后全部失败，留下的是最后一次的意图', async () => {
+  setRemoteFavorites.mockImplementation(offline)
+  await Promise.all([setTasksFavorite(shown(), true), setTasksFavorite(shown(), false)])
+  setRemoteFavorites.mockImplementation(online)
+  expect(favorites()).toEqual([])
+  expect(pendingFavorites()).toEqual({ [LOCAL]: false, [REMOTE]: false })
+})
+
+it('旧版收藏只迁移一次，全部补传成功才报告平台', async () => {
+  disk.getAllTasks.mockResolvedValue([task(LOCAL, { isFavorite: true })])
+  disk.getCachedGenerations.mockResolvedValue([row(REMOTE, { favorite: true })])
+  setRemoteFavorites.mockImplementationOnce(offline)
+  await migrateLocalFavorites()
+  await flushFavorites()
+  expect(reportFavoritesSynced).not.toHaveBeenCalled()
+  expect(favorites()).toEqual([LOCAL, REMOTE])
+
+  await flushFavorites()
+  expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
+  // 别的设备取消了收藏，这里不会当成旧收藏再传回去。
+  await migrateLocalFavorites()
+  await flushFavorites()
+  expect(setRemoteFavorites).toHaveBeenCalledTimes(2)
+  expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
+})
+
+it('读盘失败不算没有收藏：不报告平台，也不覆盖盘上的旧记录', async () => {
+  disk.getAllTasks.mockRejectedValueOnce(new Error('blocked'))
+  putCachedGeneration.mockClear()
+  await migrateLocalFavorites()
+  await receivePlatformPage([row(REMOTE).record])
+  await flushFavorites()
+  expect(reportFavoritesSynced).not.toHaveBeenCalled()
+  expect(putCachedGeneration).not.toHaveBeenCalled()
+
+  await migrateLocalFavorites()
+  await flushFavorites()
+  expect(reportFavoritesSynced).toHaveBeenCalledTimes(1)
 })
