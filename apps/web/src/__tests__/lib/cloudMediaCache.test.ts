@@ -114,7 +114,9 @@ it('没超上限时一个会话只扫一次缓存表，不随每张图重扫', a
   const scan = vi.spyOn(IDBObjectStore.prototype, 'openCursor')
   await Promise.all([21, 22, 23, 24].map((n) => media.resolveMediaSource(ref(n), 'preview')))
   // 建库升级也用游标，只数缓存表的。
-  const mediaScans = scan.mock.contexts.filter((store) => store.name === 'media')
+  const mediaScans = scan.mock.contexts.filter(
+    (store) => (store as { name: string }).name === 'media',
+  )
   expect(mediaScans).toHaveLength(1)
   scan.mockRestore()
 })
