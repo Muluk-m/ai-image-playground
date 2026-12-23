@@ -9,7 +9,11 @@ import {
   recordGeminiUsage,
   releaseGeminiReservation,
 } from '../gemini-budget'
-import { hasGeminiDirectPool } from '../gemini-key-config'
+import {
+  type GeminiDirectKey,
+  geminiDirectConcurrencyBucket,
+  hasGeminiDirectPool,
+} from '../gemini-key-config'
 import {
   beginGeminiProbe,
   classifyGeminiKeyFailure,
@@ -192,24 +196,44 @@ export const geminiImageExecutor: UpstreamExecutor = {
         onResolved?: () => void
         onRateLimit?: () => Promise<void>
       },
+      slot?: {
+        channelId: string
+        preacquiredRelease?: () => void
+        releasePending?: () => void
+      },
     ): Promise<UpstreamCallResult> => {
       const requestUrl = projectId ? vertexProjectUrl(target.url, projectId) : target.url
       const capLeftMs = capAt === undefined ? undefined : capAt - Date.now()
-      if (capLeftMs !== undefined && capLeftMs <= 0) throw new VertexTimeCapError()
+      if (capLeftMs !== undefined && capLeftMs <= 0) {
+        slot?.preacquiredRelease?.()
+        slot?.releasePending?.()
+        throw new VertexTimeCapError()
+      }
       const queueSignal =
         capLeftMs === undefined
           ? session.deadline.signal
           : AbortSignal.any([session.deadline.signal, AbortSignal.timeout(capLeftMs)])
-      const release = target.concurrency
-        ? await concurrencyGate
-            .acquire(target.concurrency.channelId, target.concurrency.limit, queueSignal)
-            .catch((error: unknown) => {
+      const gateChannelId = slot?.channelId ?? target.concurrency?.channelId
+      const acquireFromGate = () => {
+        const acquiring = concurrencyGate.acquire(
+          gateChannelId!,
+          target.concurrency!.limit,
+          queueSignal,
+        )
+        // acquire 已同步完成占位或入队，立刻释放待入队意向计数，避免重复计载或提前回落。
+        slot?.releasePending?.()
+        return acquiring
+      }
+      const release = slot?.preacquiredRelease
+        ? slot.preacquiredRelease
+        : target.concurrency && gateChannelId
+          ? await acquireFromGate().catch((error: unknown) => {
               if (session.deadline.timedOut) throw session.queueTimeoutError()
               if (capAt !== undefined && !session.deadline.signal.aborted && Date.now() >= capAt)
                 throw new VertexTimeCapError()
               throw error
             })
-        : undefined
+          : undefined
       const headers = buildHeaders(apiKey)
       const send = async () => {
         try {
@@ -268,19 +292,58 @@ export const geminiImageExecutor: UpstreamExecutor = {
       const rejected = new Set<string>()
       let lastError: unknown
 
+      const bucketChannelId = (key: GeminiDirectKey): string | undefined =>
+        target.concurrency
+          ? `${target.concurrency.channelId}@${geminiDirectConcurrencyBucket(key, base)}`
+          : undefined
+      const orderByLoad = (candidates: readonly GeminiDirectKey[]): GeminiDirectKey[] => {
+        if (!target.concurrency || !concurrencyGate.pendingCount) return [...candidates]
+        return [...candidates].sort((a, b) => {
+          const loadA = concurrencyGate.pendingCount!(bucketChannelId(a)!)
+          const loadB = concurrencyGate.pendingCount!(bucketChannelId(b)!)
+          return loadA - loadB || a.ordinal - b.ordinal
+        })
+      }
+      const tryAcquireKeySlot =
+        target.concurrency && concurrencyGate.tryAcquire
+          ? (key: GeminiDirectKey) =>
+              concurrencyGate.tryAcquire!(bucketChannelId(key)!, target.concurrency!.limit)
+          : undefined
+      const reservePendingKeySlot =
+        target.concurrency && concurrencyGate.reservePending
+          ? (key: GeminiDirectKey) => concurrencyGate.reservePending!(bucketChannelId(key)!)
+          : undefined
+      const reserveKey = async (exclude: ReadonlySet<string>, allowCooldown: boolean) => {
+        if (tryAcquireKeySlot) {
+          const immediate = await reserveGeminiDirectKey({
+            estimateMicroUsd: estimate,
+            exclude,
+            allowCooldown,
+            orderKeys: orderByLoad,
+            tryAcquireSlot: tryAcquireKeySlot,
+          })
+          if (immediate) return { ...immediate, slotAcquired: true }
+        }
+        const queued = await reserveGeminiDirectKey({
+          estimateMicroUsd: estimate,
+          exclude,
+          allowCooldown,
+          orderKeys: orderByLoad,
+          ...(reservePendingKeySlot ? { tryAcquireSlot: reservePendingKeySlot } : {}),
+        })
+        return queued ? { ...queued, slotAcquired: false } : null
+      }
+
       while (true) {
         throwIfAborted()
-        let reserved = await reserveGeminiDirectKey({ estimateMicroUsd: estimate, exclude: tried })
+        if (capAt !== undefined && Date.now() >= capAt) throw new VertexTimeCapError()
+        let reserved = await reserveKey(tried, false)
         let usedCooldownFallback = false
         if (!reserved) {
           // 常规选钥无可用（含前一把刚失效/冷却后其余都在 429 冷却，或首把 429 切去备钥后备钥报 403/失效）时，
           // 仅排除硬拒绝（401/quota/403）的 key，借冷却中且未超预算、未停用的 key 直接走退避与模型回落；
           // 全部超预算、停用或硬拒绝则仍返回 null。
-          reserved = await reserveGeminiDirectKey({
-            estimateMicroUsd: estimate,
-            exclude: rejected,
-            allowCooldown: true,
-          })
+          reserved = await reserveKey(rejected, true)
           usedCooldownFallback = reserved !== null
         }
         if (!reserved) {
@@ -292,7 +355,9 @@ export const geminiImageExecutor: UpstreamExecutor = {
           await reportGeminiPoolAvailability(target.model, false, probe)
           throw new GeminiDirectKeysExhaustedError(lastError)
         }
-        const { key: activeKey, reservationId } = reserved
+        const { key: activeKey, reservationId, releaseSlot, slotAcquired } = reserved
+        const preacquiredRelease = slotAcquired ? releaseSlot : undefined
+        const releasePending = slotAcquired ? undefined : releaseSlot
         tried.add(activeKey.fingerprint)
 
         let reservationSettled = false
@@ -300,6 +365,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
         let unresolvedDispatch = false
         let hasNextKey = false
         try {
+          throwIfAborted()
           if (!usedCooldownFallback) {
             const another = await selectGeminiDirectKey({
               estimateMicroUsd: estimate,
@@ -309,6 +375,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
             hasNextKey = another !== null
           }
 
+          const slotChannelId = bucketChannelId(activeKey)
           const result = await executeSingleFetch(
             target,
             activeKey.secret,
@@ -340,6 +407,13 @@ export const geminiImageExecutor: UpstreamExecutor = {
                     },
                   }),
             },
+            slotChannelId
+              ? {
+                  channelId: slotChannelId,
+                  ...(preacquiredRelease ? { preacquiredRelease } : {}),
+                  ...(releasePending ? { releasePending } : {}),
+                }
+              : undefined,
           )
           const actualImages = countGeminiResponseImages(result.payload)
           if (actualImages > 0) await reportGeminiPoolAvailability(target.model, true, probe)
@@ -455,6 +529,7 @@ export const geminiImageExecutor: UpstreamExecutor = {
           }
           throw error
         } finally {
+          releaseSlot?.()
           if (!reservationSettled) {
             await releaseGeminiReservation(reservationId)
           }
