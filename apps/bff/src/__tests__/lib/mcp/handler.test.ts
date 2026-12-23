@@ -298,4 +298,171 @@ describe('MCP JSON-RPC handler', () => {
     )
     expect(Array.isArray(unknownTool) ? null : unknownTool?.error?.code).toBe(-32601)
   })
+
+  it('lists models and projects, reads a canvas snapshot, and rejects missing scopes or bad params', async () => {
+    const { deps } = createDeps()
+    let seenLimit: number | undefined
+    const tracking: McpRuntimeDeps = {
+      ...deps,
+      listProjects: async (limit) => {
+        seenLimit = limit
+        return [{ id: PROJECT_ID, name: 'Demo' }]
+      },
+    }
+
+    const models = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 30,
+        method: 'tools/call',
+        params: { name: 'list_models', arguments: {} },
+      },
+      tracking,
+    )
+    expect(
+      JSON.parse(
+        ((Array.isArray(models) ? null : models?.result) as { content: Array<{ text: string }> })
+          .content[0]!.text,
+      ),
+    ).toEqual({
+      image: [{ id: 'gpt-image-2.5-flare', costTier: 'draft' }],
+      video: [{ id: 'sora-2' }],
+    })
+
+    const projects = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 31,
+        method: 'tools/call',
+        params: { name: 'list_projects', arguments: { limit: 7 } },
+      },
+      tracking,
+    )
+    expect(seenLimit).toBe(7)
+    expect(
+      JSON.parse(
+        (
+          (Array.isArray(projects) ? null : projects?.result) as {
+            content: Array<{ text: string }>
+          }
+        ).content[0]!.text,
+      ),
+    ).toEqual({ projects: [{ id: PROJECT_ID, name: 'Demo' }] })
+
+    const clamped = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 32,
+        method: 'tools/call',
+        params: { name: 'list_projects', arguments: { limit: 999 } },
+      },
+      tracking,
+    )
+    expect(seenLimit).toBe(50)
+    expect(Array.isArray(clamped) ? null : clamped?.error).toBeUndefined()
+
+    const canvas = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 33,
+        method: 'tools/call',
+        params: { name: 'read_canvas', arguments: { projectId: PROJECT_ID } },
+      },
+      tracking,
+    )
+    const snapshot = JSON.parse(
+      ((Array.isArray(canvas) ? null : canvas?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
+    )
+    expect(snapshot.projectId).toBe(PROJECT_ID)
+    expect(snapshot.nodes.map((node: { id: string }) => node.id).sort()).toEqual(['t1', 'v1'])
+    expect(snapshot.edges).toEqual([expect.objectContaining({ source: 't1', target: 'v1' })])
+
+    const badProject = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 34,
+        method: 'tools/call',
+        params: { name: 'read_canvas', arguments: { projectId: 'not-a-uuid' } },
+      },
+      tracking,
+    )
+    expect(Array.isArray(badProject) ? null : badProject?.error).toEqual({
+      code: -32602,
+      message: 'projectId must be a valid UUID',
+    })
+
+    const { deps: readOnly } = createDeps([])
+    for (const name of ['list_models', 'list_projects', 'read_canvas'] as const) {
+      const denied = await handleMcpJsonRpc(
+        {
+          jsonrpc: '2.0',
+          id: 35,
+          method: 'tools/call',
+          params: {
+            name,
+            arguments: name === 'read_canvas' ? { projectId: PROJECT_ID } : {},
+          },
+        },
+        readOnly,
+      )
+      expect(Array.isArray(denied) ? null : denied?.error).toEqual({
+        code: -32003,
+        message: 'missing_scope:images:read',
+      })
+    }
+  })
+
+  it('maps known domain errors and hides unknown exceptions behind Internal error', async () => {
+    const { deps } = createDeps()
+    const seen: unknown[] = []
+    const mapped: McpRuntimeDeps = {
+      ...deps,
+      readCanvasDoc: async () => {
+        throw new Error('project_not_found')
+      },
+      mapError: (error) =>
+        error instanceof Error && error.message === 'project_not_found'
+          ? { code: -32004, message: error.message }
+          : null,
+      onError: (error) => {
+        seen.push(error)
+      },
+    }
+    const known = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 40,
+        method: 'tools/call',
+        params: { name: 'read_canvas', arguments: { projectId: PROJECT_ID } },
+      },
+      mapped,
+    )
+    expect(Array.isArray(known) ? null : known?.error).toEqual({
+      code: -32004,
+      message: 'project_not_found',
+    })
+    expect(seen).toEqual([])
+
+    const unknown: McpRuntimeDeps = {
+      ...mapped,
+      readCanvasDoc: async () => {
+        throw new Error('secret database dsn')
+      },
+    }
+    const hidden = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 41,
+        method: 'tools/call',
+        params: { name: 'read_canvas', arguments: { projectId: PROJECT_ID } },
+      },
+      unknown,
+    )
+    expect(Array.isArray(hidden) ? null : hidden?.error).toEqual({
+      code: -32603,
+      message: 'Internal error',
+    })
+    expect(seen).toHaveLength(1)
+  })
 })
