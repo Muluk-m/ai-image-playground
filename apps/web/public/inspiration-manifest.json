@@ -1747,8 +1747,8 @@
       "title": "旅行照片变手绘手账",
       "description": "把真实旅行照片转成水彩与彩铅质感的手绘旅行插画。灵感改编自 Selina 的 GPT Image 2 案例。",
       "prompt": "以我上传的旅行照片为原图，保留人物身份、姿态、取景角度与城市地标，把画面转为精致的手绘旅行手账插画。用温暖的水彩、彩铅和轻微纸张纹理表现光线与建筑；在留白处加入克制的日期、地点和旅行小标注。画面要像真实旅人的手账跨页，文字清楚可读，不要改变人物数量或主要场景。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/curated-gpt-image-2/travel-journal-after.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/curated-gpt-image-2/travel-journal-after.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/gpt-image-2-travel-journal-edit-fab28422d151.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/gpt-image-2-travel-journal-edit-fab28422d151.png",
       "params": {
         "size": "auto"
       },
@@ -1766,7 +1766,7 @@
       "referenceImages": [
         {
           "name": "旅行原图",
-          "url": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/2d30546e-213a-475c-84dd-e0a00a70d1e9.png"
+          "url": "https://cms-r2.deepclick.com/travel-photo-2026-01-92497eba6fea.jpg"
         }
       ]
     },
@@ -1799,8 +1799,8 @@
       "title": "饺子主题杂志海报",
       "description": "以蒸汽、食物微距摄影和透明数字排版制作美食海报。灵感改编自 Mira 的 GPT Image 2 案例。",
       "prompt": "设计一张 4:5 竖版美食编辑海报。主视觉是黑色陶盘中热气腾腾的饺子，厨师的手正在撒香草，右侧露出竹蒸笼。让巨大的半透明数字 03 融入上升的蒸汽中，像空间结构一样与摄影叠合；底部用高挑、字距宽的英文衬线字排出 DUMPLINGS。整体以深色背景、细腻食物微距、克制的铜色与奶油色构成高级杂志设计。不要卡通风格，不要堆砌道具。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/curated-gpt-image-2/dumplings-poster.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/curated-gpt-image-2/dumplings-poster.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/gpt-image-2-dumplings-editorial-poster-14ddbd0e09ec.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/gpt-image-2-dumplings-editorial-poster-14ddbd0e09ec.jpg",
       "params": {
         "size": "auto",
         "quality": "high"
@@ -6186,8 +6186,8 @@
       "title": "一键清理背景游客",
       "description": "上传一张旅行照片，移除背景中的路人和杂物，让景点恢复干净。",
       "prompt": "请以我上传的照片为底图，仅清理背景里无关的游客和杂物。补全被遮挡的建筑、道路与景物，保持原有透视、光照和纹理连续。主角、服装、姿态、镜头视角、色彩和其余画面保持一致，不改变主角的脸或身形。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/2d30546e-213a-475c-84dd-e0a00a70d1e9.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/2d30546e-213a-475c-84dd-e0a00a70d1e9.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-01-92497eba6fea.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-01-92497eba6fea.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6210,8 +6210,8 @@
       "title": "旅行照片自然调光",
       "description": "上传逆光或曝光不均的旅行照，恢复天空与人物的层次。",
       "prompt": "请对我上传的旅行照片做自然的专业调光：压回过曝背景的高光细节，适度提亮人物阴影，校正白平衡与对比度，提升清晰度但不要过锐。保持人物身份、肤色、构图和真实摄影质感，不增删画面元素。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/4f885732-17cf-4363-a127-48a83e1178cf.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/4f885732-17cf-4363-a127-48a83e1178cf.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-02-9e7530062f10.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-02-9e7530062f10.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6234,8 +6234,8 @@
       "title": "蓝调天空与局部细节修整",
       "description": "上传一张照片，将天空调整为蓝调时刻，并修整指定小细节。",
       "prompt": "以我上传的照片为基础，把天空调整成日落后蓝调时刻的自然氛围，令整体环境光与天空一致。清理画面中显眼的杂乱细线，轻轻整理人物飞散的头发。只修改这些指定区域，人物五官、衣着、背景结构、视角与其他细节保持原样。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/714e1fa0-34b7-4096-8fa8-edf4d27047ed.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/714e1fa0-34b7-4096-8fa8-edf4d27047ed.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-03-264eddbf0833.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-03-264eddbf0833.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6258,8 +6258,8 @@
       "title": "自然质感人像美颜",
       "description": "上传人像照，保留本人特征，做轻度自然修饰。",
       "prompt": "请根据我上传的人像照片做轻度、真实的精修。保留此人的脸型、五官、年龄感和个人气质；适度均匀肤色、淡化临时瑕疵、提亮眼下、整理眉毛与发丝，妆容保持很淡。保留皮肤纹理与真实光线，衣着、姿态、背景和构图不变。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/f0176b80-a420-4dd8-8ace-048025865e29.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/f0176b80-a420-4dd8-8ace-048025865e29.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-04-4140cb941957.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-04-4140cb941957.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6282,8 +6282,8 @@
       "title": "拍立得里的 3D 旅行公仔",
       "description": "上传人物打卡照，让 Q 版公仔从手持拍立得中探出。",
       "prompt": "参考我上传的旅行人物照，制作一张写实的手持拍立得合影。拍立得照片里出现与本人服装和特征一致的全身 Q 版 3D 黏土公仔，约四头身，公仔的一部分自然越过相纸边框。相纸内外延续同一地点的景色与透视；相纸外为真实景点，不重复出现真人。手部握纸方式真实，光线统一。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/15c8ef99-484b-44c0-afbc-998e98c3af2b.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/15c8ef99-484b-44c0-afbc-998e98c3af2b.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-05-6eb672976497.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-05-6eb672976497.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6306,8 +6306,8 @@
       "title": "复古水彩旅行明信片",
       "description": "上传景点照，制作带留白和文字区的水彩明信片。",
       "prompt": "将我上传的景点照片制作成横版复古旅行明信片平面设计。保留主体的辨识度与原视角，将画面转成清透水彩，呈现纸张颗粒和自然笔触。右侧放主体插画并留出宽边距；左侧安排简洁的目的地标题、日期留白线和少量色卡。用温暖米白纸面、克制的复古排版，文字清晰可读；不要出现手机界面或水印。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/7376e36d-2ab8-40e8-b867-041902c65538.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/7376e36d-2ab8-40e8-b867-041902c65538.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-06-af82128f84ef.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-06-af82128f84ef.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6330,8 +6330,8 @@
       "title": "景点建筑变旅行贴纸",
       "description": "上传建筑打卡照，仅把核心建筑改为带白边的手绘贴纸。",
       "prompt": "在我上传的景点照片中，选出画面最有辨识度的一座建筑，把它在原位置重绘为手绘旅行贴纸。保留建筑轮廓、比例和标志性细节，用鲜明的平涂色块、手绘线条与轻微印刷纹理，并沿轮廓加一圈完整的白色模切边。建筑周围的人物、天空、地面和其他景物继续保持真实照片，不加文字。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/6f7f7564-cb04-4ddb-aa0b-947f8b26adfd.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/6f7f7564-cb04-4ddb-aa0b-947f8b26adfd.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-07-74c2ba42d216.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-07-74c2ba42d216.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6354,8 +6354,8 @@
       "title": "旅行碎片贴纸行李箱",
       "description": "上传空行李箱照及 3–7 张旅途照片，把回忆贴进行李箱。",
       "prompt": "请用第一张空行李箱照片作为底图，从其余 3 到 7 张旅行照片各提取一个代表性景物、美食或建筑，分别绘成有白色模切边的水彩纸质贴纸。将贴纸错落贴在行李箱上下两面的内衬中，大小有节奏、留出适当间隙，不越过箱体边缘或铰链。保留行李箱真实材质与原有光线，不直接铺放矩形照片。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1c8793b2-0408-46e7-ab32-faee9f8a555b.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1c8793b2-0408-46e7-ab32-faee9f8a555b.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-08-a8429c8b3a6f.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-08-a8429c8b3a6f.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6378,8 +6378,8 @@
       "title": "城市旅行拼贴海报",
       "description": "上传人像与城市照片，生成有地标、票据和撕纸质感的海报。",
       "prompt": "请以我上传的人物旅行照为主角，制作一张城市旅行拼贴海报。保留主角可辨认的五官和自然神态，将照片中的城市地标、街景与美食融入版面，加入地图、车票、邮戳、撕纸边缘及少量手写记号。用米白纸底、蓝绿与砖红的复古印刷色，层次丰富但主体清晰。若能从照片判断城市，用清晰英文城市名作主标题；不确定时使用 TRAVEL。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/f84ff2d1-a702-48ce-b40e-7ba6ce932c8d.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/f84ff2d1-a702-48ce-b40e-7ba6ce932c8d.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-09-51b1b9e69fef.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-09-51b1b9e69fef.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6402,8 +6402,8 @@
       "title": "宠物开车公路旅行",
       "description": "上传车内照、宠物照与人物照，让宠物成为旅途司机。",
       "prompt": "请把第一张车内公路旅行照片作为场景参考，用第二张照片中的宠物替换驾驶位人物，用第三张照片中的人物替换副驾驶。保留宠物与人物各自的可辨认特征和自然表情，让宠物双爪轻扶方向盘，人物坐姿自然。车厢、道路、夕阳光线和复古旅行气氛保持统一，呈现轻松有趣的电影感画面。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/7ade8304-7c3e-4e52-b347-6bf789e16394.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/7ade8304-7c3e-4e52-b347-6bf789e16394.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-10-f63f950eb305.png?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-10-f63f950eb305.png",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6426,8 +6426,8 @@
       "title": "演唱会逆光氛围照",
       "description": "上传人物照和演出现场照，合成彩带、灯海与近景应援棒。",
       "prompt": "以我上传的人物照片和演出现场照片为参考，制作一张真实的演唱会纪念照。人物背向广角镜头、靠画面左侧，头发被微风吹动并带有舞台逆光；手持应援棒贴近镜头形成明显的近大远小透视。舞台灯海与飘落彩带融入同一场景，人物姿态自然，光源方向一致，不添加可辨认的虚构艺人面孔。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1d1295a7-7144-4879-aa67-a26a55690983.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1d1295a7-7144-4879-aa67-a26a55690983.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-11-81de8119d626.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-11-81de8119d626.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6450,8 +6450,8 @@
       "title": "镜头前的美食飞溅",
       "description": "上传手持食物或饮品照片，做出高速摄影般的飞溅瞬间。",
       "prompt": "以我上传的手持美食照片为底图，仅围绕靠近镜头的食物或饮品增加真实的腾空飞溅效果。液体形成自然弧线与细小液滴，固体食材按重力和运动方向散开，突出近大远小的透视。容器保持完整，不加入无关食材，不遮挡人物面部；环境、服装、肤色和光影保持原照片一致，呈现清晰的高速摄影质感。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/af660595-fe9e-4ee8-9760-201f6d9396dc.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/af660595-fe9e-4ee8-9760-201f6d9396dc.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-12-21f1fb66d7cb.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-12-21f1fb66d7cb.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6474,8 +6474,8 @@
       "title": "物体变英文文字涂鸦",
       "description": "上传有椅子与玩偶的照片，用 CHAIR、CAT 字母重新勾出物体。",
       "prompt": "请在我上传的照片中，只把第一把椅子和椅上的猫咪玩偶改成手绘英文文字涂鸦。椅子的形状由白色大写 CHAIR 字母的弯曲粗笔画构成；猫咪玩偶的形状由棕色大写 CAT 字母构成。字母本身承担物体轮廓，辅以少量白色手绘描线，保留笔画间的透明镂空，不铺实色块。其他物体与背景继续保持原照片质感，确保单词拼写准确且可读。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1e31913f-e700-4c2b-8649-985689cf02a9.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/1e31913f-e700-4c2b-8649-985689cf02a9.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-13-204214cc3c01.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-13-204214cc3c01.jpg",
       "params": {
         "n": 1,
         "size": "auto",
@@ -6498,8 +6498,8 @@
       "title": "照片手写注释涂鸦",
       "description": "上传生活照，在留白处添加标题、箭头和轻巧的手绘符号。",
       "prompt": "请保留我上传照片的原构图与真实质感，只在画面留白区域加入轻松的手写注释排版。根据照片主题写一句简短、拼写准确的英文标题和一句俏皮的小字，配少量白色手绘箭头、星星与弧线，可用一种点缀色。装饰要有呼吸感，避开人物脸部和关键主体，不要把照片整体转成插画，也不要添加水印。",
-      "thumbnailUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/13a3f454-ce81-489c-8092-2a5b676cbc3a.png",
-      "imageUrl": "https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/13a3f454-ce81-489c-8092-2a5b676cbc3a.png",
+      "thumbnailUrl": "https://cms-r2.deepclick.com/travel-photo-2026-14-5fd160ccd551.jpg?w=320&q=85",
+      "imageUrl": "https://cms-r2.deepclick.com/travel-photo-2026-14-5fd160ccd551.jpg",
       "params": {
         "n": 1,
         "size": "auto",

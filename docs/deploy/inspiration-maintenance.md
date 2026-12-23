@@ -39,33 +39,32 @@
   `sort` 越小越靠前（整数）。模型固定 `openai-compat` / `gpt-image-2.5-flare`。上传前先整体校验（字段类型、重复 id、文件、分类，
   `--publish` 时还会预跑发布校验含模型），有任何问题都不会上传。已存在的 id：本脚本建的同内容草稿会续跑，同内容已发布的跳过；
   归档条目、内容不同或别人建的草稿一律报冲突并中止——归档条目只能用 `inspiration-status.ts --restore` 显式恢复。
-- `inspiration-repoint.ts <map.json> [--apply] [--hosts <a,b>]`：批量改 `cover_key` / `image_key`，
-  `map.json` 形如 `{ "<id>": { "cover": "<url>?w=320&q=85", "image": "<url>" } }`。URL 必须是 https、域名在白名单里
+- `inspiration-repoint.ts <map.json> [--apply] [--hosts <a,b>]`：批量改 `cover_key` / `image_key`（及可选的 `reference_images`），
+  `map.json` 形如 `{ "<id>": { "cover": "<url>?w=320&q=85", "image": "<url>", "referenceImages"?: [{ "key": "<url>", "name": "<名称>" }] } }`。URL 必须是 https、域名在白名单里
   （默认只有 `cms-r2.deepclick.com`，`--hosts` 覆盖）、不能带账号密码或端口，写库时存规范化后的形式。
   已发布条目先跑与 Admin 编辑相同的发布校验（需要容器里的渠道配置），dry run 会提前报出。`--apply` 在**一个事务**里完成：
-  锁定 map 里的全部条目（含已指向目标的），期间任一条被改过就整体中止不写库；只改两列图片字段，每条写一条
+  锁定 map 里的全部条目（含已指向目标的），期间任一条被改过就整体中止不写库；只改图片字段（未指定 `referenceImages` 的条目保留原有 `reference_images`），每条写一条
   `inspiration.update` 审计（含新旧 URL），最后刷新一次 publication。要么全改、要么全不改，可重复执行。
   单个 map 最多 1000 条，超过请拆成多个文件分批跑。
 
 ## 在生产 / 测试上运行
 
-脚本只能在 VPS 的容器里跑（需要数据库）。用 `migrate` 服务，它自带迁移账号，**不要读取或拷贝任何凭据**。
+脚本只能在 VPS 的容器里跑（需要数据库），**不要读取或拷贝任何凭据**。`rendered` 配置（ADR 0035）下 `migrate` 只带 `migrate.env` 且仅在内部网络 `application-infra` 上，没有渠道密钥、对象存储配置与外网；涉及发布校验或对象存储配置（`inspiration-repoint`、`inspiration-status --restore`、`inspiration-add`）的脚本一律用一次性 `bff` 容器并把 `DATABASE_POOL_MAX` 收到 `1`（仅纯下架 `inspiration-status` 默认模式仍可用 `migrate`）。
 测试环境把 `image-playground-paid`（muvloom 项目）换成 `image-playground-test`。
 
 ```sh
 # 本机：把脚本和数据打成 bundle.tar（放在仓库外或 .gitignore 的临时目录，不要提交）
 REL=$(ssh tx-vps "docker inspect image-playground-paid-admin-1 --format '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}'" | sed 's#/deploy$##')
 IMG=$(ssh tx-vps "docker inspect image-playground-paid-admin-1 --format '{{.Config.Image}}'")
-RUN="cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run --rm -T --no-deps migrate sh -c"
+RUN="cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run --rm -T --no-deps -e DATABASE_POOL_MAX=1 bff sh -c"
 PREP='mkdir -p /tmp/b && tar -x -C /tmp/b && cp /tmp/b/inspiration-*.ts /app/apps/bff/scripts/ && cd /app/apps/bff &&'
-ssh tx-vps "$RUN \"$PREP bun run scripts/inspiration-status.ts /tmp/b/ids.json --operator <你的名字>\"" < bundle.tar
+ssh tx-vps "$RUN \"$PREP bun run scripts/inspiration-repoint.ts /tmp/b/map.json --operator <你的名字>\"" < bundle.tar
 ```
 
-- `migrate` 只在内部网络 `application-infra` 上，**没有外网**（连 DNS 都解析不了）。只改数据库的步骤（status、repoint、不上传的 add）照上面跑即可。
-  需要外网时（例如 BFF 上传），起一个一次性容器并临时接入 `application` 网络，用镜像自己的 entrypoint 执行（它负责设置 `DATABASE_URL`）：
+- `bff` 服务已同时接入 `application-infra`（数据库）与 `application`（外网），单次执行照上面 `compose ... run --rm -T --no-deps -e DATABASE_POOL_MAX=1 bff sh -c` 跑即可。
+  需要连续交互分步跑多条命令（例如 `inspiration-add` 建草稿后立刻 `repoint`）时，可起一个带超时的长时一次性 `bff` 容器，用镜像自己的 entrypoint 执行：
   ```sh
-  ssh tx-vps "cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run -d --rm --no-deps --name insp-oneoff migrate sleep 1800 \
-    && docker network connect image-playground-paid_application insp-oneoff"
+  ssh tx-vps "cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run -d --rm --no-deps -e DATABASE_POOL_MAX=1 --name insp-oneoff bff sleep 1800"
   ssh tx-vps "docker exec -i insp-oneoff /usr/local/bin/docker-entrypoint.sh sh -c '$PREP bun run scripts/...'" < bundle.tar
   ssh tx-vps "docker stop insp-oneoff"
   ```
