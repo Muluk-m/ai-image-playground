@@ -49,7 +49,7 @@
 
 ## 在生产 / 测试上运行
 
-脚本只能在 VPS 的容器里跑（需要数据库），**不要读取或拷贝任何凭据**。`rendered` 配置（ADR 0035）下 `migrate` 只带 `migrate.env`、没有渠道密钥，涉及已发布条目发布校验（`inspiration-repoint`、`inspiration-status --restore`）的脚本用一次性 `bff` 容器并把 `DATABASE_POOL_MAX` 收到 `1`；不查渠道的只下架操作仍可用 `migrate`。
+脚本只能在 VPS 的容器里跑（需要数据库），**不要读取或拷贝任何凭据**。`rendered` 配置（ADR 0035）下 `migrate` 只带 `migrate.env` 且仅在内部网络 `application-infra` 上，没有渠道密钥、对象存储配置与外网；涉及发布校验或对象存储配置（`inspiration-repoint`、`inspiration-status --restore`、`inspiration-add`）的脚本一律用一次性 `bff` 容器并把 `DATABASE_POOL_MAX` 收到 `1`（仅纯下架 `inspiration-status` 默认模式仍可用 `migrate`）。
 测试环境把 `image-playground-paid`（muvloom 项目）换成 `image-playground-test`。
 
 ```sh
@@ -61,11 +61,10 @@ PREP='mkdir -p /tmp/b && tar -x -C /tmp/b && cp /tmp/b/inspiration-*.ts /app/app
 ssh tx-vps "$RUN \"$PREP bun run scripts/inspiration-repoint.ts /tmp/b/map.json --operator <你的名字>\"" < bundle.tar
 ```
 
-- `migrate` 只在内部网络 `application-infra` 上，**没有外网**（连 DNS 都解析不了）。只改数据库的步骤（status、repoint、不上传的 add）照上面跑即可。
-  需要外网时（例如 BFF 上传），起一个一次性容器并临时接入 `application` 网络，用镜像自己的 entrypoint 执行（它负责设置 `DATABASE_URL`）：
+- `bff` 服务已同时接入 `application-infra`（数据库）与 `application`（外网），单次执行照上面 `compose ... run --rm -T --no-deps -e DATABASE_POOL_MAX=1 bff sh -c` 跑即可。
+  需要连续交互分步跑多条命令（例如 `inspiration-add` 建草稿后立刻 `repoint`）时，可起一个带超时的长时一次性 `bff` 容器，用镜像自己的 entrypoint 执行：
   ```sh
-  ssh tx-vps "cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run -d --rm --no-deps --name insp-oneoff migrate sleep 1800 \
-    && docker network connect image-playground-paid_application insp-oneoff"
+  ssh tx-vps "cd $REL && APP_IMAGE=$IMG scripts/app-compose.sh compose image-playground-paid run -d --rm --no-deps -e DATABASE_POOL_MAX=1 --name insp-oneoff bff sleep 1800"
   ssh tx-vps "docker exec -i insp-oneoff /usr/local/bin/docker-entrypoint.sh sh -c '$PREP bun run scripts/...'" < bundle.tar
   ssh tx-vps "docker stop insp-oneoff"
   ```

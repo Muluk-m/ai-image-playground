@@ -94,6 +94,7 @@ function checkUrl(value: unknown): { href: string } | { error: string } {
     return { error: 'explicit port' }
   }
   if (!hosts.has(url.hostname)) return { error: `host ${url.hostname} not allowed` }
+  if (url.href.length > 2048) return { error: 'exceeds 2048 characters' }
   return { href: url.href }
 }
 
@@ -112,6 +113,7 @@ function checkReferences(
     return null
   }
   const normalized: InspirationReferenceInput[] = []
+  const seenKeys = new Set<string>()
   let ok = true
   for (let index = 0; index < value.length; index++) {
     const item = value[index] as { key?: unknown; name?: unknown } | null
@@ -124,14 +126,27 @@ function checkReferences(
     if ('error' in key) {
       problems.push(`${id}: referenceImages[${index}].key ${key.error}`)
       ok = false
+    } else if (seenKeys.has(key.href)) {
+      problems.push(`${id}: referenceImages[${index}].key duplicates an earlier reference`)
+      ok = false
+    } else {
+      seenKeys.add(key.href)
     }
     const rawName = item.name
-    if (typeof rawName !== 'string' || /[\u0000-\u001f\u007f]/.test(rawName) || !rawName.trim()) {
-      problems.push(`${id}: referenceImages[${index}].name must be a non-empty string`)
+    const trimmedName = typeof rawName === 'string' ? rawName.trim() : ''
+    if (
+      typeof rawName !== 'string' ||
+      /[\u0000-\u001f\u007f]/.test(rawName) ||
+      !trimmedName ||
+      trimmedName.length > 256
+    ) {
+      problems.push(
+        `${id}: referenceImages[${index}].name must be a non-empty string of at most 256 characters`,
+      )
       ok = false
     }
-    if ('href' in key && typeof rawName === 'string' && rawName.trim()) {
-      normalized.push({ key: key.href, name: rawName.trim() })
+    if ('href' in key && trimmedName && trimmedName.length <= 256) {
+      normalized.push({ key: key.href, name: trimmedName })
     }
   }
   return ok ? normalized : null

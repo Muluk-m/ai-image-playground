@@ -219,12 +219,20 @@ describe('inspiration-repoint script', () => {
         'bad-ref': {
           cover: 'https://cms-r2.deepclick.com/new.jpg?w=320&q=85',
           image: 'https://cms-r2.deepclick.com/new.jpg',
-          referenceImages: [{ key: 'https://evil.example/ref.jpg', name: 'bad' }],
+          referenceImages: [
+            { key: 'https://evil.example/ref.jpg', name: 'bad' },
+            { key: 'https://cms-r2.deepclick.com/dup.jpg', name: 'first' },
+            { key: 'https://cms-r2.deepclick.com/dup.jpg', name: 'x'.repeat(257) },
+          ],
         },
       },
       ['--apply'],
     )
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain('referenceImages[0].key host evil.example not allowed')
+    expect(result.stdout).toContain('referenceImages[2].key duplicates an earlier reference')
+    expect(result.stdout).toContain(
+      'referenceImages[2].name must be a non-empty string of at most 256 characters',
+    )
   })
 })
