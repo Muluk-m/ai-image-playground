@@ -25,7 +25,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { InspirationReferenceImage, InspirationWriteInput } from '@image-playground/shared'
+import type { InspirationReferenceInput, InspirationWriteInput } from '@image-playground/shared'
 import { asc, inArray, type SQL, sql } from 'drizzle-orm'
 import { config } from '../src/config'
 import { close, db, schema } from '../src/db/client'
@@ -59,7 +59,7 @@ const MAX_REFERENCE_IMAGES = 8
 type Target = {
   cover: string
   image: string
-  referenceImages?: InspirationReferenceImage[]
+  referenceImages?: InspirationReferenceInput[]
 }
 
 /** Stable comparison of a whole row (Date and jsonb values included, key order ignored). */
@@ -101,7 +101,7 @@ function checkReferences(
   id: string,
   value: unknown,
   problems: string[],
-): InspirationReferenceImage[] | undefined | null {
+): InspirationReferenceInput[] | undefined | null {
   if (value === undefined) return undefined
   if (!Array.isArray(value)) {
     problems.push(`${id}: referenceImages must be an array`)
@@ -111,7 +111,7 @@ function checkReferences(
     problems.push(`${id}: referenceImages exceeds max ${MAX_REFERENCE_IMAGES}`)
     return null
   }
-  const normalized: InspirationReferenceImage[] = []
+  const normalized: InspirationReferenceInput[] = []
   let ok = true
   for (let index = 0; index < value.length; index++) {
     const item = value[index] as { key?: unknown; name?: unknown } | null
@@ -138,8 +138,8 @@ function checkReferences(
 }
 
 const sameReferences = (
-  current: InspirationReferenceImage[],
-  next?: InspirationReferenceImage[],
+  current: InspirationReferenceInput[],
+  next?: InspirationReferenceInput[],
 ): boolean =>
   next === undefined ||
   (current.length === next.length &&
