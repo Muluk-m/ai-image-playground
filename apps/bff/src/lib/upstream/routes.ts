@@ -117,9 +117,7 @@ export function taskConcurrencyScope(
     const declared = declaredChannelModel(channel, model)
     if (!declared) continue
     const scale =
-      style === 'vertex-generate-content'
-        ? geminiDirectConcurrencyBucketCount(channel.baseUrl)
-        : 1
+      style === 'vertex-generate-content' ? geminiDirectConcurrencyBucketCount(channel.baseUrl) : 1
     const perModel = channel.modelMaxConcurrency
     if (perModel && Object.hasOwn(perModel, declared.id))
       return {
