@@ -75,17 +75,19 @@ export function vertexDefaultProjectFromUrl(baseUrl: string): string | null {
  * 解析 Gemini 直连密钥对应的 Vertex 并发桶：
  * - 配置了 `projectId` → `project:<projectId>`（Vertex 配额按 GCP 项目 + 模型隔离）；
  * - 未配 `projectId` 但 `baseUrl` 含 `/projects/<id>/` → `project:<id>`（共用默认项目，不重复放大）；
- * - 无项目段的快速模式（`.../publishers/google`）→ `key:<fingerprint>`（每把密钥各自绑定独立项目）。
+ * - 两者皆无（快速模式且未填项目）→ 保守共用 `project:default`：同一 GCP 项目可签发多把 API Key，
+ *   无法仅凭指纹确认属于不同项目，避免误放大单项目并发加剧 429；多项目扩容需为密钥显式填写不同
+ *   `projectId`（同项目内统一使用项目 ID 或项目编号）。
  */
 export function geminiDirectConcurrencyBucket(
-  key: Pick<GeminiDirectKey, 'fingerprint' | 'projectId'>,
+  key: Pick<GeminiDirectKey, 'projectId'>,
   baseUrl: string,
 ): string {
   const explicit = key.projectId?.trim()
   if (explicit) return `project:${explicit}`
   const defaultProject = vertexDefaultProjectFromUrl(baseUrl)
   if (defaultProject) return `project:${defaultProject}`
-  return `key:${key.fingerprint}`
+  return 'project:default'
 }
 
 /**

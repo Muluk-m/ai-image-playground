@@ -666,7 +666,7 @@ describe('Gemini direct key pool & stats', () => {
     expect(channelGateCountForTesting()).toBe(0)
   })
 
-  it('keeps keys on the same GCP project within one project limit and scales express-mode keys independently', async () => {
+  it('keeps keys on the same or unknown GCP project within one limit and scales only explicit distinct projects', async () => {
     // 1. Two keys targeting the same default project 'p' share one limit (2).
     await request('/internal/admin/gemini-direct/keys', 'POST', {
       apiKey: KEY_A,
@@ -707,7 +707,7 @@ describe('Gemini direct key pool & stats', () => {
     await sameProjectRun
     expect(peakActive).toBe(2)
 
-    // 2. Projectless express-mode URL: each key has its own implicit project bucket (total 4).
+    // 2. Projectless URL without projectId: project identity is unknown, so keys conservatively share one bucket (limit 2).
     await db.delete(schema.gemini_direct_admin_keys)
     _resetGeminiDirectAdminCacheForTesting()
     _setChannelsForTesting([
@@ -715,6 +715,38 @@ describe('Gemini direct key pool & stats', () => {
     ])
     await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 100 })
     await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_B, budgetUsd: 100 })
+    await refreshGeminiDirectKeys()
+
+    active = 0
+    peakActive = 0
+    const unknownProjectRun = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'three express images without projectId', n: 3, image_size: '1K' },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(peakActive).toBe(2)
+    expect(deferred).toHaveLength(2)
+    deferred.shift()!()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    while (deferred.length) deferred.shift()!()
+    await unknownProjectRun
+    expect(peakActive).toBe(2)
+    expect(channelGateCountForTesting()).toBe(0)
+
+    // 3. Projectless URL with explicit distinct projectIds scales to 2 buckets (total 4).
+    await db.delete(schema.gemini_direct_admin_keys)
+    _resetGeminiDirectAdminCacheForTesting()
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: 'proj-alpha',
+    })
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_B,
+      budgetUsd: 100,
+      projectId: 'proj-beta',
+    })
     await refreshGeminiDirectKeys()
 
     active = 0
@@ -734,10 +766,10 @@ describe('Gemini direct key pool & stats', () => {
       return okVertexResponse()
     })
 
-    const expressRun = callUpstream({
+    const explicitExpressRun = callUpstream({
       provider: 'gemini',
       model: 'gemini-nano-banana-3',
-      request: { prompt: 'four express images', n: 4, image_size: '1K' },
+      request: { prompt: 'four express images with explicit projects', n: 4, image_size: '1K' },
     })
     await Promise.race([
       allFour,
@@ -750,7 +782,7 @@ describe('Gemini direct key pool & stats', () => {
     ])
     expect(peakActive).toBe(4)
     while (deferred.length) deferred.shift()!()
-    await expressRun
+    await explicitExpressRun
     expect(channelGateCountForTesting()).toBe(0)
   })
 
