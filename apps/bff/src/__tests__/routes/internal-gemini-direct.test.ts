@@ -26,7 +26,9 @@ const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const { _setChannelsForTesting } = await import('../../lib/channels')
 const { callUpstream, setUpstreamFetchForTesting } = await import('../../lib/upstream')
-const { channelGateCountForTesting } = await import('../../lib/upstream/concurrency')
+const { channelGateCountForTesting, channelSlotStateForTesting } = await import(
+  '../../lib/upstream/concurrency'
+)
 const { _resetGeminiBudgetCacheForTesting, estimateGeminiCostMicroUsd, readGeminiUsage } =
   await import('../../lib/upstream/gemini-budget')
 const { _resetGeminiDirectAdminCacheForTesting, refreshGeminiDirectKeys } = await import(
@@ -811,6 +813,77 @@ describe('Gemini direct key pool & stats', () => {
     await run
 
     expect(seenKeys).toEqual([KEY_A, KEY_A, KEY_A])
+    expect(channelGateCountForTesting()).toBe(0)
+    expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
+  })
+
+  it('balances queued overflow requests evenly across full project buckets during a burst', async () => {
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: 'proj-alpha',
+    })
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_B,
+      budgetUsd: 100,
+      projectId: 'proj-beta',
+    })
+    await refreshGeminiDirectKeys()
+
+    const totalByProject = new Map<string, number>()
+    const deferredByProject = new Map<string, Array<() => void>>([
+      ['proj-alpha', []],
+      ['proj-beta', []],
+    ])
+    let active = 0
+    let notifyFour: (() => void) | undefined
+    const fourRunning = new Promise<void>((resolve) => {
+      notifyFour = resolve
+    })
+
+    setUpstreamFetchForTesting(async (url) => {
+      const match = /\/projects\/([^/]+)\//.exec(new URL(String(url)).pathname)
+      const project = match?.[1] ?? 'unknown'
+      totalByProject.set(project, (totalByProject.get(project) ?? 0) + 1)
+      active += 1
+      if (active === 4) notifyFour?.()
+      await new Promise<void>((resolve) => {
+        deferredByProject.get(project)!.push(resolve)
+      })
+      active -= 1
+      return okVertexResponse()
+    })
+
+    const run = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'six burst images', n: 6, image_size: '1K' },
+    })
+
+    await Promise.race([
+      fourRunning,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`expected 4 active calls, got ${active}`)), 2000),
+      ),
+    ])
+    // 等溢出进 Pass 2 的 2 条请求全部完成选桶排队后，先核对两项目各自 active=2、waiting=1，再放行。
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(
+      channelSlotStateForTesting('vertex-images/gemini-nano-banana-3@project:proj-alpha'),
+    ).toEqual({ active: 2, waiting: 1 })
+    expect(
+      channelSlotStateForTesting('vertex-images/gemini-nano-banana-3@project:proj-beta'),
+    ).toEqual({ active: 2, waiting: 1 })
+    for (const project of ['proj-alpha', 'proj-beta']) {
+      while (deferredByProject.get(project)!.length) {
+        deferredByProject.get(project)!.shift()!()
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      }
+    }
+    await run
+
+    expect(totalByProject.get('proj-alpha')).toBe(3)
+    expect(totalByProject.get('proj-beta')).toBe(3)
     expect(channelGateCountForTesting()).toBe(0)
     expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
   })

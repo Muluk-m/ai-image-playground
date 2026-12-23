@@ -7,6 +7,9 @@ import { forbidGlobalFetch } from '../helpers/upstreamStubs'
 
 process.env.UPSTREAM_BASE_URL = 'http://localhost:9999'
 process.env.UPSTREAM_API_KEY = 'test-key'
+process.env.VERTEX_API_KEY = ''
+delete process.env.VERTEX_API_KEYS
+delete process.env.VERTEX_API_KEY_BUDGETS_USD
 process.env.DATABASE_URL = await resetTestDatabase('bff_idle_concurrency')
 process.env.PORT = '0'
 process.env.WORKER_OPENAI_CONCURRENCY = '4'

@@ -70,3 +70,16 @@ it('tryAcquire grabs free slots synchronously without jumping FIFO waiters and t
   expect(gate.pendingCount('bucket-1')).toBe(0)
   expect(gate.gateCount()).toBe(0)
 })
+
+it('reservePending counts toward pendingCount, is idempotent, and cleans up idle gates', () => {
+  const gate = new InMemoryConcurrencyGate()
+  const p1 = gate.reservePending('bucket-p')
+  const p2 = gate.reservePending('bucket-p')
+  expect(gate.pendingCount('bucket-p')).toBe(2)
+  p1()
+  p1()
+  expect(gate.pendingCount('bucket-p')).toBe(1)
+  p2()
+  expect(gate.pendingCount('bucket-p')).toBe(0)
+  expect(gate.gateCount()).toBe(0)
+})

@@ -196,12 +196,17 @@ export const geminiImageExecutor: UpstreamExecutor = {
         onResolved?: () => void
         onRateLimit?: () => Promise<void>
       },
-      slot?: { channelId: string; preacquiredRelease?: () => void },
+      slot?: {
+        channelId: string
+        preacquiredRelease?: () => void
+        releasePending?: () => void
+      },
     ): Promise<UpstreamCallResult> => {
       const requestUrl = projectId ? vertexProjectUrl(target.url, projectId) : target.url
       const capLeftMs = capAt === undefined ? undefined : capAt - Date.now()
       if (capLeftMs !== undefined && capLeftMs <= 0) {
         slot?.preacquiredRelease?.()
+        slot?.releasePending?.()
         throw new VertexTimeCapError()
       }
       const queueSignal =
@@ -209,17 +214,25 @@ export const geminiImageExecutor: UpstreamExecutor = {
           ? session.deadline.signal
           : AbortSignal.any([session.deadline.signal, AbortSignal.timeout(capLeftMs)])
       const gateChannelId = slot?.channelId ?? target.concurrency?.channelId
+      const acquireFromGate = () => {
+        const acquiring = concurrencyGate.acquire(
+          gateChannelId!,
+          target.concurrency!.limit,
+          queueSignal,
+        )
+        // acquire 已同步完成占位或入队，立刻释放待入队意向计数，避免重复计载或提前回落。
+        slot?.releasePending?.()
+        return acquiring
+      }
       const release = slot?.preacquiredRelease
         ? slot.preacquiredRelease
         : target.concurrency && gateChannelId
-          ? await concurrencyGate
-              .acquire(gateChannelId, target.concurrency.limit, queueSignal)
-              .catch((error: unknown) => {
-                if (session.deadline.timedOut) throw session.queueTimeoutError()
-                if (capAt !== undefined && !session.deadline.signal.aborted && Date.now() >= capAt)
-                  throw new VertexTimeCapError()
-                throw error
-              })
+          ? await acquireFromGate().catch((error: unknown) => {
+              if (session.deadline.timedOut) throw session.queueTimeoutError()
+              if (capAt !== undefined && !session.deadline.signal.aborted && Date.now() >= capAt)
+                throw new VertexTimeCapError()
+              throw error
+            })
           : undefined
       const headers = buildHeaders(apiKey)
       const send = async () => {
@@ -296,6 +309,10 @@ export const geminiImageExecutor: UpstreamExecutor = {
           ? (key: GeminiDirectKey) =>
               concurrencyGate.tryAcquire!(bucketChannelId(key)!, target.concurrency!.limit)
           : undefined
+      const reservePendingKeySlot =
+        target.concurrency && concurrencyGate.reservePending
+          ? (key: GeminiDirectKey) => concurrencyGate.reservePending!(bucketChannelId(key)!)
+          : undefined
       const reserveKey = async (exclude: ReadonlySet<string>, allowCooldown: boolean) => {
         if (tryAcquireKeySlot) {
           const immediate = await reserveGeminiDirectKey({
@@ -305,14 +322,16 @@ export const geminiImageExecutor: UpstreamExecutor = {
             orderKeys: orderByLoad,
             tryAcquireSlot: tryAcquireKeySlot,
           })
-          if (immediate) return immediate
+          if (immediate) return { ...immediate, slotAcquired: true }
         }
-        return reserveGeminiDirectKey({
+        const queued = await reserveGeminiDirectKey({
           estimateMicroUsd: estimate,
           exclude,
           allowCooldown,
           orderKeys: orderByLoad,
+          ...(reservePendingKeySlot ? { tryAcquireSlot: reservePendingKeySlot } : {}),
         })
+        return queued ? { ...queued, slotAcquired: false } : null
       }
 
       while (true) {
@@ -336,7 +355,9 @@ export const geminiImageExecutor: UpstreamExecutor = {
           await reportGeminiPoolAvailability(target.model, false, probe)
           throw new GeminiDirectKeysExhaustedError(lastError)
         }
-        const { key: activeKey, reservationId, releaseSlot } = reserved
+        const { key: activeKey, reservationId, releaseSlot, slotAcquired } = reserved
+        const preacquiredRelease = slotAcquired ? releaseSlot : undefined
+        const releasePending = slotAcquired ? undefined : releaseSlot
         tried.add(activeKey.fingerprint)
 
         let reservationSettled = false
@@ -389,7 +410,8 @@ export const geminiImageExecutor: UpstreamExecutor = {
             slotChannelId
               ? {
                   channelId: slotChannelId,
-                  ...(releaseSlot ? { preacquiredRelease: releaseSlot } : {}),
+                  ...(preacquiredRelease ? { preacquiredRelease } : {}),
+                  ...(releasePending ? { releasePending } : {}),
                 }
               : undefined,
           )
