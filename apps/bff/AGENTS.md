@@ -26,7 +26,7 @@ BFF 的公开核心只做四件事：
 - BFF 启动时 `initChannels()` 解析 channels.json + 解析 `process.env[secretRef]`；缺 secret 只 warn 不 fatal。
   声明了 `requiresSecret: true` 的 channel 例外：缺 key 时整条丢弃、不进发现清单（直连上游没 key
   就只是个必然失败的模型，如 `veo-video`）
-- `maxConcurrency`（可选，1–64 的整数，只允许 gemini-queue）：本进程内同时发往该 channel 的上游请求上限，一单多张拆出来的每条都算；超出的排队，任务超时照常计。`models[].maxConcurrency` 同样取值，写了就按「渠道/模型」单独排队、压过渠道级。Vertex 直连实测（2026-10-22）限流按模型各算各的、每个模型连着只放过 2–3 条，所以 `vertex-images` 的三个模型各配 2；持续超速时上游仍会 429，Vertex 请求在请求内按 5/15/30 秒退避重发（`upstream/vertex.ts`），用完再交给任务级重试。计数在进程内：generateContent 只由 worker 发（BFF 的任务核查只轮询、不发新请求），compose 只有一个 worker 副本，所以等同全局；发版交接时新旧 worker 短暂重叠，多出的 429 走现有重试。扩成多个 worker 副本前要先换成跨进程租约。
+- `maxConcurrency`（可选，1–64 的整数，只允许 gemini-queue）：本进程内同时发往该 channel 的上游请求上限，一单多张拆出来的每条都算；超出的排队，任务超时照常计。`models[].maxConcurrency` 同样取值，写了就按「渠道/模型」单独排队、压过渠道级。Vertex 直连实测（2026-10-22）限流按模型各算各的、每个模型连着只放过 2–3 条，所以 `vertex-images` 的各模型各配 2；接入多密钥池后，按实际独立 GCP 项目（或无项目段快速模式的各把密钥）分别隔离并发槽位，选钥优先挑在途数最少的空闲桶，调度器 `taskConcurrencyScope` 同步按活跃独立桶数放大模型上限；持续超速时上游仍会 429，Vertex 请求有备钥先秒切、无备钥再在请求内按 30/60/120 秒退避重发（`upstream/vertex.ts`），用完再交给回落模型或任务级失败。计数在进程内：generateContent 只由 worker 发（BFF 的任务核查只轮询、不发新请求），compose 只有一个 worker 副本，所以等同全局；发版交接时新旧 worker 短暂重叠，多出的 429 走现有重试。扩成多个 worker 副本前要先换成跨进程租约。
 - `models[].imageSizes`（可选，非空、不重复，取值 `512` / `1K` / `2K` / `4K`）：该模型真实支持的 Gemini 分辨率档。前端只展示这些档；BFF 发 Vertex 前把不支持的档降到最近的支持档（`nearestImageSize`），不报错。
 - `GET /api/channels` 暴露 sanitized channel 列表（不含 `baseUrl` / `auth` / `allowedPaths` / `maxConcurrency` / `models[].maxConcurrency`）给前端 boot 时拉
 - UI 必须保持完全隐藏 baseUrl / apiKey；模型可下拉切换

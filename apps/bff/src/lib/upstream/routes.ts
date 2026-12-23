@@ -7,6 +7,7 @@ import { config } from '../../config'
 import { disabledModelChannel, getRoutableChannels, type InternalChannel } from '../channels'
 import { resolveApiKey } from '../resolveApiKey'
 import { runtimeSecret } from '../upstream-secret-cache'
+import { geminiDirectConcurrencyBucketCount } from './gemini-key-config'
 import { directKeyKnownDisabled } from './gpt-direct-availability'
 import { configuredDirectKeys, type DirectKey } from './gpt-key-config'
 import { type GptRoute, gptDirectApiKey } from './gpt-routing'
@@ -111,17 +112,25 @@ export function taskConcurrencyScope(
 ): { models: string[]; limit: number } | undefined {
   const kind = provider === 'gemini' ? 'gemini-queue' : 'openai-queue'
   for (const channel of getRoutableChannels()) {
-    if (!channelRouteStyle(channel.id) || channel.kind !== kind) continue
+    const style = channelRouteStyle(channel.id)
+    if (!style || channel.kind !== kind) continue
     const declared = declaredChannelModel(channel, model)
     if (!declared) continue
+    const scale =
+      style === 'vertex-generate-content'
+        ? geminiDirectConcurrencyBucketCount(channel.baseUrl)
+        : 1
     const perModel = channel.modelMaxConcurrency
     if (perModel && Object.hasOwn(perModel, declared.id))
-      return { models: withLegacyAliases(channel, [declared.id]), limit: perModel[declared.id]! }
+      return {
+        models: withLegacyAliases(channel, [declared.id]),
+        limit: perModel[declared.id]! * scale,
+      }
     if (!channel.maxConcurrency) return undefined
     const shared = channel.models
       .map((m) => m.id)
       .filter((id) => !(perModel && Object.hasOwn(perModel, id)))
-    return { models: withLegacyAliases(channel, shared), limit: channel.maxConcurrency }
+    return { models: withLegacyAliases(channel, shared), limit: channel.maxConcurrency * scale }
   }
   return undefined
 }

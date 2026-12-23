@@ -59,6 +59,48 @@ export function geminiDirectEnabledKeyCount(): number {
   ).length
 }
 
+const VERTEX_URL_PROJECT_RE = /\/projects\/([^/]+)\/locations\/[^/]+\/publishers\/google(?:\/|$)/
+
+/** 从 VERTEX_BASE_URL 提取默认 GCP 项目段；快速模式（无 projects 段）返回 null。 */
+export function vertexDefaultProjectFromUrl(baseUrl: string): string | null {
+  try {
+    const match = VERTEX_URL_PROJECT_RE.exec(new URL(baseUrl).pathname)
+    return match ? decodeURIComponent(match[1]!) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 解析 Gemini 直连密钥对应的 Vertex 并发桶：
+ * - 配置了 `projectId` → `project:<projectId>`（Vertex 配额按 GCP 项目 + 模型隔离）；
+ * - 未配 `projectId` 但 `baseUrl` 含 `/projects/<id>/` → `project:<id>`（共用默认项目，不重复放大）；
+ * - 无项目段的快速模式（`.../publishers/google`）→ `key:<fingerprint>`（每把密钥各自绑定独立项目）。
+ */
+export function geminiDirectConcurrencyBucket(
+  key: Pick<GeminiDirectKey, 'fingerprint' | 'projectId'>,
+  baseUrl: string,
+): string {
+  const explicit = key.projectId?.trim()
+  if (explicit) return `project:${explicit}`
+  const defaultProject = vertexDefaultProjectFromUrl(baseUrl)
+  if (defaultProject) return `project:${defaultProject}`
+  return `key:${key.fingerprint}`
+}
+
+/**
+ * 当前启用且未硬停用的 Gemini 直连密钥覆盖的独立 Vertex 并发桶数（至少为 1）。
+ * 供调度器 `taskConcurrencyScope` 按实际独立项目数扩展模型并发上限，避免多项目密钥仍被全局 2 并发卡住。
+ */
+export function geminiDirectConcurrencyBucketCount(baseUrl: string): number {
+  const keys = (adminSnapshot ?? safeEnvGeminiDirectKeys()).filter(
+    (key) => key.enabled && !knownHardDisabled.has(key.fingerprint),
+  )
+  if (keys.length === 0) return 1
+  const buckets = new Set(keys.map((key) => geminiDirectConcurrencyBucket(key, baseUrl)))
+  return Math.max(1, buckets.size)
+}
+
 const FINGERPRINT_SALT_PREFIX = 'gemini-direct-key-fingerprint-v1'
 const fingerprintCache = new Map<string, { fingerprint: string; label: string }>()
 

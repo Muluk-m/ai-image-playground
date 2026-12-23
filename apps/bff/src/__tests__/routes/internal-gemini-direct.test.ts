@@ -26,6 +26,7 @@ const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const { _setChannelsForTesting } = await import('../../lib/channels')
 const { callUpstream, setUpstreamFetchForTesting } = await import('../../lib/upstream')
+const { channelGateCountForTesting } = await import('../../lib/upstream/concurrency')
 const { _resetGeminiBudgetCacheForTesting, estimateGeminiCostMicroUsd, readGeminiUsage } =
   await import('../../lib/upstream/gemini-budget')
 const { _resetGeminiDirectAdminCacheForTesting, refreshGeminiDirectKeys } = await import(
@@ -79,6 +80,7 @@ const vertexChannel: InternalChannel = {
   ],
   defaults: { apiMode: 'images', timeout: 600 },
   modelMaxConcurrency: {
+    'gemini-nano-banana-3': 2,
     'gemini-nano-banana-2.1': 2,
     'gemini-3-pro-image': 2,
   },
@@ -596,5 +598,220 @@ describe('Gemini direct key pool & stats', () => {
     expect(estimateGeminiCostMicroUsd('gemini-nano-banana-3', '1K', 1, usage)).toBe(33_600 + 1500)
     expect(estimateGeminiCostMicroUsd('gemini-nano-banana-3', '2K', 2, null)).toBe(100_800)
     expect(estimateGeminiCostMicroUsd('gemini-nano-banana-2.1', '1K', 2, null)).toBe(78_000)
+  })
+
+  it('isolates concurrency per GCP project so slow requests on one project do not block another', async () => {
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: 'proj-alpha',
+    })
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_B,
+      budgetUsd: 100,
+      projectId: 'proj-beta',
+    })
+    await refreshGeminiDirectKeys()
+
+    let active = 0
+    let peakActive = 0
+    const activeByProject = new Map<string, number>()
+    const peakByProject = new Map<string, number>()
+    const releases: Array<() => void> = []
+    let notifyFourInFlight: (() => void) | undefined
+    const fourInFlight = new Promise<void>((resolve) => {
+      notifyFourInFlight = resolve
+    })
+
+    setUpstreamFetchForTesting(async (url) => {
+      const match = /\/projects\/([^/]+)\//.exec(new URL(String(url)).pathname)
+      const project = match?.[1] ?? 'unknown'
+      active += 1
+      peakActive = Math.max(peakActive, active)
+      const projActive = (activeByProject.get(project) ?? 0) + 1
+      activeByProject.set(project, projActive)
+      peakByProject.set(project, Math.max(peakByProject.get(project) ?? 0, projActive))
+      if (active === 4) notifyFourInFlight?.()
+      await new Promise<void>((resolve) => {
+        releases.push(resolve)
+      })
+      active -= 1
+      activeByProject.set(project, (activeByProject.get(project) ?? 1) - 1)
+      return okVertexResponse()
+    })
+
+    const running = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'four parallel images', n: 4, image_size: '1K' },
+    })
+
+    await Promise.race([
+      fourInFlight,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error(`expected 4 concurrent calls, saw peak ${peakActive}`)),
+          2000,
+        ),
+      ),
+    ])
+    expect(peakActive).toBe(4)
+    expect(peakByProject.get('proj-alpha')).toBe(2)
+    expect(peakByProject.get('proj-beta')).toBe(2)
+
+    for (const release of releases) release()
+    await running
+    expect(channelGateCountForTesting()).toBe(0)
+  })
+
+  it('keeps keys on the same GCP project within one project limit and scales express-mode keys independently', async () => {
+    // 1. Two keys targeting the same default project 'p' share one limit (2).
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+    })
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_B,
+      budgetUsd: 100,
+      projectId: 'p',
+    })
+    await refreshGeminiDirectKeys()
+
+    let active = 0
+    let peakActive = 0
+    const deferred: Array<() => void> = []
+    setUpstreamFetchForTesting(async () => {
+      active += 1
+      peakActive = Math.max(peakActive, active)
+      await new Promise<void>((resolve) => {
+        deferred.push(resolve)
+      })
+      active -= 1
+      return okVertexResponse()
+    })
+
+    const sameProjectRun = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'three images same project', n: 3, image_size: '1K' },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(peakActive).toBe(2)
+    expect(deferred).toHaveLength(2)
+    deferred.shift()!()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(deferred).toHaveLength(2)
+    while (deferred.length) deferred.shift()!()
+    await sameProjectRun
+    expect(peakActive).toBe(2)
+
+    // 2. Projectless express-mode URL: each key has its own implicit project bucket (total 4).
+    await db.delete(schema.gemini_direct_admin_keys)
+    _resetGeminiDirectAdminCacheForTesting()
+    _setChannelsForTesting([
+      { ...vertexChannel, baseUrl: 'https://aiplatform.googleapis.com/v1/publishers/google' },
+    ])
+    await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_A, budgetUsd: 100 })
+    await request('/internal/admin/gemini-direct/keys', 'POST', { apiKey: KEY_B, budgetUsd: 100 })
+    await refreshGeminiDirectKeys()
+
+    active = 0
+    peakActive = 0
+    let notifyFour: (() => void) | undefined
+    const allFour = new Promise<void>((resolve) => {
+      notifyFour = resolve
+    })
+    setUpstreamFetchForTesting(async () => {
+      active += 1
+      peakActive = Math.max(peakActive, active)
+      if (active === 4) notifyFour?.()
+      await new Promise<void>((resolve) => {
+        deferred.push(resolve)
+      })
+      active -= 1
+      return okVertexResponse()
+    })
+
+    const expressRun = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'four express images', n: 4, image_size: '1K' },
+    })
+    await Promise.race([
+      allFour,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error(`expected 4 express calls, saw peak ${peakActive}`)),
+          2000,
+        ),
+      ),
+    ])
+    expect(peakActive).toBe(4)
+    while (deferred.length) deferred.shift()!()
+    await expressRun
+    expect(channelGateCountForTesting()).toBe(0)
+  })
+
+  it('releases the slot and queues on the remaining project when the idle project is out of budget', async () => {
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_A,
+      budgetUsd: 100,
+      projectId: 'proj-alpha',
+    })
+    await request('/internal/admin/gemini-direct/keys', 'POST', {
+      apiKey: KEY_B,
+      budgetUsd: 1,
+      projectId: 'proj-beta',
+    })
+    await refreshGeminiDirectKeys()
+
+    const fpB = geminiFingerprintOf(KEY_B).fingerprint
+    await db.insert(schema.gemini_direct_usage).values({
+      id: 'usage-cap-beta',
+      task_id: 'old-beta-task',
+      model: 'gemini-nano-banana-3',
+      image_size: '1K',
+      images: 10,
+      input_tokens: 1000,
+      output_tokens: 10000,
+      cost_micro_usd: 1_000_000,
+      estimated: false,
+      status: 'ok',
+      upstream_status: 200,
+      key_fingerprint: fpB,
+      created_at: Date.now(),
+    })
+    _resetGeminiBudgetCacheForTesting()
+
+    let active = 0
+    let peakActive = 0
+    const seenKeys: string[] = []
+    const deferred: Array<() => void> = []
+    setUpstreamFetchForTesting(async (_url, init) => {
+      seenKeys.push(new Headers(init?.headers as HeadersInit).get('x-goog-api-key') ?? '')
+      active += 1
+      peakActive = Math.max(peakActive, active)
+      await new Promise<void>((resolve) => {
+        deferred.push(resolve)
+      })
+      active -= 1
+      return okVertexResponse()
+    })
+
+    const run = callUpstream({
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      request: { prompt: 'budget exhausted on beta', n: 3, image_size: '1K' },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(peakActive).toBe(2)
+    deferred.shift()!()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    while (deferred.length) deferred.shift()!()
+    await run
+
+    expect(seenKeys).toEqual([KEY_A, KEY_A, KEY_A])
+    expect(channelGateCountForTesting()).toBe(0)
+    expect(await db.select().from(schema.gemini_direct_budget_holds)).toEqual([])
   })
 })

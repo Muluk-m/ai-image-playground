@@ -3,6 +3,7 @@ import {
   acquireChannelSlot,
   channelGateCountForTesting,
   channelSlotStateForTesting,
+  InMemoryConcurrencyGate,
 } from '../../lib/upstream/concurrency'
 
 it('hands a freed slot to the queue head before a newcomer can take it', async () => {
@@ -41,4 +42,31 @@ it('rejects at once when the signal is already aborted', async () => {
   controller.abort()
   await expect(acquireChannelSlot('gate-c', 1, controller.signal)).rejects.toBeDefined()
   expect(channelSlotStateForTesting('gate-c')).toEqual({ active: 0, waiting: 0 })
+})
+
+it('tryAcquire grabs free slots synchronously without jumping FIFO waiters and tracks pendingCount', async () => {
+  const gate = new InMemoryConcurrencyGate()
+  expect(gate.pendingCount('bucket-1')).toBe(0)
+  expect(gate.tryAcquire('bucket-1', 0)).toBeNull()
+
+  const r1 = gate.tryAcquire('bucket-1', 2)
+  const r2 = gate.tryAcquire('bucket-1', 2)
+  expect(r1).not.toBeNull()
+  expect(r2).not.toBeNull()
+  expect(gate.pendingCount('bucket-1')).toBe(2)
+  expect(gate.tryAcquire('bucket-1', 2)).toBeNull()
+
+  const waiter = gate.acquire('bucket-1', 2)
+  expect(gate.pendingCount('bucket-1')).toBe(3)
+  expect(gate.tryAcquire('bucket-1', 2)).toBeNull()
+
+  r1!()
+  const r3 = await waiter
+  expect(gate.pendingCount('bucket-1')).toBe(2)
+  r2!()
+  r2!()
+  expect(gate.pendingCount('bucket-1')).toBe(1)
+  r3()
+  expect(gate.pendingCount('bucket-1')).toBe(0)
+  expect(gate.gateCount()).toBe(0)
 })

@@ -17,6 +17,13 @@ export interface ConcurrencyGate {
    * release 只能调一次，重复调用会被忽略。
    */
   acquire(channelId: string, limit: number, signal?: AbortSignal): Promise<() => void>
+  /**
+   * 非阻塞尝试立即占一个空位；有空位且无人排队时同步占下并返回 release，否则返回 null。
+   * 用于多项目密钥池在不引入异步竞态的前提下优先把并发派到空闲项目。
+   */
+  tryAcquire?(channelId: string, limit: number): (() => void) | null
+  /** 当前在途与排队的总数；全部项目满载时用于挑选最不拥挤的桶排队。 */
+  pendingCount?(channelId: string): number
 }
 
 interface Gate {
@@ -26,6 +33,37 @@ interface Gate {
 
 export class InMemoryConcurrencyGate implements ConcurrencyGate {
   private readonly gates = new Map<string, Gate>()
+
+  #makeRelease(channelId: string, current: Gate): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = current.waiting.shift()
+      if (next) return next()
+      current.active -= 1
+      // 闲下来就把 gate 丢掉，Map 只留有请求在途的渠道。
+      if (current.active === 0 && this.gates.get(channelId) === current)
+        this.gates.delete(channelId)
+    }
+  }
+
+  tryAcquire(channelId: string, limit: number): (() => void) | null {
+    if (limit <= 0) return null
+    let gate = this.gates.get(channelId)
+    if (gate && (gate.active >= limit || gate.waiting.length > 0)) return null
+    if (!gate) {
+      gate = { active: 0, waiting: [] }
+      this.gates.set(channelId, gate)
+    }
+    gate.active += 1
+    return this.#makeRelease(channelId, gate)
+  }
+
+  pendingCount(channelId: string): number {
+    const gate = this.gates.get(channelId)
+    return gate ? gate.active + gate.waiting.length : 0
+  }
 
   async acquire(channelId: string, limit: number, signal?: AbortSignal): Promise<() => void> {
     if (signal?.aborted) throw abortReason(signal)
@@ -53,17 +91,7 @@ export class InMemoryConcurrencyGate implements ConcurrencyGate {
         signal?.addEventListener('abort', onAbort, { once: true })
       })
     }
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const next = current.waiting.shift()
-      if (next) return next()
-      current.active -= 1
-      // 闲下来就把 gate 丢掉，Map 只留有请求在途的渠道。
-      if (current.active === 0 && this.gates.get(channelId) === current)
-        this.gates.delete(channelId)
-    }
+    return this.#makeRelease(channelId, current)
   }
 
   stateFor(channelId: string): { active: number; waiting: number } {

@@ -19,6 +19,9 @@ const { claimTaskExecution } = await import('../../workers/task-execution')
 const { selectRunnableTasks } = await import('../../workers/runnable-tasks')
 const { _setChannelsForTesting } = await import('../../lib/channels')
 const { taskConcurrencyScope } = await import('../../lib/upstream')
+const { resetAdminGeminiDirectKeySnapshot, setAdminGeminiDirectKeySnapshot } = await import(
+  '../../lib/upstream/gemini-key-config'
+)
 
 const STARTER = 'starter-user'
 const STANDARD = 'standard-user'
@@ -73,6 +76,7 @@ beforeEach(async () => {
 afterEach(() => {
   for (const one of claimed.splice(0)) one.release()
   config.worker.idleConcurrencyEnabled = false
+  resetAdminGeminiDirectKeySnapshot()
   _setChannelsForTesting([])
   restoreFetch()
 })
@@ -270,5 +274,103 @@ describe('入门版空闲时可用并发', () => {
       .from(schema.tasks)
       .where(eq(schema.tasks.status, 'in_progress'))
     expect(row).toBeDefined()
+  })
+
+  it('Vertex 多项目密钥池按活跃独立项目数放大模型并发上限，同项目或停用密钥不虚增', async () => {
+    const lite = 'gemini-3.1-flash-lite-image'
+    _setChannelsForTesting([
+      {
+        ...vertexChannel,
+        baseUrl:
+          'https://aiplatform.googleapis.com/v1/projects/proj-default/locations/global/publishers/google',
+      },
+    ])
+
+    // 两把密钥指向同一默认项目：上限保持 2，不虚增。
+    setAdminGeminiDirectKeySnapshot([
+      {
+        id: 'k1',
+        ordinal: 1,
+        secret: 's1',
+        budgetUsd: 100,
+        enabled: true,
+        fingerprint: 'fp1',
+        label: 'fp1',
+        projectId: null,
+      },
+      {
+        id: 'k2',
+        ordinal: 2,
+        secret: 's2',
+        budgetUsd: 100,
+        enabled: true,
+        fingerprint: 'fp2',
+        label: 'fp2',
+        projectId: 'proj-default',
+      },
+    ])
+    expect(taskConcurrencyScope('gemini', lite)).toEqual({ models: [lite], limit: 2 })
+
+    // 第二个项目启用但被硬停用，也不计入放大。
+    setAdminGeminiDirectKeySnapshot(
+      [
+        {
+          id: 'k1',
+          ordinal: 1,
+          secret: 's1',
+          budgetUsd: 100,
+          enabled: true,
+          fingerprint: 'fp1',
+          label: 'fp1',
+          projectId: 'proj-a',
+        },
+        {
+          id: 'k2',
+          ordinal: 2,
+          secret: 's2',
+          budgetUsd: 100,
+          enabled: true,
+          fingerprint: 'fp2',
+          label: 'fp2',
+          projectId: 'proj-b',
+        },
+      ],
+      new Set(['fp2']),
+    )
+    expect(taskConcurrencyScope('gemini', lite)).toEqual({ models: [lite], limit: 2 })
+
+    // 两个独立项目都活跃时，上限放大为 2 × 2 = 4，弹性名额不再在 2 个在途时被 model_full 拦下。
+    setAdminGeminiDirectKeySnapshot(
+      [
+        {
+          id: 'k1',
+          ordinal: 1,
+          secret: 's1',
+          budgetUsd: 100,
+          enabled: true,
+          fingerprint: 'fp1',
+          label: 'fp1',
+          projectId: 'proj-a',
+        },
+        {
+          id: 'k2',
+          ordinal: 2,
+          secret: 's2',
+          budgetUsd: 100,
+          enabled: true,
+          fingerprint: 'fp2',
+          label: 'fp2',
+          projectId: 'proj-b',
+        },
+      ],
+      new Set(),
+    )
+    expect(taskConcurrencyScope('gemini', lite)).toEqual({ models: [lite], limit: 4 })
+
+    await running(STARTER, { provider: 'gemini', model: lite })
+    await running('other-1', { provider: 'gemini', model: lite })
+    const third = await queue(STARTER, { provider: 'gemini', model: lite })
+    const claimedThird = await claim(third)
+    expect(claimedThird?.idleSlot).toBe(true)
   })
 })
