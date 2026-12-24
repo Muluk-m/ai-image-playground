@@ -6,15 +6,14 @@
  * map.json:
  *   {
  *     "<id>": {
- *       "cover": "<url>?w=320&q=85",
+ *       "cover": "<url>",
  *       "image": "<url>",
  *       "referenceImages"?: [{ "key": "<url>", "name": "<label>" }]
  *     }
  *   }
- * (mirrors the cms-r2 rows: cover = thumbnail URL with resize query, image = full URL)
  *
  * The map is validated as a whole before anything is written: every URL must be https on an
- * allowed host (default cms-r2.deepclick.com, override with --hosts), without credentials or an
+ * allowed host (default assets.muvloom.online, override with --hosts), without credentials or an
  * explicit port (not even :443), and is stored in its normalized form; every id must exist; published items run
  * the same publish validation the admin edit runs (channels are loaded for it).
  * --apply then updates the whole batch in ONE transaction: it locks every id in the map (including
@@ -37,16 +36,18 @@ import {
 } from '../src/lib/inspirations'
 import { parseArgs } from './inspiration-cli'
 
-const USAGE = 'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>]'
+const USAGE =
+  'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>] [--allow-existing-invalid-model]'
 const { file, flags, options } = parseArgs(process.argv.slice(2), {
-  flags: ['--apply'],
+  flags: ['--apply', '--allow-existing-invalid-model'],
   options: ['--operator', '--hosts'],
   usage: USAGE,
 })
 const apply = flags.has('--apply')
+const allowExistingInvalidModel = flags.has('--allow-existing-invalid-model')
 const operatorId = options.get('--operator') ?? 'inspiration-repoint-script'
 const hosts = new Set(
-  (options.get('--hosts') ?? 'cms-r2.deepclick.com')
+  (options.get('--hosts') ?? 'assets.muvloom.online')
     .split(',')
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean),
@@ -242,8 +243,14 @@ try {
         await validateForPublish(withUrls(row, url))
       } catch (error) {
         if (!(error instanceof InspirationOperationError)) throw error
-        problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
-        continue
+        if (allowExistingInvalidModel && error.code === 'invalid_model') {
+          console.log(
+            `  ~ ${id}: keeping existing retired model ${row.recommended_provider}/${row.recommended_model}`,
+          )
+        } else {
+          problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
+          continue
+        }
       }
     }
     rows.push({ row, url })

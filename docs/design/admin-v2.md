@@ -14,7 +14,7 @@
 - 前端 TanStack Router 文件路由 + TanStack Query + shadcn；`api-client.ts` 只发相对路径 `/api/...`，`<img src="/api/tasks/…">` 同样同源（`components/TaskDetailView.tsx:155,216`）。Google 登录回调与登录后跳转都是相对路径（`server/routes/google-auth.ts`）。
 - 生产入口只有 cloudflared tunnel：`admin.muvloom.online → http://admin:37378`（`deploy/cloudflared/config.yml.example:17-22`）。没有 nginx 挡在 admin 前面，compose 不发布宿主端口。
 - 私有 overlay `private/apps/admin` 通过 `import.meta.glob` 接缝提供 OverviewPanel / UserDetailPanel / SettingsPanel 与 `/billing/settings` 路由；写操作走 `/api/private/*` → BFF `/internal/admin/private/*`。
-- 主站灵感库已存在但是静态文件：`apps/web/public/inspiration-manifest.json`（872 KB，22 个分类，图在 `cms-r2.deepclick.com`）随 Pages 发布；`VITE_INSPIRATION_MANIFEST_URL` 可换源；`gen:hero-seed` 在构建期从 manifest 抽 6 条写进 bundle。玩同款 = `applyInspiration`（提示词 + size/quality/n + provider/model 匹配 profile），**不带参考图、不带技能**。
+- 主站灵感库最初是静态文件：`apps/web/public/inspiration-manifest.json`（22 个分类，图片现已统一迁至 `assets.muvloom.online`）随 Pages 发布；`VITE_INSPIRATION_MANIFEST_URL` 可换源；`gen:hero-seed` 在构建期从 manifest 抽 6 条写进 bundle。玩同款 = `applyInspiration`（提示词 + size/quality/n + provider/model 匹配 profile），**不带参考图、不带技能**。
 - 技能是随 BFF 镜像发布的 `SKILL.md` + `meta.json`（ADR 0007），`GET /api/agent/skills` 只读；没有任何内容型数据表。
 
 ## 2. 拆部署
@@ -152,7 +152,7 @@ inspiration_publications
 ### 存储
 
 - 公开桶单独一个（`docs/design/creation-studio.md` 已定：用户产物私有，公开素材另一桶），现在视频样片已在 `aip-public-assets`。BFF 加 `PUBLIC_ASSET_BUCKET` / `PUBLIC_ASSET_BASE_URL` 配置与一个只会写 `inspirations/` 前缀的 store；`deploy/r2-media-cors.json` 的 admin origin 由预签名 PUT 决定要不要加。
-- 现有 872 KB manifest 一次性导入为 `published` 条目；图片先保留 `cms-r2.deepclick.com` 外链（`cover_key` 允许存绝对 URL，导入期过渡），后台提供「重新托管封面」动作逐条搬到公开桶。
+- 现有 manifest 一次性导入为 `published` 条目；`cover_key` 允许存绝对 URL（现统一指向 `assets.muvloom.online`，由 `deploy/public-assets-worker` 代理公司账号 R2 桶 `aip-public-assets`）。
 
 ### 主站接入
 
@@ -180,4 +180,4 @@ inspiration_publications
 | T3 后台 v2 前端 | 已完成：分组导航 + ⌘K + 检视抽屉，概览 / 用户 / 任务与设备 / 灵感库 / 技能目录 / 分类 / 运维看板 / 审计 |
 | T4 主站玩同款升级 | 已完成：参考图随条目下发并进 composer，模板槽位走现有 chip，技能示例进画布以 `/技能` 起手 |
 
-仍未做（各自独立，不阻塞上线）：封面「重新托管」把 `cms-r2` 外链搬进公开桶；`gen:hero-seed` 改读 `featured`；条目级的玩同款统计。
+仍未做（各自独立，不阻塞上线）：`gen:hero-seed` 改读 `featured`；条目级的玩同款统计。
