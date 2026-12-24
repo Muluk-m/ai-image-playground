@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import {
   buildMigrationPlan,
+  bytesEqual,
   deriveMigratedKey,
   detectImageContentType,
+  readResponseCapped,
 } from '../../../scripts/inspiration-migrate-lib'
 
 describe('inspiration-migrate-lib', () => {
@@ -44,6 +46,12 @@ describe('inspiration-migrate-lib', () => {
     expect(() =>
       deriveMigratedKey('https://legacy-cdn.example/readme.txt', 'inspirations/migrated'),
     ).toThrow(/unsupported image extension/)
+    expect(() =>
+      deriveMigratedKey('https://legacy-cdn.example/a.png', '../archive'),
+    ).toThrow(/unsafe prefix/)
+    expect(() =>
+      deriveMigratedKey('https://legacy-cdn.example/a.png', 'inspirations//bad'),
+    ).toThrow(/unsafe prefix/)
   })
 
   it('builds a deduplicated migration plan and repoint map for covers, images, references, and extra URLs', () => {
@@ -140,6 +148,10 @@ describe('inspiration-migrate-lib', () => {
         publicUrl: 'https://assets.muvloom.online/inspirations/migrated/ref%20a.png',
       },
     ])
+    expect(plan.verifyExistingKeys).toEqual([
+      'inspirations/2026-10-01/existing.png',
+      'inspirations/2026-10-01/local ref.png',
+    ])
     expect(plan.repointMap).toEqual({
       'item-encoded': {
         cover: 'https://assets.muvloom.online/inspirations/migrated/my%20cover%231.jpg',
@@ -160,5 +172,54 @@ describe('inspiration-migrate-lib', () => {
         ],
       },
     })
+  })
+
+  it('deduplicates referenceImages whose URLs normalize to the same destination key', () => {
+    const plan = buildMigrationPlan({
+      rows: [
+        {
+          id: 'item-dup-refs',
+          coverKey: 'https://legacy-cdn.example/cover.jpg',
+          imageKey: 'https://legacy-cdn.example/cover.jpg',
+          referenceImages: [
+            { key: 'https://legacy-cdn.example/ref.jpg?w=320', name: '原图' },
+            {
+              key: 'https://legacy-cdn.example/cdn-cgi/image/width=480/ref.jpg',
+              name: '缩略图重复项',
+            },
+          ],
+        },
+      ],
+      sourceHosts: new Set(['legacy-cdn.example']),
+      targetBaseUrl: 'https://assets.muvloom.online',
+    })
+
+    expect(plan.repointMap['item-dup-refs']?.referenceImages).toEqual([
+      {
+        key: 'https://assets.muvloom.online/inspirations/migrated/ref.jpg',
+        name: '原图',
+      },
+    ])
+  })
+
+  it('enforces response byte cap and compares byte slices accurately', async () => {
+    const ok = await readResponseCapped(new Response(new Uint8Array([1, 2, 3])), 4)
+    expect(bytesEqual(ok, new Uint8Array([1, 2, 3]))).toBe(true)
+    expect(bytesEqual(ok, new Uint8Array([1, 2, 4]))).toBe(false)
+
+    await expect(
+      readResponseCapped(new Response('hello', { headers: { 'content-length': '100' } }), 10),
+    ).rejects.toThrow(/exceeds max size/)
+
+    const bigStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(6))
+        controller.enqueue(new Uint8Array(6))
+        controller.close()
+      },
+    })
+    await expect(readResponseCapped(new Response(bigStream), 10)).rejects.toThrow(
+      /exceeds max size/,
+    )
   })
 })

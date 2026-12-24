@@ -16,7 +16,13 @@ import { resolve } from 'node:path'
 import { asc } from 'drizzle-orm'
 import { config } from '../src/config'
 import { close, db, schema } from '../src/db/client'
-import { buildMigrationPlan, detectImageContentType } from './inspiration-migrate-lib'
+import {
+  buildMigrationPlan,
+  bytesEqual,
+  detectImageContentType,
+  MAX_MIGRATION_ASSET_BYTES,
+  readResponseCapped,
+} from './inspiration-migrate-lib'
 
 const USAGE =
   'inspiration-migrate-to-public-assets.ts --source-hosts <h1,h2> ' +
@@ -98,7 +104,16 @@ try {
     if (plan.objects.length > 15) {
       console.log(`  ... and ${plan.objects.length - 15} more`)
     }
-    console.log('Nothing uploaded. Re-run with --apply to upload objects to R2.')
+    if (plan.verifyExistingKeys.length > 0) {
+      console.log(
+        `  ${plan.verifyExistingKeys.length} existing bare key(s) will be verified in target bucket on --apply`,
+      )
+    }
+    if (cli.outMap) {
+      console.log('Dry run does not write --out-map. Re-run with --apply to upload and write map.')
+    } else {
+      console.log('Nothing uploaded. Re-run with --apply to upload objects to R2.')
+    }
   } else {
     if (
       !config.objectStore.endpoint ||
@@ -117,34 +132,49 @@ try {
     let uploaded = 0
     let skipped = 0
     for (const obj of plan.objects) {
-      const target = s3.file(obj.destKey)
-      if (await target.exists()) {
-        skipped++
-        continue
-      }
       const response = await fetch(obj.sourceUrl, {
         headers: { 'user-agent': 'muvloom-public-assets-migrator/1.0' },
         signal: AbortSignal.timeout(30_000),
       })
       if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
         throw new Error(`failed to fetch ${obj.sourceUrl}: HTTP ${response.status}`)
       }
-      const bytes = new Uint8Array(await response.arrayBuffer())
+      const bytes = await readResponseCapped(response, MAX_MIGRATION_ASSET_BYTES)
       const contentType = detectImageContentType(bytes)
       if (!contentType) {
         throw new Error(`unrecognized image bytes from ${obj.sourceUrl} (${bytes.length} bytes)`)
       }
+      const target = s3.file(obj.destKey)
+      if (await target.exists()) {
+        const existingBytes = new Uint8Array(await target.arrayBuffer())
+        if (!bytesEqual(existingBytes, bytes)) {
+          throw new Error(
+            `existing object ${obj.destKey} in ${config.publicAssets.bucket} differs from ${obj.sourceUrl}; aborting to prevent collision`,
+          )
+        }
+        skipped++
+        continue
+      }
       await target.write(bytes, { type: contentType })
       uploaded++
     }
-    console.log(`Done: uploaded ${uploaded}, skipped existing ${skipped}.`)
-  }
-
-  // --apply 仅在全部对象确认落桶后才写 repoint map，避免半途失败产出指向 404 的映射。
-  if (cli.outMap) {
-    const outPath = resolve(process.cwd(), cli.outMap)
-    writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
-    console.log(`Wrote repoint map to ${outPath}`)
+    for (const bareKey of plan.verifyExistingKeys) {
+      if (!(await s3.file(bareKey).exists())) {
+        throw new Error(
+          `referenced bare key ${bareKey} does not exist in target bucket ${config.publicAssets.bucket}`,
+        )
+      }
+    }
+    console.log(
+      `Done: uploaded ${uploaded}, verified identical existing ${skipped}, verified bare keys ${plan.verifyExistingKeys.length}.`,
+    )
+    // 仅在 --apply 全部对象确认落桶且裸 key 存在性校验通过后才写 repoint map。
+    if (cli.outMap) {
+      const outPath = resolve(process.cwd(), cli.outMap)
+      writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
+      console.log(`Wrote repoint map to ${outPath}`)
+    }
   }
 } finally {
   await close()

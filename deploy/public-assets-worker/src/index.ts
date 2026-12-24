@@ -189,7 +189,18 @@ export async function handleRequest(
   const cache = deps.cache === undefined ? defaultCache() : deps.cache
 
   if (cache) {
-    const cached = await cache.match(cacheKey)
+    let cached: Response | undefined
+    try {
+      cached = await cache.match(cacheKey)
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'public_assets.cache_match_failed',
+          key,
+          error: error instanceof Error ? error.name : 'unknown',
+        }),
+      )
+    }
     if (cached) {
       if (etagMatches(request.headers.get('if-none-match'), cached.headers.get('etag'))) {
         await cached.body?.cancel().catch(() => {})

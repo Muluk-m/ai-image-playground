@@ -297,4 +297,35 @@ describe('public-assets-worker', () => {
     expect(response.headers.get('content-type')).toBe('image/png')
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
   })
+
+  it('degrades gracefully to R2 origin when cache.match throws', async () => {
+    const { ctx, flush } = createCtx()
+    let originCalls = 0
+    const brokenCache: CacheLike = {
+      async match() {
+        throw new Error('cache read unavailable')
+      },
+      async put() {},
+    }
+
+    const response = await handleRequest(
+      new Request('https://assets.muvloom.online/inspirations/fallback.jpg'),
+      BASE_ENV,
+      ctx,
+      {
+        cache: brokenCache,
+        fetchImpl: (async () => {
+          originCalls += 1
+          return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), {
+            status: 200,
+            headers: { 'content-type': 'image/jpeg' },
+          })
+        }) as unknown as typeof fetch,
+      },
+    )
+    await flush()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/jpeg')
+    expect(originCalls).toBe(1)
+  })
 })

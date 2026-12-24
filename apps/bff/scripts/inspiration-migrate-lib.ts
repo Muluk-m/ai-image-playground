@@ -23,9 +23,76 @@ export interface MigrationPlan {
   objects: MigrationObjectTask[]
   repointMap: Record<string, RepointMapEntry>
   skippedItems: string[]
+  /** 仍以相对裸 key 引用公开桶的条目对应的对象 key，--apply 时须逐一核验已存在于目标桶。 */
+  verifyExistingKeys: string[]
 }
 
+export const MAX_MIGRATION_ASSET_BYTES = 25 * 1024 * 1024
+
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'])
+
+function validatePrefix(prefix: string): string {
+  if (!prefix) return ''
+  if (prefix.includes('\\')) throw new Error(`unsafe prefix: ${prefix}`)
+  const trimmed = prefix.replace(/^\/+|\/+$/g, '')
+  if (!trimmed) return ''
+  const segments = trimmed.split('/')
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..' || /[\u0000-\u001f\u007f]/.test(segment)) {
+      throw new Error(`unsafe prefix segment in ${prefix}`)
+    }
+  }
+  return segments.join('/')
+}
+
+/** 按单文件上限有界读取 HTTP 响应体，防止超大响应打爆一次性容器内存。 */
+export async function readResponseCapped(
+  response: Response,
+  maxBytes = MAX_MIGRATION_ASSET_BYTES,
+): Promise<Uint8Array> {
+  const lengthHeader = response.headers.get('content-length')
+  if (lengthHeader) {
+    const declared = Number(lengthHeader)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {})
+      throw new Error(`response exceeds max size (${declared} > ${maxBytes} bytes)`)
+    }
+  }
+  if (!response.body) return new Uint8Array(0)
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new Error(`response exceeds max size (> ${maxBytes} bytes)`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return combined
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
 
 function extensionOf(path: string): string {
   const dot = path.lastIndexOf('.')
@@ -112,7 +179,7 @@ export function deriveMigratedKey(rawUrl: string, prefix: string): string {
   if (!IMAGE_EXTENSIONS.has(extensionOf(normalizedPath))) {
     throw new Error(`unsupported image extension in ${rawUrl}`)
   }
-  const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '')
+  const cleanPrefix = validatePrefix(prefix)
   if (!cleanPrefix) return normalizedPath
   if (normalizedPath.startsWith(`${cleanPrefix}/`)) return normalizedPath
   return `${cleanPrefix}/${normalizedPath}`
@@ -153,10 +220,17 @@ export function buildMigrationPlan(input: {
   extraUrls?: readonly string[]
 }): MigrationPlan {
   const baseUrl = input.targetBaseUrl.replace(/\/+$/, '')
-  const prefix = input.prefix ?? 'inspirations/migrated'
+  const prefix = validatePrefix(input.prefix ?? 'inspirations/migrated')
   const objectsByKey = new Map<string, MigrationObjectTask>()
+  const verifyExistingKeys = new Set<string>()
   const repointMap: Record<string, RepointMapEntry> = {}
   const skippedItems: string[] = []
+
+  const trackBareKey = (raw: string): void => {
+    if (/^https?:\/\//i.test(raw)) return
+    const clean = raw.replace(/^\/+/, '')
+    if (clean) verifyExistingKeys.add(clean)
+  }
 
   const register = (rawUrl: string, keyPrefix: string): string | null => {
     let parsed: URL
@@ -182,17 +256,26 @@ export function buildMigrationPlan(input: {
   }
 
   for (const row of input.rows) {
+    trackBareKey(row.coverKey)
+    if (row.imageKey) trackBareKey(row.imageKey)
+    for (const ref of row.referenceImages) trackBareKey(ref.key)
+
     const nextCover = register(row.coverKey, prefix)
     const nextImage = row.imageKey ? register(row.imageKey, prefix) : null
     let refsChanged = false
-    const nextRefs: InspirationReferenceInput[] = row.referenceImages.map((ref) => {
+    const seenRefKeys = new Set<string>()
+    const nextRefs: InspirationReferenceInput[] = []
+    for (const ref of row.referenceImages) {
       const migrated = register(ref.key, prefix)
-      if (migrated) {
+      const finalKey = migrated ?? resolveExistingKeyUrl(ref.key, baseUrl)
+      if (migrated) refsChanged = true
+      if (seenRefKeys.has(finalKey)) {
         refsChanged = true
-        return { key: migrated, name: ref.name }
+        continue
       }
-      return { key: resolveExistingKeyUrl(ref.key, baseUrl), name: ref.name }
-    })
+      seenRefKeys.add(finalKey)
+      nextRefs.push({ key: finalKey, name: ref.name })
+    }
     if (!nextCover && !nextImage && !refsChanged) {
       skippedItems.push(row.id)
       continue
@@ -224,5 +307,6 @@ export function buildMigrationPlan(input: {
     objects: [...objectsByKey.values()].sort((a, b) => a.destKey.localeCompare(b.destKey)),
     repointMap,
     skippedItems,
+    verifyExistingKeys: [...verifyExistingKeys].sort(),
   }
 }
