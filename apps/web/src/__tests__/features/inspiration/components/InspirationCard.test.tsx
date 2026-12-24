@@ -8,9 +8,9 @@ import { reportClientError } from '../../../../lib/errorReporting'
 
 vi.mock('../../../../lib/errorReporting', () => ({ reportClientError: vi.fn() }))
 
-const thumbnailUrl = 'https://cms-r2.deepclick.com/test-cover.jpg'
+const thumbnailUrl = 'https://assets.muvloom.online/inspirations/test-cover.jpg'
 const resizedUrl =
-  'https://cms-r2.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/test-cover.jpg'
+  'https://assets.muvloom.online/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/test-cover.jpg'
 const originalUrl = 'https://example.com/original.png?sig=private'
 const item: InspirationItem = {
   id: 'cover',
@@ -161,29 +161,28 @@ it('does not request a non-HTTP fallback or expose its contents', () => {
   })
 })
 
-it('uses the raw CMS thumbnail when there is no separate original', () => {
+it('uses the raw public asset thumbnail when there is no separate original', () => {
   render({ ...item, thumbnailUrl: resizedUrl, imageUrl: undefined })
   fail()
   expect(image()?.src).toBe(thumbnailUrl)
 })
 
-it('resizes legacy muvloom-inspiration-assets PNGs and falls back to raw PNG before reporting', () => {
-  const legacyPng =
-    'https://muvloom-inspiration-assets.deepclick.com/inspirations/2026-09-28/cover.png'
-  const legacyResized =
-    'https://muvloom-inspiration-assets.deepclick.com/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png'
-  render({ ...item, id: 'travel-photo-2026-01', thumbnailUrl: legacyPng, imageUrl: legacyPng })
-  expect(image()?.src).toBe(legacyResized)
+it('resizes public asset PNGs and falls back to raw PNG before reporting', () => {
+  const assetPng = 'https://assets.muvloom.online/inspirations/2026-09-28/cover.png'
+  const assetResized =
+    'https://assets.muvloom.online/cdn-cgi/image/width=480,quality=85,format=jpeg/inspirations/2026-09-28/cover.png'
+  render({ ...item, id: 'travel-photo-2026-01', thumbnailUrl: assetPng, imageUrl: assetPng })
+  expect(image()?.src).toBe(assetResized)
   fail()
-  expect(image()?.src).toBe(legacyPng)
+  expect(image()?.src).toBe(assetPng)
   expect(reportClientError).not.toHaveBeenCalled()
   fail()
   expect(image()).toBeNull()
   expect(reportClientError).toHaveBeenCalledWith('error', expect.any(Error), {
     operation: 'inspiration.cover',
     itemId: 'travel-photo-2026-01',
-    src: legacyPng,
-    thumbnailSrc: legacyResized,
+    src: assetPng,
+    thumbnailSrc: assetResized,
     fallbackAttempted: true,
   })
 })

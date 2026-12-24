@@ -6,15 +6,14 @@
  * map.json:
  *   {
  *     "<id>": {
- *       "cover": "<url>?w=320&q=85",
+ *       "cover": "<url>",
  *       "image": "<url>",
  *       "referenceImages"?: [{ "key": "<url>", "name": "<label>" }]
  *     }
  *   }
- * (mirrors the cms-r2 rows: cover = thumbnail URL with resize query, image = full URL)
  *
  * The map is validated as a whole before anything is written: every URL must be https on an
- * allowed host (default cms-r2.deepclick.com, override with --hosts), without credentials or an
+ * allowed host (default assets.muvloom.online, override with --hosts), without credentials or an
  * explicit port (not even :443), and is stored in its normalized form; every id must exist; published items run
  * the same publish validation the admin edit runs (channels are loaded for it).
  * --apply then updates the whole batch in ONE transaction: it locks every id in the map (including
@@ -46,7 +45,7 @@ const { file, flags, options } = parseArgs(process.argv.slice(2), {
 const apply = flags.has('--apply')
 const operatorId = options.get('--operator') ?? 'inspiration-repoint-script'
 const hosts = new Set(
-  (options.get('--hosts') ?? 'cms-r2.deepclick.com')
+  (options.get('--hosts') ?? 'assets.muvloom.online')
     .split(',')
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean),

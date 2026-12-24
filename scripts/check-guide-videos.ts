@@ -31,8 +31,7 @@ function walk(dir: string): void {
 for (const tree of trees) walk(tree)
 
 const localVideo = /guide-assets\/[^"'`\s]+\.(?:mp4|webm|mov)\b/g
-const cdnVideo =
-  /https:\/\/(?:store\.kaleidonova\.com|cms-r2\.deepclick\.com)\/[^"'`\s]+\.(?:mp4|webm|mov)\b/g
+const cdnVideo = /https:\/\/store\.kaleidonova\.com\/[^"'`\s]+\.(?:mp4|webm|mov)\b/g
 const allowCdn = new Set(['apps/web/src/features/guide/content/media.ts'])
 
 const glob = new Bun.Glob('apps/**/*.{ts,tsx,html,mjs}')

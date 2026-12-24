@@ -135,10 +135,7 @@ export function aspectText(item: InspirationItem): string | null {
   return aspectLabel(size.width, size.height)
 }
 
-const CLOUDFLARE_IMAGE_HOSTS = new Set([
-  'cms-r2.deepclick.com',
-  'muvloom-inspiration-assets.deepclick.com',
-])
+const CLOUDFLARE_IMAGE_HOSTS = new Set(['assets.muvloom.online'])
 const CLOUDFLARE_IMAGE_TRANSFORM = /^\/cdn-cgi\/image\/[^/]+\/(.*)$/
 
 function unwrapCloudflareImagePath(pathname: string): string | null {

@@ -1,0 +1,29 @@
+// 公开素材边缘代理 Worker：挂在 assets.muvloom.online 上，经 AWS SigV4 只读直连公司账号的 R2 桶。
+// 三个密钥通过 wrangler secret put 写入，不入仓：
+//   R2_ENDPOINT           例如 https://<company-account-id>.r2.cloudflarestorage.com
+//   R2_ACCESS_KEY_ID      公司账号针对 R2_BUCKET 的 Object Read Only API Token
+//   R2_SECRET_ACCESS_KEY  对应 Secret Access Key
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aip-public-assets",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-24",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "assets.muvloom.online",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "R2_BUCKET": "aip-public-assets",
+    "R2_REGION": "auto"
+  }
+}

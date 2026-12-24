@@ -84,7 +84,7 @@ describe('fetchRemoteManifest', () => {
         {
           ...goodManifest.items[0],
           referenceImages: [
-            { url: 'https://muvloom-inspiration-assets.deepclick.com/before.png', name: ' 原图 ' },
+            { url: 'https://assets.muvloom.online/inspirations/before.png', name: ' 原图 ' },
             null,
             { url: 'https://example.com/broken.png' },
             { url: 'not-a-url', name: '坏图' },
@@ -98,7 +98,7 @@ describe('fetchRemoteManifest', () => {
     const manifest = await fetchRemoteManifest('https://x/manifest.json')
 
     expect(manifest.items[0].referenceImages).toEqual([
-      { url: 'https://muvloom-inspiration-assets.deepclick.com/before.png', name: '原图' },
+      { url: 'https://assets.muvloom.online/inspirations/before.png', name: '原图' },
     ])
   })
 

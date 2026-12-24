@@ -277,7 +277,7 @@ describe.skipIf(!process.env.PAGES_SMOKE_RUNTIME_DIR)('Chromium startup regressi
       'Unexpected startup network request: GET https://cdn.example/clip.webm',
     )
   })
-  it('lets marketing and guide pages load cms-r2 clips and still rejects other cross-origin requests', async () => {
+  it('lets marketing and guide pages load CDN clips and still rejects other cross-origin requests', async () => {
     const page = async (lang: string, body: string, title = 'fixture') =>
       `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`
     const clip =

@@ -99,11 +99,11 @@ describe('inspiration-repoint script', () => {
       recommendedModel: 'gpt-image-2.5-flare',
       params: { size: 'auto', n: 1 },
       tags: ['旅行'],
-      coverKey: 'https://muvloom-inspiration-assets.deepclick.com/journal.png',
-      imageKey: 'https://muvloom-inspiration-assets.deepclick.com/journal.png',
+      coverKey: 'https://legacy-cdn.example/journal.png',
+      imageKey: 'https://legacy-cdn.example/journal.png',
       referenceImages: [
         {
-          key: 'https://muvloom-inspiration-assets.deepclick.com/before.png',
+          key: 'https://legacy-cdn.example/before.png',
           name: '旅行原图',
         },
       ],
@@ -118,9 +118,11 @@ describe('inspiration-repoint script', () => {
       ...withRefs,
       id: 'poster-keep-refs',
       title: '保留原参考图',
-      coverKey: 'https://muvloom-inspiration-assets.deepclick.com/poster.png',
-      imageKey: 'https://muvloom-inspiration-assets.deepclick.com/poster.png',
-      referenceImages: [{ key: 'https://cms-r2.deepclick.com/existing-ref.jpg', name: '既有参考' }],
+      coverKey: 'https://legacy-cdn.example/poster.png',
+      imageKey: 'https://legacy-cdn.example/poster.png',
+      referenceImages: [
+        { key: 'https://assets.muvloom.online/inspirations/existing-ref.jpg', name: '既有参考' },
+      ],
       sort: 2,
     }
 
@@ -137,18 +139,18 @@ describe('inspiration-repoint script', () => {
 
     const map = {
       'travel-journal': {
-        cover: 'https://cms-r2.deepclick.com/travel-journal-new.png?w=320&q=85',
-        image: 'https://cms-r2.deepclick.com/travel-journal-new.png',
+        cover: 'https://assets.muvloom.online/inspirations/migrated/travel-journal-new.png',
+        image: 'https://assets.muvloom.online/inspirations/migrated/travel-journal-new.png',
         referenceImages: [
           {
-            key: 'https://cms-r2.deepclick.com/travel-before-new.jpg',
+            key: 'https://assets.muvloom.online/inspirations/migrated/travel-before-new.jpg',
             name: ' 旅行原图 ',
           },
         ],
       },
       'poster-keep-refs': {
-        cover: 'https://cms-r2.deepclick.com/poster-new.jpg?w=320&q=85',
-        image: 'https://cms-r2.deepclick.com/poster-new.jpg',
+        cover: 'https://assets.muvloom.online/inspirations/migrated/poster-new.jpg',
+        image: 'https://assets.muvloom.online/inspirations/migrated/poster-new.jpg',
       },
     }
 
@@ -166,18 +168,23 @@ describe('inspiration-repoint script', () => {
     const journal = manifest.items.find((entry: { id: string }) => entry.id === 'travel-journal')
     const poster = manifest.items.find((entry: { id: string }) => entry.id === 'poster-keep-refs')
     expect(journal).toMatchObject({
-      thumbnailUrl: 'https://cms-r2.deepclick.com/travel-journal-new.png?w=320&q=85',
-      imageUrl: 'https://cms-r2.deepclick.com/travel-journal-new.png',
+      thumbnailUrl: 'https://assets.muvloom.online/inspirations/migrated/travel-journal-new.png',
+      imageUrl: 'https://assets.muvloom.online/inspirations/migrated/travel-journal-new.png',
       referenceImages: [
-        { name: '旅行原图', url: 'https://cms-r2.deepclick.com/travel-before-new.jpg' },
+        {
+          name: '旅行原图',
+          url: 'https://assets.muvloom.online/inspirations/migrated/travel-before-new.jpg',
+        },
       ],
       thumbWidth: 1024,
       thumbHeight: 1536,
     })
     expect(poster).toMatchObject({
-      thumbnailUrl: 'https://cms-r2.deepclick.com/poster-new.jpg?w=320&q=85',
-      imageUrl: 'https://cms-r2.deepclick.com/poster-new.jpg',
-      referenceImages: [{ name: '既有参考', url: 'https://cms-r2.deepclick.com/existing-ref.jpg' }],
+      thumbnailUrl: 'https://assets.muvloom.online/inspirations/migrated/poster-new.jpg',
+      imageUrl: 'https://assets.muvloom.online/inspirations/migrated/poster-new.jpg',
+      referenceImages: [
+        { name: '既有参考', url: 'https://assets.muvloom.online/inspirations/existing-ref.jpg' },
+      ],
       thumbWidth: 1024,
       thumbHeight: 1536,
     })
@@ -203,8 +210,8 @@ describe('inspiration-repoint script', () => {
           recommendedModel: 'gpt-image-2.5-flare',
           params: { size: 'auto', n: 1 },
           tags: [],
-          coverKey: 'https://cms-r2.deepclick.com/old.jpg?w=320&q=85',
-          imageKey: 'https://cms-r2.deepclick.com/old.jpg',
+          coverKey: 'https://assets.muvloom.online/inspirations/old.jpg',
+          imageKey: 'https://assets.muvloom.online/inspirations/old.jpg',
           referenceImages: [],
           skillName: null,
           sourceUrl: null,
@@ -217,12 +224,12 @@ describe('inspiration-repoint script', () => {
     const result = await runRepoint(
       {
         'bad-ref': {
-          cover: 'https://cms-r2.deepclick.com/new.jpg?w=320&q=85',
-          image: 'https://cms-r2.deepclick.com/new.jpg',
+          cover: 'https://assets.muvloom.online/inspirations/new.jpg',
+          image: 'https://assets.muvloom.online/inspirations/new.jpg',
           referenceImages: [
             { key: 'https://evil.example/ref.jpg', name: 'bad' },
-            { key: 'https://cms-r2.deepclick.com/dup.jpg', name: 'first' },
-            { key: 'https://cms-r2.deepclick.com/dup.jpg', name: 'x'.repeat(257) },
+            { key: 'https://assets.muvloom.online/inspirations/dup.jpg', name: 'first' },
+            { key: 'https://assets.muvloom.online/inspirations/dup.jpg', name: 'x'.repeat(257) },
           ],
         },
       },
