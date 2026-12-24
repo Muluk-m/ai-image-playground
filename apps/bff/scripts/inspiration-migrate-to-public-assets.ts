@@ -15,7 +15,7 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { asc } from 'drizzle-orm'
 import { config } from '../src/config'
-import { close, db, schema } from '../src/db/client'
+import { close, db, directSql, schema } from '../src/db/client'
 import {
   buildMigrationPlan,
   bytesEqual,
@@ -129,51 +129,79 @@ try {
       accessKeyId: config.objectStore.accessKeyId,
       secretAccessKey: config.objectStore.secretAccessKey,
     })
-    let uploaded = 0
-    let skipped = 0
-    for (const obj of plan.objects) {
-      const response = await fetch(obj.sourceUrl, {
-        headers: { 'user-agent': 'muvloom-public-assets-migrator/1.0' },
-        signal: AbortSignal.timeout(30_000),
-      })
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {})
-        throw new Error(`failed to fetch ${obj.sourceUrl}: HTTP ${response.status}`)
+    // 跨进程互斥锁：防止两个迁移进程同时写同一个 destKey 绕过冲突比对。
+    const lockConn = await directSql().reserve()
+    const lockIdentity = `public-assets-migrate:${config.publicAssets.bucket}`
+    let locked = false
+    try {
+      const [lockRow] =
+        await lockConn`SELECT pg_try_advisory_lock(hashtextextended(${lockIdentity}, 0)) AS locked`
+      locked = lockRow?.locked === true
+      if (!locked) {
+        throw new Error('another public-assets migration is already running; aborting')
       }
-      const bytes = await readResponseCapped(response, MAX_MIGRATION_ASSET_BYTES)
-      const contentType = detectImageContentType(bytes)
-      if (!contentType) {
-        throw new Error(`unrecognized image bytes from ${obj.sourceUrl} (${bytes.length} bytes)`)
+      let uploaded = 0
+      let skipped = 0
+      for (const obj of plan.objects) {
+        const response = await fetch(obj.sourceUrl, {
+          headers: { 'user-agent': 'muvloom-public-assets-migrator/1.0' },
+          signal: AbortSignal.timeout(30_000),
+        })
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {})
+          throw new Error(`failed to fetch ${obj.sourceUrl}: HTTP ${response.status}`)
+        }
+        const bytes = await readResponseCapped(response, MAX_MIGRATION_ASSET_BYTES)
+        const contentType = detectImageContentType(bytes)
+        if (!contentType) {
+          throw new Error(`unrecognized image bytes from ${obj.sourceUrl} (${bytes.length} bytes)`)
+        }
+        const target = s3.file(obj.destKey)
+        if (await target.exists()) {
+          const stat = await target.stat()
+          if (stat.size !== bytes.byteLength) {
+            throw new Error(
+              `existing object ${obj.destKey} size (${stat.size}) differs from ${obj.sourceUrl} (${bytes.byteLength}); aborting`,
+            )
+          }
+          const existingBytes = await readResponseCapped(
+            new Response(target.stream()),
+            bytes.byteLength,
+          )
+          if (!bytesEqual(existingBytes, bytes)) {
+            throw new Error(
+              `existing object ${obj.destKey} in ${config.publicAssets.bucket} differs from ${obj.sourceUrl}; aborting to prevent collision`,
+            )
+          }
+          skipped++
+          continue
+        }
+        await target.write(bytes, { type: contentType })
+        uploaded++
       }
-      const target = s3.file(obj.destKey)
-      if (await target.exists()) {
-        const existingBytes = new Uint8Array(await target.arrayBuffer())
-        if (!bytesEqual(existingBytes, bytes)) {
+      for (const bareKey of plan.verifyExistingKeys) {
+        if (!(await s3.file(bareKey).exists())) {
           throw new Error(
-            `existing object ${obj.destKey} in ${config.publicAssets.bucket} differs from ${obj.sourceUrl}; aborting to prevent collision`,
+            `referenced bare key ${bareKey} does not exist in target bucket ${config.publicAssets.bucket}`,
           )
         }
-        skipped++
-        continue
       }
-      await target.write(bytes, { type: contentType })
-      uploaded++
-    }
-    for (const bareKey of plan.verifyExistingKeys) {
-      if (!(await s3.file(bareKey).exists())) {
-        throw new Error(
-          `referenced bare key ${bareKey} does not exist in target bucket ${config.publicAssets.bucket}`,
+      console.log(
+        `Done: uploaded ${uploaded}, verified identical existing ${skipped}, verified bare keys ${plan.verifyExistingKeys.length}.`,
+      )
+      // 仅在 --apply 全部对象确认落桶且裸 key 存在性校验通过后才写 repoint map。
+      if (cli.outMap) {
+        const outPath = resolve(process.cwd(), cli.outMap)
+        writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
+        console.log(`Wrote repoint map to ${outPath}`)
+      }
+    } finally {
+      if (locked) {
+        await lockConn`SELECT pg_advisory_unlock(hashtextextended(${lockIdentity}, 0))`.catch(
+          () => {},
         )
       }
-    }
-    console.log(
-      `Done: uploaded ${uploaded}, verified identical existing ${skipped}, verified bare keys ${plan.verifyExistingKeys.length}.`,
-    )
-    // 仅在 --apply 全部对象确认落桶且裸 key 存在性校验通过后才写 repoint map。
-    if (cli.outMap) {
-      const outPath = resolve(process.cwd(), cli.outMap)
-      writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
-      console.log(`Wrote repoint map to ${outPath}`)
+      lockConn.release()
     }
   }
 } finally {

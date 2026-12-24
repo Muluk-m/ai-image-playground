@@ -266,6 +266,15 @@ describe('public-assets-worker', () => {
     )
     expect(unconfigured.status).toBe(503)
     expect(unconfigured.headers.get('cache-control')).toBe('no-store')
+
+    const badEndpoint = await handleRequest(
+      new Request('https://assets.muvloom.online/inspirations/a.png'),
+      { ...BASE_ENV, R2_ENDPOINT: 'company-account.r2.cloudflarestorage.com' },
+      ctx,
+      { cache },
+    )
+    expect(badEndpoint.status).toBe(503)
+    expect(badEndpoint.headers.get('cache-control')).toBe('no-store')
   })
 
   it('rejects unsafe upstream Content-Type like image/svg+xml and swallows cache.put failures', async () => {

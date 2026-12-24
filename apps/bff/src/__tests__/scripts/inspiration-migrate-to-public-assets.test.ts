@@ -46,12 +46,18 @@ describe('inspiration-migrate-lib', () => {
     expect(() =>
       deriveMigratedKey('https://legacy-cdn.example/readme.txt', 'inspirations/migrated'),
     ).toThrow(/unsupported image extension/)
-    expect(() =>
-      deriveMigratedKey('https://legacy-cdn.example/a.png', '../archive'),
-    ).toThrow(/unsafe prefix/)
+    expect(() => deriveMigratedKey('https://legacy-cdn.example/a.png', '../archive')).toThrow(
+      /unsafe prefix/,
+    )
     expect(() =>
       deriveMigratedKey('https://legacy-cdn.example/a.png', 'inspirations//bad'),
     ).toThrow(/unsafe prefix/)
+    expect(() =>
+      deriveMigratedKey(
+        `https://legacy-cdn.example/${'a'.repeat(500)}.png`,
+        'inspirations/migrated',
+      ),
+    ).toThrow(/exceeds max length/)
   })
 
   it('builds a deduplicated migration plan and repoint map for covers, images, references, and extra URLs', () => {

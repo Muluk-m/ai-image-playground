@@ -28,6 +28,8 @@ export interface MigrationPlan {
 }
 
 export const MAX_MIGRATION_ASSET_BYTES = 25 * 1024 * 1024
+/** 与 deploy/public-assets-worker/src/index.ts 的 MAX_KEY_LENGTH 保持一致。 */
+export const MAX_ASSET_KEY_LENGTH = 512
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'])
 
@@ -180,9 +182,14 @@ export function deriveMigratedKey(rawUrl: string, prefix: string): string {
     throw new Error(`unsupported image extension in ${rawUrl}`)
   }
   const cleanPrefix = validatePrefix(prefix)
-  if (!cleanPrefix) return normalizedPath
-  if (normalizedPath.startsWith(`${cleanPrefix}/`)) return normalizedPath
-  return `${cleanPrefix}/${normalizedPath}`
+  const destKey =
+    !cleanPrefix || normalizedPath.startsWith(`${cleanPrefix}/`)
+      ? normalizedPath
+      : `${cleanPrefix}/${normalizedPath}`
+  if (destKey.length > MAX_ASSET_KEY_LENGTH) {
+    throw new Error(`destination key exceeds max length (${MAX_ASSET_KEY_LENGTH}): ${destKey}`)
+  }
+  return destKey
 }
 
 function encodePublicKeyPath(key: string): string {

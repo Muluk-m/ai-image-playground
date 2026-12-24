@@ -140,9 +140,20 @@ function defaultCache(): CacheLike | null {
   return storage?.default ?? null
 }
 
+function isValidHttpsEndpoint(value: string | undefined): boolean {
+  const trimmed = value?.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
+
 function hasCredentials(env: Env): boolean {
   return Boolean(
-    env.R2_ENDPOINT?.trim() &&
+    isValidHttpsEndpoint(env.R2_ENDPOINT) &&
       env.R2_BUCKET?.trim() &&
       env.R2_ACCESS_KEY_ID?.trim() &&
       env.R2_SECRET_ACCESS_KEY?.trim(),
@@ -214,18 +225,30 @@ export async function handleRequest(
     }
   }
 
-  const signed = await signR2ReadRequest({
-    method: method as 'GET' | 'HEAD',
-    endpoint: env.R2_ENDPOINT.trim(),
-    bucket: env.R2_BUCKET.trim(),
-    key,
-    credentials: {
-      accessKeyId: env.R2_ACCESS_KEY_ID.trim(),
-      secretAccessKey: env.R2_SECRET_ACCESS_KEY.trim(),
-      region: env.R2_REGION?.trim() || 'auto',
-    },
-    now: deps.now?.(),
-  })
+  let signed: Awaited<ReturnType<typeof signR2ReadRequest>>
+  try {
+    signed = await signR2ReadRequest({
+      method: method as 'GET' | 'HEAD',
+      endpoint: env.R2_ENDPOINT.trim(),
+      bucket: env.R2_BUCKET.trim(),
+      key,
+      credentials: {
+        accessKeyId: env.R2_ACCESS_KEY_ID.trim(),
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY.trim(),
+        region: env.R2_REGION?.trim() || 'auto',
+      },
+      now: deps.now?.(),
+    })
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'public_assets.sign_failed',
+        key,
+        error: error instanceof Error ? error.name : 'unknown',
+      }),
+    )
+    return textResponse(503, 'Service Unavailable')
+  }
 
   const fetchImpl = deps.fetchImpl ?? fetch
   let upstream: Response
