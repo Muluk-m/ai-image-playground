@@ -47,6 +47,7 @@ const CONTENT_TYPE_BY_EXT: Readonly<Record<string, string>> = {
   '.gif': 'image/gif',
   '.avif': 'image/avif',
 }
+const ALLOWED_CONTENT_TYPES = new Set(Object.values(CONTENT_TYPE_BY_EXT))
 
 function extensionOf(key: string): string {
   const dot = key.lastIndexOf('.')
@@ -109,7 +110,10 @@ function buildAssetHeaders(upstream: Response, key: string): Headers {
   const headers = new Headers()
   const fallbackType = CONTENT_TYPE_BY_EXT[extensionOf(key)] ?? 'application/octet-stream'
   const upstreamType = upstream.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-  headers.set('content-type', upstreamType?.startsWith('image/') ? upstreamType : fallbackType)
+  headers.set(
+    'content-type',
+    upstreamType && ALLOWED_CONTENT_TYPES.has(upstreamType) ? upstreamType : fallbackType,
+  )
   for (const name of ['etag', 'last-modified', 'content-length'] as const) {
     const value = upstream.headers.get(name)
     if (value) headers.set(name, value)
@@ -188,11 +192,14 @@ export async function handleRequest(
     const cached = await cache.match(cacheKey)
     if (cached) {
       if (etagMatches(request.headers.get('if-none-match'), cached.headers.get('etag'))) {
+        await cached.body?.cancel().catch(() => {})
         return new Response(null, { status: 304, headers: cached.headers })
       }
-      return method === 'HEAD'
-        ? new Response(null, { status: cached.status, headers: cached.headers })
-        : cached
+      if (method === 'HEAD') {
+        await cached.body?.cancel().catch(() => {})
+        return new Response(null, { status: cached.status, headers: cached.headers })
+      }
+      return cached
     }
   }
 
@@ -256,7 +263,17 @@ export async function handleRequest(
 
   const response = new Response(upstream.body, { status: 200, headers })
   if (cache) {
-    ctx.waitUntil(cache.put(cacheKey, response.clone()))
+    ctx.waitUntil(
+      cache.put(cacheKey, response.clone()).catch((error) => {
+        console.error(
+          JSON.stringify({
+            event: 'public_assets.cache_put_failed',
+            key,
+            error: error instanceof Error ? error.name : 'unknown',
+          }),
+        )
+      }),
+    )
   }
   return response
 }

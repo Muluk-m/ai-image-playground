@@ -16,14 +16,19 @@
    - 使用仓库根目录的 [deploy/r2-public-assets-cors.json](../r2-public-assets-cors.json)，供 Admin 后台浏览器预签名 `PUT` 上传使用。
 3. **先把存量文件同步到公司账号 `aip-public-assets` 桶**：
    - 将当前 `assets.muvloom.online/billing/` 下的收款码/客服二维码，以及全部灵感库素材通过 `apps/bff/scripts/inspiration-migrate-to-public-assets.ts` 同步到公司 `aip-public-assets` 桶（确保 `billing/` 路径一致，切换后收款码不断）。
-4. **在 `muvloom.online` Cloudflare 账号配置并部署 Worker**：
-   ```sh
-   cd deploy/public-assets-worker
-   npx wrangler secret put R2_ENDPOINT
-   npx wrangler secret put R2_ACCESS_KEY_ID
-   npx wrangler secret put R2_SECRET_ACCESS_KEY
-   ```
-   - 先在 `muvloom.online` 账号的 R2 桶面板解除旧 `assets.muvloom.online` Custom Domain 绑定，随后立刻执行：
+4. **在 `muvloom.online` Cloudflare 账号配置并部署 Worker（避免首次写 secret 报 `script_not_found` 及切换期 503）**：
+   - 第一步：先无路由发布脚本壳，不触碰现有 `assets.muvloom.online`：
+     ```sh
+     cd deploy/public-assets-worker
+     npx wrangler deploy --no-routes
+     ```
+   - 第二步：向已创建的 Worker 写入 3 个只读 R2 密钥：
+     ```sh
+     npx wrangler secret put R2_ENDPOINT
+     npx wrangler secret put R2_ACCESS_KEY_ID
+     npx wrangler secret put R2_SECRET_ACCESS_KEY
+     ```
+   - 第三步：在 `muvloom.online` 账号的 R2 桶面板解除旧 `assets.muvloom.online` Custom Domain 绑定，随后立刻绑定到已带密钥的 Worker：
      ```sh
      npx wrangler deploy
      ```

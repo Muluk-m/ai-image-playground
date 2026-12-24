@@ -91,12 +91,6 @@ try {
       `to repoint, ${plan.skippedItems.length} item(s) unchanged`,
   )
 
-  if (cli.outMap) {
-    const outPath = resolve(process.cwd(), cli.outMap)
-    writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
-    console.log(`Wrote repoint map to ${outPath}`)
-  }
-
   if (!cli.apply) {
     for (const obj of plan.objects.slice(0, 15)) {
       console.log(`  ${obj.sourceUrl} -> ${obj.destKey}`)
@@ -144,6 +138,13 @@ try {
       uploaded++
     }
     console.log(`Done: uploaded ${uploaded}, skipped existing ${skipped}.`)
+  }
+
+  // --apply 仅在全部对象确认落桶后才写 repoint map，避免半途失败产出指向 404 的映射。
+  if (cli.outMap) {
+    const outPath = resolve(process.cwd(), cli.outMap)
+    writeFileSync(outPath, `${JSON.stringify(plan.repointMap, null, 2)}\n`, 'utf8')
+    console.log(`Wrote repoint map to ${outPath}`)
   }
 } finally {
   await close()

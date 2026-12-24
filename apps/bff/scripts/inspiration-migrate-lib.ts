@@ -82,6 +82,10 @@ export function detectImageContentType(bytes: Uint8Array): string | null {
 export function deriveMigratedKey(rawUrl: string, prefix: string): string {
   const parsed = new URL(rawUrl)
   if (parsed.protocol !== 'https:') throw new Error(`source URL must be https: ${rawUrl}`)
+  const rawPath = rawUrl.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0] ?? ''
+  if (rawPath.split('/').some((seg) => seg === '.' || seg === '..')) {
+    throw new Error(`unsafe path segment in ${rawUrl}`)
+  }
   let pathname = parsed.pathname.replace(/^\/cdn-cgi\/image\/[^/]+\//, '/')
   pathname = pathname.replace(/^\/+/, '')
   const segments = pathname.split('/').map((raw) => {
@@ -104,6 +108,24 @@ export function deriveMigratedKey(rawUrl: string, prefix: string): string {
   if (!cleanPrefix) return normalizedPath
   if (normalizedPath.startsWith(`${cleanPrefix}/`)) return normalizedPath
   return `${cleanPrefix}/${normalizedPath}`
+}
+
+function encodePublicKeyPath(key: string): string {
+  return key
+    .split('/')
+    .map((segment) =>
+      encodeURIComponent(segment).replace(
+        /[!'()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
+    )
+    .join('/')
+}
+
+function resolveExistingKeyUrl(key: string, baseUrl: string): string {
+  if (/^https?:\/\//i.test(key)) return key
+  const cleanKey = key.replace(/^\/+/, '')
+  return `${baseUrl}/${encodePublicKeyPath(cleanKey)}`
 }
 
 function canonicalSourceUrl(rawUrl: string): string {
@@ -140,7 +162,7 @@ export function buildMigrationPlan(input: {
     }
     const cleanSource = canonicalSourceUrl(rawUrl)
     const destKey = deriveMigratedKey(cleanSource, keyPrefix)
-    const publicUrl = `${baseUrl}/${destKey}`
+    const publicUrl = `${baseUrl}/${encodePublicKeyPath(destKey)}`
     const existing = objectsByKey.get(destKey)
     if (existing && existing.sourceUrl !== cleanSource) {
       throw new Error(
@@ -161,14 +183,17 @@ export function buildMigrationPlan(input: {
         refsChanged = true
         return { key: migrated, name: ref.name }
       }
-      return ref
+      return { key: resolveExistingKeyUrl(ref.key, baseUrl), name: ref.name }
     })
     if (!nextCover && !nextImage && !refsChanged) {
       skippedItems.push(row.id)
       continue
     }
-    const resolvedImage = nextImage ?? row.imageKey ?? nextCover ?? row.coverKey
-    const resolvedCover = nextCover ?? row.coverKey
+    const resolvedCover = nextCover ?? resolveExistingKeyUrl(row.coverKey, baseUrl)
+    const resolvedImage =
+      nextImage ??
+      (row.imageKey ? resolveExistingKeyUrl(row.imageKey, baseUrl) : null) ??
+      resolvedCover
     repointMap[row.id] = {
       cover: resolvedCover,
       image: resolvedImage,
@@ -179,7 +204,7 @@ export function buildMigrationPlan(input: {
   for (const extra of input.extraUrls ?? []) {
     const clean = canonicalSourceUrl(extra)
     const destKey = deriveMigratedKey(clean, '')
-    const publicUrl = `${baseUrl}/${destKey}`
+    const publicUrl = `${baseUrl}/${encodePublicKeyPath(destKey)}`
     const existing = objectsByKey.get(destKey)
     if (existing && existing.sourceUrl !== clean) {
       throw new Error(`destination key collision for ${destKey}: ${existing.sourceUrl} vs ${clean}`)

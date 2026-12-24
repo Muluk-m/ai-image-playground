@@ -39,6 +39,9 @@ describe('inspiration-migrate-lib', () => {
       deriveMigratedKey('https://legacy-cdn.example/../secret.png', 'inspirations/migrated'),
     ).toThrow(/unsafe path segment/)
     expect(() =>
+      deriveMigratedKey('https://legacy-cdn.example/%2e%2e/secret.png', 'inspirations/migrated'),
+    ).toThrow(/unsafe path segment/)
+    expect(() =>
       deriveMigratedKey('https://legacy-cdn.example/readme.txt', 'inspirations/migrated'),
     ).toThrow(/unsupported image extension/)
   })
@@ -96,6 +99,64 @@ describe('inspiration-migrate-lib', () => {
             name: '原图',
           },
           { key: 'https://assets.muvloom.online/inspirations/already.png', name: '已迁移' },
+        ],
+      },
+    })
+  })
+
+  it('percent-encodes special characters in public URLs and resolves bare keys in mixed rows', () => {
+    const plan = buildMigrationPlan({
+      rows: [
+        {
+          id: 'item-encoded',
+          coverKey: 'https://legacy-cdn.example/my%20cover%231.jpg',
+          imageKey: 'https://legacy-cdn.example/cdn-cgi/image/width=480/my%20cover%231.jpg',
+          referenceImages: [],
+        },
+        {
+          id: 'item-mixed-bare',
+          coverKey: 'inspirations/2026-10-01/existing.png',
+          imageKey: null,
+          referenceImages: [
+            { key: 'https://legacy-cdn.example/ref%20a.png', name: '旧外链参考' },
+            { key: 'inspirations/2026-10-01/local ref.png', name: '裸键参考' },
+          ],
+        },
+      ],
+      sourceHosts: new Set(['legacy-cdn.example']),
+      targetBaseUrl: 'https://assets.muvloom.online',
+      prefix: 'inspirations/migrated',
+    })
+
+    expect(plan.objects).toEqual([
+      {
+        sourceUrl: 'https://legacy-cdn.example/my%20cover%231.jpg',
+        destKey: 'inspirations/migrated/my cover#1.jpg',
+        publicUrl: 'https://assets.muvloom.online/inspirations/migrated/my%20cover%231.jpg',
+      },
+      {
+        sourceUrl: 'https://legacy-cdn.example/ref%20a.png',
+        destKey: 'inspirations/migrated/ref a.png',
+        publicUrl: 'https://assets.muvloom.online/inspirations/migrated/ref%20a.png',
+      },
+    ])
+    expect(plan.repointMap).toEqual({
+      'item-encoded': {
+        cover: 'https://assets.muvloom.online/inspirations/migrated/my%20cover%231.jpg',
+        image: 'https://assets.muvloom.online/inspirations/migrated/my%20cover%231.jpg',
+      },
+      'item-mixed-bare': {
+        cover: 'https://assets.muvloom.online/inspirations/2026-10-01/existing.png',
+        image: 'https://assets.muvloom.online/inspirations/2026-10-01/existing.png',
+        referenceImages: [
+          {
+            key: 'https://assets.muvloom.online/inspirations/migrated/ref%20a.png',
+            name: '旧外链参考',
+          },
+          {
+            key: 'https://assets.muvloom.online/inspirations/2026-10-01/local%20ref.png',
+            name: '裸键参考',
+          },
         ],
       },
     })

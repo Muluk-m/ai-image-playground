@@ -267,4 +267,34 @@ describe('public-assets-worker', () => {
     expect(unconfigured.status).toBe(503)
     expect(unconfigured.headers.get('cache-control')).toBe('no-store')
   })
+
+  it('rejects unsafe upstream Content-Type like image/svg+xml and swallows cache.put failures', async () => {
+    const { ctx, flush } = createCtx()
+    const failingCache: CacheLike = {
+      async match() {
+        return undefined
+      },
+      async put() {
+        throw new Error('cache quota exceeded')
+      },
+    }
+
+    const response = await handleRequest(
+      new Request('https://assets.muvloom.online/inspirations/sneaky.png'),
+      BASE_ENV,
+      ctx,
+      {
+        cache: failingCache,
+        fetchImpl: (async () =>
+          new Response('<svg onload="alert(1)"/>', {
+            status: 200,
+            headers: { 'content-type': 'image/svg+xml; charset=utf-8' },
+          })) as unknown as typeof fetch,
+      },
+    )
+    await flush()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/png')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+  })
 })
