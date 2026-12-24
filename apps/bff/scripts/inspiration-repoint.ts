@@ -36,13 +36,15 @@ import {
 } from '../src/lib/inspirations'
 import { parseArgs } from './inspiration-cli'
 
-const USAGE = 'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>]'
+const USAGE =
+  'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>] [--allow-existing-invalid-model]'
 const { file, flags, options } = parseArgs(process.argv.slice(2), {
-  flags: ['--apply'],
+  flags: ['--apply', '--allow-existing-invalid-model'],
   options: ['--operator', '--hosts'],
   usage: USAGE,
 })
 const apply = flags.has('--apply')
+const allowExistingInvalidModel = flags.has('--allow-existing-invalid-model')
 const operatorId = options.get('--operator') ?? 'inspiration-repoint-script'
 const hosts = new Set(
   (options.get('--hosts') ?? 'assets.muvloom.online')
@@ -241,8 +243,14 @@ try {
         await validateForPublish(withUrls(row, url))
       } catch (error) {
         if (!(error instanceof InspirationOperationError)) throw error
-        problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
-        continue
+        if (allowExistingInvalidModel && error.code === 'invalid_model') {
+          console.log(
+            `  ~ ${id}: keeping existing retired model ${row.recommended_provider}/${row.recommended_model}`,
+          )
+        } else {
+          problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
+          continue
+        }
       }
     }
     rows.push({ row, url })

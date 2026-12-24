@@ -140,9 +140,13 @@ try {
       if (!locked) {
         throw new Error('another public-assets migration is already running; aborting')
       }
+      const concurrency = 12
       let uploaded = 0
       let skipped = 0
-      for (const obj of plan.objects) {
+      let nextIndex = 0
+      let firstError: unknown = null
+
+      async function migrateOne(obj: (typeof plan.objects)[number]): Promise<void> {
         const response = await fetch(obj.sourceUrl, {
           headers: { 'user-agent': 'muvloom-public-assets-migrator/1.0' },
           signal: AbortSignal.timeout(30_000),
@@ -174,11 +178,37 @@ try {
             )
           }
           skipped++
-          continue
+        } else {
+          await target.write(bytes, { type: contentType })
+          uploaded++
         }
-        await target.write(bytes, { type: contentType })
-        uploaded++
+        const processed = uploaded + skipped
+        if (processed % 25 === 0 || processed === plan.objects.length) {
+          Bun.gc(true)
+          console.log(
+            `Progress: ${processed}/${plan.objects.length} (uploaded ${uploaded}, identical ${skipped})`,
+          )
+        }
       }
+
+      const workers = Array.from(
+        { length: Math.min(concurrency, plan.objects.length) },
+        async () => {
+          while (!firstError) {
+            const idx = nextIndex++
+            const obj = plan.objects[idx]
+            if (!obj) break
+            try {
+              await migrateOne(obj)
+            } catch (error) {
+              firstError ??= error
+              break
+            }
+          }
+        },
+      )
+      await Promise.all(workers)
+      if (firstError) throw firstError
       for (const bareKey of plan.verifyExistingKeys) {
         if (!(await s3.file(bareKey).exists())) {
           throw new Error(
