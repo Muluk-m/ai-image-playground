@@ -83,8 +83,16 @@ export function deriveMigratedKey(rawUrl: string, prefix: string): string {
   const parsed = new URL(rawUrl)
   if (parsed.protocol !== 'https:') throw new Error(`source URL must be https: ${rawUrl}`)
   const rawPath = rawUrl.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[?#]/, 1)[0] ?? ''
-  if (rawPath.split('/').some((seg) => seg === '.' || seg === '..')) {
-    throw new Error(`unsafe path segment in ${rawUrl}`)
+  for (const rawSeg of rawPath.replace(/^\/+/, '').split('/')) {
+    let seg: string
+    try {
+      seg = decodeURIComponent(rawSeg)
+    } catch {
+      throw new Error(`unsafe path segment in ${rawUrl}`)
+    }
+    if (seg === '.' || seg === '..') {
+      throw new Error(`unsafe path segment in ${rawUrl}`)
+    }
   }
   let pathname = parsed.pathname.replace(/^\/cdn-cgi\/image\/[^/]+\//, '/')
   pathname = pathname.replace(/^\/+/, '')
