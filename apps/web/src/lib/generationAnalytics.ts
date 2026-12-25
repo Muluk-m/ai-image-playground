@@ -143,7 +143,8 @@ export function observeGenerationResult(
     if (
       document.visibilityState !== 'visible' ||
       !element.isConnected ||
-      delivery.visible || deliveries.get(taskId) !== delivery
+      delivery.visible ||
+      deliveries.get(taskId) !== delivery
     )
       return
     delivery.visible = true

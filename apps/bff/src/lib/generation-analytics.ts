@@ -58,7 +58,11 @@ function durations(event: TaskFinishedEvent): Record<string, number | undefined>
   const run = event.startedAt ? event.completedAt - event.startedAt : undefined
   const valid = (value: number | undefined) =>
     value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
-  return { duration_ms: valid(total), before_last_claim_ms: valid(beforeLastClaim), last_attempt_ms: valid(run) }
+  return {
+    duration_ms: valid(total),
+    before_last_claim_ms: valid(beforeLastClaim),
+    last_attempt_ms: valid(run),
+  }
 }
 
 function outputCount(event: TaskFinishedEvent): number {

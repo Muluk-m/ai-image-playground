@@ -977,7 +977,12 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
 
     if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId) {
       const requestId = task.bffRequestId
-      await superviseGeneration(job, report, () => reloadQueueImages(requestId), () => requestId)
+      await superviseGeneration(
+        job,
+        report,
+        () => reloadQueueImages(requestId),
+        () => requestId,
+      )
       return
     }
     if (task.bffRequestId) {

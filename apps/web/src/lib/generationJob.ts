@@ -334,18 +334,21 @@ export function resumeGeneration<H>(
     return send()
   }
   const requestId = input.requestId
-  return superviseGeneration(handle, report, () =>
-    resumeQueueImageApi(
-      {
-        settings: input.settings,
-        prompt: input.prompt,
-        params: input.params,
-        // 续跑不重传输入图：它们本来就没随记录持久化。
-        inputImageDataUrls: [],
-        onQueueStatus: (phase) => report.progress(handle, phase),
-      },
-      requestId,
-    ),
+  return superviseGeneration(
+    handle,
+    report,
+    () =>
+      resumeQueueImageApi(
+        {
+          settings: input.settings,
+          prompt: input.prompt,
+          params: input.params,
+          // 续跑不重传输入图：它们本来就没随记录持久化。
+          inputImageDataUrls: [],
+          onQueueStatus: (phase) => report.progress(handle, phase),
+        },
+        requestId,
+      ),
     () => requestId,
   )
 }

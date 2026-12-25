@@ -83,7 +83,10 @@ export function assetExportSource(
   item: AssetItem,
   loadReference: StoredReferenceLoader,
 ): ExportSource {
-  const artifact = item.open.kind === 'result' ? item.open.message.artifacts?.find((one) => one.artifactId === item.id) : undefined
+  const artifact =
+    item.open.kind === 'result'
+      ? item.open.message.artifacts?.find((one) => one.artifactId === item.id)
+      : undefined
   return {
     id: item.id,
     taskId: artifact?.taskId,

@@ -652,7 +652,10 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
   const provider = getCanvasWorkspaceProvider()
   const workspace = provider.currentWorkspace()
   const projectId = provider.currentProjectId()
-  const current = () => sameAccount() && provider.currentWorkspace() === workspace && provider.currentProjectId() === projectId
+  const current = () =>
+    sameAccount() &&
+    provider.currentWorkspace() === workspace &&
+    provider.currentProjectId() === projectId
   const detail = await readRemoteGeneration(task.id)
   if (!current()) return
   if (!detail) {
@@ -671,8 +674,13 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
     return
   }
   try {
-    const placed = await placeCloudGeneration(detail as GenerationDetail, output, new AbortController().signal)
-    if (placed && current()) trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
+    const placed = await placeCloudGeneration(
+      detail as GenerationDetail,
+      output,
+      new AbortController().signal,
+    )
+    if (placed && current())
+      trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
