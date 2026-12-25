@@ -22,6 +22,14 @@ describe('parseUserEvent', () => {
 })
 
 describe('UserEventsHub', () => {
+  it('accepts task_settled with a task id only', () => {
+    expect(parseUserEvent('{"type":"task_settled","taskId":"t1","status":"x"}')).toEqual({
+      type: 'task_settled',
+      taskId: 't1',
+    })
+    expect(parseUserEvent({ type: 'task_settled' })).toBeNull()
+  })
+
   it('delivers events only to matching userId and removes failing subscribers', () => {
     const hub = new UserEventsHub()
     const gotA: UserEvent[] = []
