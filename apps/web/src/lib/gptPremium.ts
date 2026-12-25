@@ -1,6 +1,7 @@
 import { isGptDirectModel, isGptImage26Model } from '@image-playground/shared'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
+import { authenticatedBffFetch } from './authClient'
 import { bffBaseUrl } from './runtimeConfig'
 
 /** 会员状态缓存这么久：开通或到期后最多这么久就跟上，不必刷新页面。 */
@@ -73,12 +74,10 @@ function fetchPremium(userId: string): Promise<GptPremiumAccess | null> {
   const key = `${bffBaseUrl()}|${userId}`
   const cached = premiumCache.get(key)
   if (cached && Date.now() - cached.at < PREMIUM_CACHE_MS) return cached.value.catch(() => null)
-  const value = fetch(`${bffBaseUrl()}/api/gpt/premium`, { credentials: 'include' }).then(
-    async (res) => {
-      if (!res.ok) throw new Error(`gpt premium ${res.status}`)
-      return readGptPremiumBody(await res.json())
-    },
-  )
+  const value = authenticatedBffFetch(`${bffBaseUrl()}/api/gpt/premium`).then(async (res) => {
+    if (!res.ok) throw new Error(`gpt premium ${res.status}`)
+    return readGptPremiumBody(await res.json())
+  })
   premiumCache.set(key, { at: Date.now(), value })
   // 网络中断或 5xx 不能记成「非会员」一直锁着：清掉缓存，这次不改已存参数，下次再问。
   return value.catch(() => {
@@ -113,10 +112,11 @@ export function useGptPremiumLocked(model: string, directOn: boolean): GptPremiu
     }
     refresh()
     // 页面一直开着时也要跟上开通或到期：回到页面时、以及每过一个缓存期重问一次（缓存未过期时不发请求）。
-    const timer = setInterval(refresh, PREMIUM_CACHE_MS)
+    // 后台标签页不问，回到前台那一下会补。
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh()
     }
+    const timer = setInterval(onVisible, PREMIUM_CACHE_MS)
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', onVisible)
     invalidationListeners.add(refresh)
