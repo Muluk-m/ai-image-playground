@@ -13,7 +13,9 @@ interface Delivery {
   accepted: number
   fetching?: number
   fetched?: number
-  observers?: Map<string, () => void>
+  delivered?: boolean
+  visible?: boolean
+  observers?: Map<HTMLElement, () => void>
 }
 
 // Only measure this document's submissions. Rehydrated history has no comparable performance clock.
@@ -108,7 +110,7 @@ export function mediaFetchStarted(taskId: string) {
 export function recordGenerationDelivery(taskId: string | undefined, failed = false) {
   if (!taskId) return
   const delivery = deliveries.get(taskId)
-  if (!delivery?.intent.current()) return
+  if (!delivery?.intent.current() || delivery.delivered) return
   if (failed) {
     trackEvent({
       event: 'generation_delivery_failed',
@@ -116,6 +118,8 @@ export function recordGenerationDelivery(taskId: string | undefined, failed = fa
     })
     return
   }
+  delivery.delivered = true
+  if (delivery.visible) forget(taskId)
   trackEvent({
     event: 'generation_delivered',
     properties: {
@@ -134,15 +138,18 @@ export function observeGenerationResult(
 ) {
   if (!taskId || typeof IntersectionObserver === 'undefined') return
   const delivery = deliveries.get(taskId)
-  if (!delivery?.intent.current()) return
+  if (!delivery?.intent.current() || delivery.visible) return
   const visible = () => {
     if (
       document.visibilityState !== 'visible' ||
       !element.isConnected ||
-      deliveries.get(taskId) !== delivery
+      delivery.visible || deliveries.get(taskId) !== delivery
     )
       return
-    forget(taskId)
+    delivery.visible = true
+    if (delivery.observers) for (const cleanup of delivery.observers.values()) cleanup()
+    delivery.observers = undefined
+    if (delivery.delivered || !delivery.intent.current()) forget(taskId)
     if (!delivery.intent.current()) return
     const now = performance.now()
     trackEvent({
@@ -162,6 +169,7 @@ export function observeGenerationResult(
   }
   const observer = new IntersectionObserver(
     (entries) => {
+      if (delivery.visible || deliveries.get(taskId) !== delivery) return
       const last = entries[entries.length - 1]
       if (last?.isIntersecting && last.intersectionRatio > 0) {
         document.addEventListener('visibilitychange', visible)
@@ -170,9 +178,9 @@ export function observeGenerationResult(
     },
     { threshold: 0.01 },
   )
-  const observers = (delivery.observers ??= new Map<string, () => void>())
-  observers.get(surface)?.()
-  observers.set(surface, () => {
+  const observers = (delivery.observers ??= new Map<HTMLElement, () => void>())
+  observers.get(element)?.()
+  observers.set(element, () => {
     observer.disconnect()
     document.removeEventListener('visibilitychange', visible)
   })

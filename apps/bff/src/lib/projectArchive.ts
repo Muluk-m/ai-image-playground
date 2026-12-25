@@ -36,7 +36,7 @@ export async function reserveProjectOutputs(
         eq(schema.canvas_projects.conversation_id, input.conversationId),
       ),
     )
-  if (!project) return
+  if (!project) return false
   if (project.deleted_at != null) throw new Error('project_deleted')
   const right = Math.max(
     0,
@@ -101,6 +101,7 @@ export async function reserveProjectOutputs(
       updated_at: Date.now(),
     })
     .where(eq(schema.canvas_projects.id, project.id))
+  return true
 }
 
 /**

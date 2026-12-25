@@ -150,7 +150,7 @@ export const agentTurnRoutes = createAgentRouteGroup('agent-turns')
         }
         if (
           authUser &&
-          (sent.kind === 'started' || sent.kind === 'queued' || sent.kind === 'confirmed')
+          (sent.kind === 'started' || (sent.kind === 'queued' && !sent.duplicate) || sent.kind === 'confirmed')
         ) {
           captureServerEvent({
             event: 'agent_message_sent',

@@ -6,6 +6,7 @@ import {
   generationRequest,
   mediaFetchStarted,
   observeGenerationResult,
+  recordGenerationDelivery,
 } from '../../lib/generationAnalytics'
 import { trackEvent } from '../../lib/posthog'
 
@@ -73,6 +74,10 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   now = 180
   document.dispatchEvent(new Event('visibilitychange'))
   observeGenerationResult('task', img, 'detail')
+  now = 200
+  recordGenerationDelivery('task')
+  recordGenerationDelivery('task')
+  expect(vi.mocked(trackEvent).mock.calls.filter(([item])=>item.event==='generation_delivered')).toEqual([[{event:'generation_delivered',properties:{task_id:'task',surface:'batch',wait_ms:170}}]])
   intersect([{ isIntersecting: true, intersectionRatio: 1 }])
   expect(
     vi

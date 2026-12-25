@@ -346,6 +346,7 @@ export function resumeGeneration<H>(
       },
       requestId,
     ),
+    () => requestId,
   )
 }
 

@@ -648,7 +648,13 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
 /** 平台记录的输出按序号对回详情里的那一张，再交给显式放置；失败按原因给话说清。 */
 async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
   const { showToast } = useStore.getState()
+  const sameAccount = accountScope()
+  const provider = getCanvasWorkspaceProvider()
+  const workspace = provider.currentWorkspace()
+  const projectId = provider.currentProjectId()
+  const current = () => sameAccount() && provider.currentWorkspace() === workspace && provider.currentProjectId() === projectId
   const detail = await readRemoteGeneration(task.id)
+  if (!current()) return
   if (!detail) {
     showToast(i18next.t('toast.canvasPlaceFailed', { ns: 'store' }), 'error')
     return
@@ -665,8 +671,8 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
     return
   }
   try {
-    await placeCloudGeneration(detail as GenerationDetail, output, new AbortController().signal)
-    trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
+    const placed = await placeCloudGeneration(detail as GenerationDetail, output, new AbortController().signal)
+    if (placed && current()) trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
