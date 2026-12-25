@@ -34,6 +34,7 @@ import {
   requeueTasksForPolling,
 } from '../modules/execution'
 import { durableMediaStore } from './durableMediaStore'
+import { PENDING_INPUTS_ROOT } from './imageArchive'
 import { log } from './logger'
 import { objectStore } from './objectStore'
 import { planNextAttempt, type RetryPlan } from './retry'
@@ -212,6 +213,56 @@ export async function purgeOrphanedAssetObjects(): Promise<number> {
         { event: 'object_store.orphan_cleanup_failed', userId: owner, err: String(error) },
         'orphaned asset objects left for the next sweep',
       )
+    }
+  }
+  return removed
+}
+
+/** 远长于一次提交从写图到建任务行的时间，不会碰到进行中的提交。 */
+const PENDING_INPUTS_GRACE_MS = 60 * 60 * 1000
+
+/**
+ * 收走没有建成任务的长期存储输入。先删图、再删标记：删图失败时标记还在，下一轮重试。
+ * 任务行或生成记录还在的只去掉标记，图片跟着它们自己的生命周期走。
+ */
+export async function purgeAbandonedTaskInputs(
+  now = Date.now(),
+  signal?: AbortSignal,
+): Promise<number> {
+  const store = durableMediaStore()
+  const settled = (await store.listEntries(PENDING_INPUTS_ROOT)).filter(
+    (entry) => entry.lastModified > 0 && entry.lastModified <= now - PENDING_INPUTS_GRACE_MS,
+  )
+  let removed = 0
+  for (let start = 0; start < settled.length; start += 500) {
+    const batch = settled.slice(start, start + 500).map((entry) => ({
+      marker: entry.key,
+      taskId: entry.key.slice(PENDING_INPUTS_ROOT.length),
+    }))
+    const ids = batch.map((entry) => entry.taskId)
+    const [tasks, records] = await Promise.all([
+      db.select({ id: schema.tasks.id }).from(schema.tasks).where(inArray(schema.tasks.id, ids)),
+      db
+        .select({ id: schema.generation_records.id })
+        .from(schema.generation_records)
+        .where(inArray(schema.generation_records.id, ids)),
+    ])
+    const owned = new Set([...tasks, ...records].map((row) => row.id))
+    for (const { marker, taskId } of batch) {
+      if (signal?.aborted) return removed
+      if (!taskId) continue
+      try {
+        if (!owned.has(taskId)) {
+          await store.deletePrefix(`${taskId}/in/`)
+          removed += 1
+        }
+        await store.deleteObject(marker)
+      } catch (error) {
+        log.warn(
+          { event: 'object_store.pending_inputs_cleanup_failed', taskId, err: String(error) },
+          'abandoned task inputs left for the next sweep',
+        )
+      }
     }
   }
   return removed

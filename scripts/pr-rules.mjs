@@ -674,7 +674,7 @@ export function evaluatePr({ files, body }) {
   }
   if (ui.length) {
     const what = `改了界面（${ui.length} 个文件，如 \`${ui[0]}\`）`
-    const rule = '（AGENTS.md「先验证再开 PR」第 2 条，只有本地截图不算）'
+    const rule = '（AGENTS.md「合并门槛」开 PR 之前第 2 条，只有本地截图不算）'
     if (!hasMedia(clean)) fails.push(`${what}，描述里需要附测试环境 test.muvloom.online 的截图${rule}。`)
     // 模板的复选框文字里也有 test.muvloom.online，不算作者写明的环境。
     else if (!withoutCheckboxes(clean).includes('test.muvloom.online'))

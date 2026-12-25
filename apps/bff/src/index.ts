@@ -13,6 +13,7 @@ import { purgeStaleHeartbeats, startHeartbeat } from './lib/heartbeat'
 import { startHttpServer } from './lib/httpServer'
 import { log } from './lib/logger'
 import {
+  purgeAbandonedTaskInputs,
   purgeExpiredRecycledProjects,
   purgeOldTasks,
   purgeOrphanedAssetObjects,
@@ -199,6 +200,18 @@ const stopMaintenance = startPeriodicSteps(
             event: 'periodic.media_retention_failed',
             run: async (signal: AbortSignal) => {
               await runMediaRetention({ signal })
+            },
+          },
+          {
+            event: 'periodic.purge_abandoned_inputs_failed',
+            run: async (signal: AbortSignal) => {
+              const count = await purgeAbandonedTaskInputs(Date.now(), signal)
+              if (count > 0) {
+                log.info(
+                  { event: 'periodic.purged_abandoned_inputs', count },
+                  'purged inputs whose task was never created',
+                )
+              }
             },
           },
           {

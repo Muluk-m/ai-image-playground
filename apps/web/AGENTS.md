@@ -70,8 +70,8 @@
 **提交路径一律经 [`src/lib/generationJob.ts`](./src/lib/generationJob.ts)**，不要在调用方自己拼
 生命周期。`startGeneration(spec, sink)` / `resumeGeneration(input, handle, report)` 里收着
 提交门禁（账号 + 计费）、扇出规则（计费整批一条 / 原生 `n` / 按份拆）、幂等键、受理回填、
-overlay 的受理 / 出错 / 结算通知，以及失败按错误码映射成人话（ADR-0006：按码判，不糊上游原文）。
-宿主只实现 `GenerationSink`：工作台是任务行（`store.ts`），画布是占位框
+计费侧的受理 / 出错 / 结算通知，以及失败按错误码映射成人话（ADR-0006：按码判，不糊上游原文）。
+宿主只实现 `GenerationSink`：工作台是任务行（`store/generation.ts`），画布是占位框
 （`features/canvas/lib/canvasGenerationSink.ts`）。画布视频走自己的队列协议，
 复用 `admitGeneration` 与 `superviseGeneration`（文档化的第三个调用方）。
 
@@ -99,7 +99,7 @@ overlay 的受理 / 出错 / 结算通知，以及失败按错误码映射成人
 - `authenticatedBffFetch` 的 401 只在 `isSignedIn()` 为真时才算「会话失效」，那条路走
   [`SessionExpiredCard`](./src/auth/SessionExpiredCard.tsx)（非模态，工作台不卸载）。访客的 401 是
   正常权限边界，不发任何全局事件。
-- 私有 overlay 的积分门禁对匿名访客没有意义（它只会报「读不到积分」并禁用生成按钮），
+- 积分门禁对匿名访客没有意义（它只会报「读不到积分」并禁用生成按钮），
   所以 `usePrivateSubmissionGuard` / `getPrivateSubmissionGuard` 在 `accountRequired()` 为真时
   直接返回不拦截，把那一次点击让给登录框。
 - `/api/channels` 是公开端点：匿名工作台要靠它渲染模型选择器，返回的清单不含任何凭据面字段。
@@ -123,5 +123,5 @@ overlay 的受理 / 出错 / 结算通知，以及失败按错误码映射成人
   图片和封面用 `siteAssets.ts` 的内容哈希映射，同步到 `ai-images` 后再发布页面（见 `scripts/docs-videos/README.md`）。短演示保持无声，完整教程使用带播放控件的 `film`。截图编号圆点与同组步骤一一对应。界面文案修改时也同步指南里的 `[[标签]]`。
 - Web 构建先输出工作台，再调用官网构建并合并为 `dist`。`index.html` 是官网，`workbench.html` 是工作台。
   Pages、BFF、nginx 仅为明确的工作台路径回退到后者，缺失页面和资源必须返回 404。
-- `PUBLIC_ORIGIN` 与 `SEARCH_INDEXING` 继续由 Pages 发布脚本按版本传入，测试站禁止收录；企业域名与 paid 同一项目，
+- `PUBLIC_ORIGIN` 与 `SEARCH_INDEXING` 继续由 Pages 发布脚本按版本传入，测试站禁止收录；企业域名与 muvloom 同一项目，
   由 `NOINDEX_ORIGINS` 追加的 host 级 `X-Robots-Tag` 禁止收录。

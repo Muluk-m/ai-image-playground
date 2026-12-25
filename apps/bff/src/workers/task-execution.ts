@@ -359,7 +359,7 @@ class TaskExecutionHandle implements TaskExecution {
         .where(this.#own())
         .for('update')
       if (owned.length === 0) return null
-      await patchTaskPayload(tx, this.taskId, { request_payload: next })
+      if (next !== request) await patchTaskPayload(tx, this.taskId, { request_payload: next })
       return next
     })
   }
