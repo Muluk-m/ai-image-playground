@@ -113,6 +113,16 @@ describe('image resize editing', () => {
       properties: { task_id: 'task', media_type: 'image', output_count: 1 },
     })
   })
+  it('reports a failed archive without counting any work as downloaded', async () => {
+    capture.mockClear()
+    const one = { ...sources[0], taskId: 'task' }
+    const broken = { ...one, id: 'two', load: () => Promise.reject(new Error('gone')) }
+    await act(async () => root.render(<ExportForm sources={[one, broken]} />))
+    await act(async () => exportButton().click())
+    expect(capture.mock.calls).toEqual([
+      [{ event: 'output_downloaded', properties: { count: 0, failed_count: 2 } }],
+    ])
+  })
   it('exposes only the replacement image resize tool', () => {
     expect(TOOLS.filter((tool) => tool.id === 'export')).toHaveLength(1)
     expect(TOOLS.some((tool) => String(tool.id) === 'resize')).toBe(false)

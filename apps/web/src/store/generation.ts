@@ -18,7 +18,6 @@ import {
 import { validateMaskMatchesImage } from '../lib/canvasImage'
 import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
-import { reloadQueueImages } from '../lib/channels/queueClient'
 import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
 import { deleteImage, getAllImageIds, getAllTasks, getImage, putTask, storeImage } from '../lib/db'
@@ -34,9 +33,9 @@ import {
 import {
   type GenerationReport,
   type GenerationSink,
+  redeliverGeneration,
   resumeGeneration,
   startGeneration,
-  superviseGeneration,
 } from '../lib/generationJob'
 import { markHistoryReady } from '../lib/historyReady'
 import { IMAGE_FETCH_CORS_HINT } from '../lib/imageApiShared'
@@ -976,13 +975,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     }
 
     if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId) {
-      const requestId = task.bffRequestId
-      await superviseGeneration(
-        job,
-        report,
-        () => reloadQueueImages(requestId),
-        () => requestId,
-      )
+      await redeliverGeneration(job, report, task.bffRequestId)
       return
     }
     if (task.bffRequestId) {

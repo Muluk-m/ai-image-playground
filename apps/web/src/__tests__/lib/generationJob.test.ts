@@ -236,7 +236,7 @@ describe('扇出规则只有一份', () => {
 })
 
 describe('产品事件', () => {
-  const start = (settings: AppSettings) =>
+  const start = (settings: AppSettings, sink = recordingSink().sink) =>
     startGeneration(
       {
         settings,
@@ -245,8 +245,18 @@ describe('产品事件', () => {
         variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
         surface: 'canvas',
       },
-      recordingSink().sink,
+      sink,
     )
+
+  it('任务已删除时不把媒体拉取成功计为交付', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    stubQueueFlow()
+    const delivered = vi.fn(async () => false)
+    start(settings, { ...recordingSink().sink, delivered })
+    await vi.waitFor(() => expect(overlay.settled).toHaveBeenCalled())
+    expect(delivered).toHaveBeenCalled()
+    expect(track.mock.calls.map(([item]) => item.event)).not.toContain('generation_delivered')
+  })
 
   it('受理与到手各报一次，用同一个任务号关联，且不带提示词', async () => {
     const settings = builtinSettings(channelWith(['generate', 'n']))

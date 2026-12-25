@@ -11,6 +11,7 @@ import { clientProfileToApiProfile } from './apiProfiles'
 import { showAppToast } from './appStorePort'
 import { getModelCapabilities } from './channels/profileSelectors'
 import { getPublicChannels } from './channels/publicChannels'
+import { reloadQueueImages } from './channels/queueClient'
 import type { ClientProfile } from './channels/types'
 import { isClientCapabilityEnabled } from './clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
@@ -421,6 +422,20 @@ function runUnit<H>(
     )
   }
   return { send, acknowledged, acknowledge }
+}
+
+/** 图已经在服务端，只是上次没取回来：重取一遍再交付，不重新生成。 */
+export function redeliverGeneration<H>(
+  handle: H,
+  report: GenerationReport<H>,
+  requestId: string,
+): Promise<void> {
+  return superviseGeneration(
+    handle,
+    report,
+    () => reloadQueueImages(requestId),
+    () => requestId,
+  )
 }
 
 /**
