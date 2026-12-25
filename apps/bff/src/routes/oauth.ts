@@ -9,6 +9,7 @@ import {
 } from '@image-playground/shared'
 import { Elysia, t } from 'elysia'
 import { config } from '../config'
+import { captureServerEvent } from '../lib/analytics'
 import { loginOriginPolicy, loginPolicyForOrigin, providerAllowed } from '../lib/auth-origin-policy'
 import { capabilityUnavailable, isCapabilityEnabled } from '../lib/capabilities'
 import {
@@ -515,6 +516,20 @@ export const oauthRoutes = new Elysia()
 
       await reclaimSwitchedAccount(cookie[USER_SESSION_COOKIE]?.value, result.user.id)
       setUserSessionCookie(cookie, result.issued)
+      const method = { method: 'oauth', oauth_provider: resolved.definition.id }
+      captureServerEvent(
+        result.registered
+          ? {
+              event: 'user_signed_up',
+              distinctId: result.user.id,
+              properties: { ...method, has_referral: Boolean(referralCode) },
+              setOnce: {
+                signup_method: resolved.definition.id,
+                signed_up_at: new Date().toISOString(),
+              },
+            }
+          : { event: 'user_logged_in', distinctId: result.user.id, properties: method },
+      )
       return successRedirect(request, returnTarget, returnOrigin)
     },
     {

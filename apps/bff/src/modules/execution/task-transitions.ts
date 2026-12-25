@@ -285,10 +285,12 @@ export async function finishTask(
         agentConversationId: schema.tasks.agent_conversation_id,
         agentTurnId: schema.tasks.agent_turn_id,
         userId: schema.tasks.user_id,
+        provider: schema.tasks.provider,
         model: schema.tasks.model,
         submittedAt: schema.tasks.submitted_at,
         upstreamInvocationCount: schema.tasks.upstream_invocation_count,
         gptRoute: schema.tasks.gpt_route,
+        startedAt: schema.tasks.started_at,
       })
     if (!finished) return false
     const existingPayload = (await readTaskPayloads(tx, [finished.id])).get(finished.id)
@@ -309,10 +311,12 @@ export async function finishTask(
       agentConversationId: finished.agentConversationId,
       agentTurnId: finished.agentTurnId,
       userId: finished.userId,
+      provider: finished.provider,
       model: finished.model,
       status,
       submittedAt: finished.submittedAt,
       completedAt: update.completedAt,
+      startedAt: finished.startedAt,
       errorType: update.errorType,
       upstreamStatus: update.upstreamStatus ?? null,
       upstreamInvocationCount: finished.upstreamInvocationCount,

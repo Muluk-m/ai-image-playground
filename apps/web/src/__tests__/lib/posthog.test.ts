@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockPostHog = vi.hoisted(() => ({
   init: vi.fn(),
+  capture: vi.fn(),
   register: vi.fn(),
   identify: vi.fn(),
   reset: vi.fn(),
   captureException: vi.fn(),
-  capture: vi.fn(),
   _isIdentified: vi.fn(() => false),
 }))
 
@@ -27,7 +27,7 @@ import {
   initPostHog,
   resetPostHogUser,
   sanitizePostHogEvent,
-  trackProductEvent,
+  trackEvent,
 } from '../../lib/posthog'
 
 function setHostAndAgent(hostname: string, userAgent: string, search = ''): void {
@@ -63,10 +63,10 @@ describe('posthog integration', () => {
   })
 
   it('buffers product events until the SDK loads, then sends them directly', async () => {
-    trackProductEvent('output_reused', { action: 'edit' })
     initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'test' })
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     await vi.waitFor(() => expect(mockPostHog.capture).toHaveBeenCalledTimes(1))
-    trackProductEvent('output_downloaded', { count: 2, failed_count: 0 })
+    trackEvent({ event: 'output_downloaded', properties: { count: 2, failed_count: 0 } })
     expect(mockPostHog.capture.mock.calls).toEqual([
       ['output_reused', { action: 'edit' }],
       ['output_downloaded', { count: 2, failed_count: 0 }],
@@ -74,9 +74,9 @@ describe('posthog integration', () => {
   })
 
   it('drops product events when PostHog is not configured', async () => {
-    trackProductEvent('output_reused', { action: 'edit' })
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     initPostHog(null)
-    trackProductEvent('output_reused', { action: 'edit' })
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     await flushMicrotasks()
     expect(mockPostHog.capture).not.toHaveBeenCalled()
   })
@@ -100,7 +100,7 @@ describe('posthog integration', () => {
   it('lazy-loads posthog-js, registers super props, and flushes queued identify & exceptions', async () => {
     const earlyError = new Error('boom')
     capturePostHogException(earlyError, { error_kind: 'error', trace_id: 'a'.repeat(32) })
-    identifyPostHogUser({ id: 'u_1', username: 'alice', nickname: 'Alice' })
+    identifyPostHogUser({ id: 'u_1' })
 
     initPostHog({
       apiKey: 'phc_test',
@@ -116,6 +116,8 @@ describe('posthog integration', () => {
       expect.objectContaining({
         api_host: 'https://us.i.posthog.com',
         capture_exceptions: false,
+        capture_pageview: 'history_change',
+        autocapture: false,
         mask_all_text: true,
         person_profiles: 'identified_only',
         before_send: sanitizePostHogEvent,
@@ -123,7 +125,7 @@ describe('posthog integration', () => {
         session_recording: expect.objectContaining({
           maskAllInputs: true,
           maskTextSelector: '*',
-          blockSelector: 'img, picture, video, canvas, image',
+          blockSelector: 'img, picture, video, canvas, image, [data-ph-block]',
         }),
       }),
     )
@@ -136,21 +138,18 @@ describe('posthog integration', () => {
     expect(mockPostHog.register).toHaveBeenCalledWith(
       expect.objectContaining({ environment: 'prod', device_id: expect.any(String) }),
     )
-    expect(mockPostHog.identify).toHaveBeenCalledWith('u_1', {
-      username: 'alice',
-      name: 'Alice',
-    })
+    expect(mockPostHog.identify).toHaveBeenCalledWith('u_1')
     expect(mockPostHog.captureException).toHaveBeenCalledWith(earlyError, {
       error_kind: 'error',
       trace_id: 'a'.repeat(32),
     })
 
     // Repeated identify for same user is deduplicated; reset clears it.
-    identifyPostHogUser({ id: 'u_1', username: 'alice' })
+    identifyPostHogUser({ id: 'u_1' })
     expect(mockPostHog.identify).toHaveBeenCalledTimes(1)
     resetPostHogUser()
     expect(mockPostHog.reset).toHaveBeenCalledTimes(1)
-    identifyPostHogUser({ id: 'u_1', username: 'alice' })
+    identifyPostHogUser({ id: 'u_1' })
     expect(mockPostHog.identify).toHaveBeenCalledTimes(2)
   })
 
@@ -183,13 +182,48 @@ describe('posthog integration', () => {
       },
     })
     expect(sanitized?.properties).toEqual({
-      $current_url: 'https://muvloom.online/workspace#/projects',
+      $current_url: 'https://muvloom.online/workspace',
       $referrer: 'https://muvloom.online/login',
       $set_once: {
         $initial_current_url: 'https://muvloom.online/',
         $initial_referrer: 'https://example.com/path',
       },
     })
+  })
+
+  it('groups private canvas paths and removes nested performance URLs', () => {
+    const url = 'https://muvloom.online/p/private?code=one#draft'
+    const result = sanitizePostHogEvent({
+      event: '$web_vitals',
+      uuid: 'x',
+      timestamp: new Date(),
+      properties: {
+        $pathname: '/p/private',
+        $web_vitals_LCP_event: {
+          navigationURL: url,
+          attribution: { url: 'https://example.org/private.jpg' },
+        },
+      },
+    })
+    expect(result?.properties).toEqual({
+      $pathname: '/p/:projectId',
+      $web_vitals_LCP_event: {
+        navigationURL: 'https://muvloom.online/p/:projectId',
+        attribution: {},
+      },
+    })
+  })
+
+  it('buffers submissions while loading and drops unknown scalar properties', async () => {
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+    const properties = { task_id: 'task', delivery_ms: 300, prompt: 'sensitive prompt' }
+    trackEvent({ event: 'generation_result_visible', properties })
+    await vi.waitFor(() =>
+      expect(mockPostHog.capture).toHaveBeenCalledWith('generation_result_visible', {
+        task_id: 'task',
+        delivery_ms: 300,
+      }),
+    )
   })
 
   it('disables session recording when URL carries sensitive query credentials', async () => {

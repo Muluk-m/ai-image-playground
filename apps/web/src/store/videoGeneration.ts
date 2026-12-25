@@ -25,6 +25,7 @@ import {
   projectGenerationActivity,
   reportEvent,
 } from '../lib/generationActivity'
+import { generationIntent, generationRequest } from '../lib/generationAnalytics'
 import { admitGeneration, superviseGeneration } from '../lib/generationJob'
 import { ensureImageCached } from '../lib/imageCache'
 import { refreshPlatformGeneration } from '../lib/platformGenerations'
@@ -92,6 +93,7 @@ async function runSupervisedVideoJob(args: {
   const { taskId, createdAt, stored, submit, acknowledge } = args
   const sameAccount = args.sameAccount ?? accountScope()
   activeVideoTaskIds.add(taskId)
+  let acceptedTask: string | undefined
   try {
     await superviseGeneration<string, { requestId: string; outputs: ResultImageMeta[] }>(
       taskId,
@@ -121,6 +123,7 @@ async function runSupervisedVideoJob(args: {
               })
               .catch(() => {})
           }
+          return true
         },
         failed(id, failure) {
           if (!sameAccount()) return
@@ -140,6 +143,7 @@ async function runSupervisedVideoJob(args: {
           await stored
           if (!sameAccount()) throw new ScopeChangedError()
           const requestId = await submit()
+          acceptedTask = requestId
           if (!sameAccount()) throw new ScopeChangedError()
           const outputs = await awaitQueueOutputs(requestId, (phase) => {
             if (sameAccount()) transitionVideoTask(taskId, reportEvent(phase))
@@ -149,6 +153,7 @@ async function runSupervisedVideoJob(args: {
           acknowledge?.()
         }
       },
+      () => acceptedTask,
     )
   } finally {
     activeVideoTaskIds.delete(taskId)
@@ -222,6 +227,7 @@ export async function submitPreparedVideo(
     return null
   }
 
+  const intent = generationIntent('video', option.modelId, 1, 1, input.inputImages.length, false)
   if (
     !admitGeneration('builtin-edge', {
       model: option.modelId,
@@ -281,14 +287,20 @@ export async function submitPreparedVideo(
     acknowledge: settleAck,
     submit: async () => {
       if (!sameAccount()) throw new ScopeChangedError()
-      const requestId = await submitVideoRequest({
-        channel: option.channel,
-        model: option.modelId,
-        prompt: trimmed,
-        video: videoRequest,
-        inputImageDataUrls,
-        clientRequestId,
-      })
+      const finish = generationRequest(intent, clientRequestId)
+      let requestId: string | undefined
+      try {
+        requestId = await submitVideoRequest({
+          channel: option.channel,
+          model: option.modelId,
+          prompt: trimmed,
+          video: videoRequest,
+          inputImageDataUrls,
+          clientRequestId,
+        })
+      } finally {
+        finish?.(requestId)
+      }
       if (!sameAccount()) return requestId
       updateTaskInStore(taskId, { bffRequestId: requestId })
       notifyPrivateSubmissionAccepted()

@@ -109,6 +109,7 @@ function launch(editor: CanvasEditor, batches: CanvasBatch[], params: TaskParams
   }
   const handles = startGeneration<CanvasJobHandle, CanvasJobContext>(
     {
+      surface: 'canvas',
       settings: useStore.getState().settings,
       outputRetention: 'candidate',
       profile,

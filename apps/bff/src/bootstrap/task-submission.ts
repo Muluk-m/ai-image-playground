@@ -94,12 +94,13 @@ const projectArchivePlugin: TaskSubmissionPlugin = {
     const { lockMediaOwner } = await import('../lib/projectMedia')
     await lockMediaOwner(tx, input.userId)
   },
-  async afterTaskCreated(tx, { input, taskId }) {
+  async afterTaskCreated(tx, context) {
+    const { input, taskId } = context
     if (!input.userId || !input.agent || input.video) return
     const { isCapabilityEnabled } = await import('../lib/capabilities')
     if (!isCapabilityEnabled('accounts:sync')) return
     const { reserveProjectOutputs } = await import('../lib/projectArchive')
-    await reserveProjectOutputs(tx, {
+    context.projectOutputsReserved = await reserveProjectOutputs(tx, {
       userId: input.userId,
       generationId: taskId,
       conversationId: input.agent.conversationId,
@@ -127,11 +128,22 @@ const agentJobPlugin: TaskSubmissionPlugin = {
   },
 }
 
+/** 产品分析：任务提交成功后记 `generation_submitted`（惰性加载，失败静默）。 */
+const generationAnalyticsPlugin: TaskSubmissionPlugin = {
+  id: 'generation-analytics',
+  afterTaskCommitted(context) {
+    void import('../lib/generation-analytics')
+      .then((mod) => mod.captureGenerationSubmitted(context))
+      .catch(() => undefined)
+  },
+}
+
 const DEFAULT_TASK_SUBMISSION_PLUGINS: readonly TaskSubmissionPlugin[] = [
   maskedInputPlugin,
   stageAuthorizationPlugin,
   projectArchivePlugin,
   agentJobPlugin,
+  generationAnalyticsPlugin,
 ]
 
 /**

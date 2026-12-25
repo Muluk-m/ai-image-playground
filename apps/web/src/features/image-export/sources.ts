@@ -27,6 +27,7 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
       return [
         {
           id: `${task.id}:video`,
+          taskId: task.bffRequestId,
           name: `video-${stamp(task.createdAt)}`,
           media: 'video',
           load: async (signal?: AbortSignal) => {
@@ -40,6 +41,7 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
     }
     return (task.outputImages ?? []).map((ref, index) => ({
       id: `${task.id}:${ref}`,
+      taskId: task.bffRequestId,
       name: `image-${stamp(task.createdAt)}${task.outputImages.length > 1 ? `-${index + 1}` : ''}`,
       media: 'image' as const,
       load: async (signal?: AbortSignal) => {
@@ -59,6 +61,7 @@ function stamp(time: number) {
 export function canvasExportSources(doc: CanvasDoc, ids?: Iterable<string>): ExportSource[] {
   return exportableElements(doc, ids).map((element) => ({
     id: element.id,
+    taskId: element.video?.taskId ?? element.meta?.bffRequestId,
     name: safeFileName(canvasImageName(element)),
     media: element.video ? 'video' : 'image',
     load: async (signal) => {
@@ -80,8 +83,13 @@ export function assetExportSource(
   item: AssetItem,
   loadReference: StoredReferenceLoader,
 ): ExportSource {
+  const artifact =
+    item.open.kind === 'result'
+      ? item.open.message.artifacts?.find((one) => one.artifactId === item.id)
+      : undefined
   return {
     id: item.id,
+    taskId: artifact?.taskId,
     name: safeFileName(item.title),
     media: item.media,
     load: async (signal) => {
@@ -94,7 +102,6 @@ export function assetExportSource(
         if (!source) throw new Error('Original image unavailable')
         return originalBlob(source, signal)
       }
-      const artifact = item.open.message.artifacts?.find((one) => one.artifactId === item.id)
       if (artifact) {
         if (artifact.media === 'video') {
           const response = await authenticatedBffFetch(

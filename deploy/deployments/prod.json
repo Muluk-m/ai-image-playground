@@ -137,6 +137,7 @@
       "agent:batch-plans": true,
       "agent:bulk-attachments": true,
       "agent:chat": true,
+      "analytics:product": true,
       "billing:chat-free": true,
       "billing:credits": true,
       "generation:video": true,

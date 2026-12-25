@@ -146,7 +146,6 @@ function nodeGenerationSink(
 ): GenerationSink<NodeJobHandle, NodeJobContext> {
   let selectFirst = true
   return {
-    surface: 'canvas',
     open(unit): NodeJobHandle {
       adoptNodeResult(doc, primaryId)
       for (const job of canvasNodeJobs(doc, primaryId))
@@ -305,6 +304,7 @@ export function submitNodeImage(
   }
   const handles = startGeneration<NodeJobHandle, NodeJobContext>(
     {
+      surface: 'node_canvas',
       settings,
       outputRetention: 'candidate',
       stageAuthorization: configuration?.stageAuthorization,

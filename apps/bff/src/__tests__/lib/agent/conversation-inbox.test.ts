@@ -263,6 +263,7 @@ describe('撤回', () => {
     )
     if (again.kind !== 'queued') throw new Error('unreachable')
     expect(again.entry.state).toBe('consumed')
+    expect(again.duplicate).toBe(true)
 
     expect(await withdrawFromConversationInbox(conversationId, again.entry.view.id)).toBe(
       'already_consumed',

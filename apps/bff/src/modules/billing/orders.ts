@@ -11,7 +11,6 @@ import {
 import type { BillingPeriodMonths, PurchaseOrder } from '@image-playground/shared'
 import { and, desc, eq, gt, sql } from 'drizzle-orm'
 import { db, schema as publicSchema } from '../../db/client'
-import { captureProductEvent } from '../../lib/product-analytics'
 import { notifyUserEvent } from '../../lib/user-events'
 import { hasCreditAccount } from './accounts'
 import { addCalendarMonths, effectivePrice } from './calculations'
@@ -19,6 +18,7 @@ import { grantSubscriptionInTransaction } from './commerce'
 import { rechargeAmountsYuan, rechargeCreditsPerYuan } from './config'
 import { unmeteredEntitlement } from './entitlement'
 import { adjustRechargeCreditsInTransaction } from './ledger'
+import { captureOrderPaid } from './order-analytics'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const shortCode = () =>
@@ -454,14 +454,15 @@ export async function confirmOrder(
     return { row: completed, changed: true }
   })
   if (changed) {
-    captureProductEvent(row.user_id, 'order_completed', { order_id: row.id })
     await notifyUserEvent(db, row.user_id, {
       type: 'billing_changed',
       reason: 'order_completed',
       orderId: row.id,
     })
   }
-  return presentOrder(row)
+  const order = await presentOrder(row)
+  if (changed) captureOrderPaid(order)
+  return order
 }
 
 export async function userOrderAction(

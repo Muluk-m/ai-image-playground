@@ -2,7 +2,6 @@ import { Button } from '../../components/ui/button'
 import { Icon } from '../../components/ui/icon'
 import { OverflowText } from '../../components/ui/overflowTitle'
 import { useTranslation } from '../../i18n'
-import { trackProductEvent } from '../../lib/posthog'
 import { formatLabel } from '../toolbox/lib/encode'
 import ExportControls, { ExportSection, ExportStatusMessages } from './ExportControls'
 import { type ExportSource, exportSize } from './export'
@@ -18,16 +17,7 @@ export default function ExportForm({
   onBusyChange?: (busy: boolean) => void
 }) {
   const { t } = useTranslation('toolbox')
-  const state = useExportState({
-    sources,
-    name,
-    onBusyChange,
-    onSettled: ({ ok, count }) =>
-      trackProductEvent('output_downloaded', {
-        count: ok ? count : 0,
-        failed_count: ok ? 0 : count,
-      }),
-  })
+  const state = useExportState({ sources, name, onBusyChange })
   const {
     settings,
     dimensions,

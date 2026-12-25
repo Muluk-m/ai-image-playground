@@ -25,6 +25,7 @@ import {
 } from '../clientCapabilities'
 import { getDeviceId } from '../deviceId'
 import { reportClientError } from '../errorReporting'
+import { mediaFetchStarted } from '../generationAnalytics'
 import { gifFrameSize } from '../image26Format'
 import {
   assertImageInputPayloadSize,
@@ -311,6 +312,7 @@ async function fetchCompletedImages(
 ): Promise<CallApiResult> {
   // 并发拉所有图片二进制，转 data URL 给上游既有存储路径用。
   // 单图慢的话仍是用户下行瓶颈，但绕开了 base64 33% 膨胀 + JSON 双重开销。
+  const finishFetch = mediaFetchStarted(requestId)
   const downloadController = new AbortController()
   const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
   try {
@@ -327,6 +329,7 @@ async function fetchCompletedImages(
         }),
       ),
     )
+    finishFetch?.(images.length)
     const revisedPrompts = meta.images.map((m) => m.revised_prompt)
     const actualParams = narrowActualParams(meta.actual_params)
     return {
@@ -340,6 +343,7 @@ async function fetchCompletedImages(
     }
   } catch (cause) {
     downloadController.abort()
+    finishFetch?.()
     if (cause instanceof ImageDeliveryError) throw cause
     throw new ImageDeliveryError(cause)
   } finally {

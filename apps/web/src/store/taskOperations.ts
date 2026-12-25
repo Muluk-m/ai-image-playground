@@ -41,7 +41,7 @@ import {
   isPlatformGeneration,
   promptFromGeneration,
 } from '../lib/platformGenerations'
-import { trackProductEvent } from '../lib/posthog'
+import { trackEvent } from '../lib/posthog'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
 import {
@@ -283,6 +283,7 @@ async function retryLocalTask(task: TaskRecord) {
   let acknowledged: Promise<void> = Promise.resolve()
   startGeneration<WorkbenchJob, WorkbenchVariant>(
     {
+      surface: 'retry',
       settings: requestSettings,
       profile: activeProfile,
       params: taskParams,
@@ -360,15 +361,20 @@ export async function reuseConfig(task: TaskRecord) {
       useStore.getState().showToast(msg, 'error')
       return
     }
-    configReused()
+    trackReuse(task)
+    useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
     return
   }
   return reuseLocalConfig(task)
 }
 
-function configReused() {
-  trackProductEvent('output_reused', { action: 'reuse_config' })
-  useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
+function trackReuse(task: TaskRecord) {
+  trackEvent({ event: 'output_reused', properties: { action: 'reuse_config' } })
+  if (task.bffRequestId)
+    trackEvent({
+      event: 'work_reused',
+      properties: { task_id: task.bffRequestId, media_type: isVideoTask(task) ? 'video' : 'image' },
+    })
 }
 
 async function reuseLocalConfig(task: TaskRecord) {
@@ -398,7 +404,8 @@ async function reuseLocalConfig(task: TaskRecord) {
     clearMaskDraft()
     replaceInputImages(imgs, { prompt: task.prompt })
     useStore.getState().setAppMode('image')
-    configReused()
+    trackReuse(task)
+    showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
     return
   }
 
@@ -432,7 +439,8 @@ async function reuseLocalConfig(task: TaskRecord) {
   // 复用出来的提示词与参数落在生图入口的输入框里，作品入口没有它，不切过去就只剩一句 toast。
   useStore.getState().setAppMode('image')
 
-  configReused()
+  trackReuse(task)
+  showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
 }
 
 /**
@@ -451,7 +459,7 @@ export function editImageInComposer(image: InputImage): boolean {
     return false
   }
   setMaskEditorImageId(image.id)
-  trackProductEvent('output_reused', { action: 'edit' })
+  trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
   return true
 }
 
@@ -571,7 +579,7 @@ export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
   }
   queueCanvasImages([dataUrl])
   setAppMode('canvas')
-  trackProductEvent('output_reused', { action: 'canvas' })
+  trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
 }
 
 async function placeLocalVideoOnCanvas(task: TaskRecord) {
@@ -624,7 +632,7 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
     if (!isCurrent()) return
     workspace.sink.focus([artifactId])
     setAppMode('canvas')
-    trackProductEvent('output_reused', { action: 'canvas' })
+    trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
@@ -640,7 +648,16 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
 /** 平台记录的输出按序号对回详情里的那一张，再交给显式放置；失败按原因给话说清。 */
 async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
   const { showToast } = useStore.getState()
+  const sameAccount = accountScope()
+  const provider = getCanvasWorkspaceProvider()
+  const workspace = provider.currentWorkspace()
+  const projectId = provider.currentProjectId()
+  const current = () =>
+    sameAccount() &&
+    provider.currentWorkspace() === workspace &&
+    provider.currentProjectId() === projectId
   const detail = await readRemoteGeneration(task.id)
+  if (!current()) return
   if (!detail) {
     showToast(i18next.t('toast.canvasPlaceFailed', { ns: 'store' }), 'error')
     return
@@ -662,7 +679,8 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
       output,
       new AbortController().signal,
     )
-    if (placed) trackProductEvent('output_reused', { action: 'canvas' })
+    if (placed && current())
+      trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(

@@ -29,6 +29,7 @@ import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
 import { getGenerationRetention, isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
+import { generationResultRef } from '../../../lib/generationAnalytics'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
@@ -407,11 +408,15 @@ function WorkTileSkeleton() {
   )
 }
 
-function WorkTileImage({ url, imageId }: { url: string; imageId: string }) {
-  return <WorkTileImageView key={url} url={url} imageId={imageId} />
-}
-
-function WorkTileImageView({ url, imageId }: { url: string; imageId: string }) {
+function WorkTileImage({
+  url,
+  imageId,
+  taskId,
+}: {
+  url: string
+  imageId: string
+  taskId?: string
+}) {
   const imageRef = useRef<HTMLImageElement>(null)
   const [loaded, setLoaded] = useState(false)
   useEffect(() => {
@@ -421,7 +426,7 @@ function WorkTileImageView({ url, imageId }: { url: string; imageId: string }) {
     <>
       {!loaded && <WorkTileSkeleton />}
       <img
-        ref={imageRef}
+        ref={generationResultRef(taskId, 'library', imageRef)}
         src={url}
         data-image-id={imageId}
         className={cn('saveable-image size-full object-cover', !loaded && 'opacity-0')}
@@ -482,7 +487,7 @@ const WorkTile = memo(function WorkTile({
     >
       {videoTask && videoUrl ? (
         <video
-          ref={videoRef}
+          ref={generationResultRef(task.bffRequestId, 'library', videoRef)}
           src={videoUrl}
           muted
           playsInline
@@ -502,7 +507,12 @@ const WorkTile = memo(function WorkTile({
           }}
         />
       ) : preview ? (
-        <WorkTileImage url={preview.url} imageId={task.outputImages[0] ?? ''} />
+        <WorkTileImage
+          key={preview.url}
+          url={preview.url}
+          imageId={task.outputImages[0] ?? ''}
+          taskId={task.bffRequestId}
+        />
       ) : previewLoading ? (
         <WorkTileSkeleton />
       ) : (

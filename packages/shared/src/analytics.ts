@@ -1,0 +1,165 @@
+/** Only these scalar fields cross the product analytics boundary. No request bodies or free text. */
+const order = {
+  order_id: 'string',
+  order_kind: 'string',
+  plan_id: 'string',
+  period_months: 'number',
+  amount_cents: 'number',
+  recharge_credits: 'number',
+} as const
+const terminal = {
+  task_id: 'string',
+  model: 'string',
+  media_type: 'string',
+  is_agent: 'boolean',
+  upstream_invocation_count: 'number',
+  duration_ms: 'number',
+  before_last_claim_ms: 'number',
+  last_attempt_ms: 'number',
+} as const
+const request = { generation_id: 'string', client_request_id: 'string', surface: 'string' } as const
+const work = { task_id: 'string', media_type: 'string' } as const
+export const ANALYTICS_EVENTS = {
+  server: {
+    user_signed_up: { method: 'string', oauth_provider: 'string', has_referral: 'boolean' },
+    user_logged_in: { method: 'string', oauth_provider: 'string' },
+    generation_submitted: {
+      client_request_id: 'string',
+      task_id: 'string',
+      model: 'string',
+      provider: 'string',
+      media_type: 'string',
+      entry: 'string',
+      is_agent: 'boolean',
+      in_project: 'boolean',
+      input_image_count: 'number',
+      has_mask: 'boolean',
+      output_count: 'number',
+      size: 'string',
+      quality: 'string',
+      credits_reserved: 'number',
+    },
+    generation_completed: { ...terminal, output_count: 'number', credits_charged: 'number' },
+    generation_failed: {
+      ...terminal,
+      error_type: 'string',
+      upstream_status: 'number',
+      credits_charged: 'number',
+    },
+    generation_cancelled: { ...terminal, cancel_reason: 'string' },
+    agent_message_sent: {
+      conversation_id: 'string',
+      outcome: 'string',
+      surface: 'string',
+      experience: 'string',
+      mode: 'string',
+      reference_count: 'number',
+      has_canvas: 'boolean',
+      production: 'boolean',
+      clarification_answer: 'boolean',
+      text_length_bucket: 'string',
+    },
+    order_created: order,
+    order_payment_claimed: order,
+    order_paid: { ...order, subscription_action: 'string' },
+  },
+  web: {
+    pricing_viewed: { surface: 'string' },
+    login_prompt_shown: { reason: 'string' },
+    workspace_ready: {
+      duration_ms: 'number',
+      runtime_config_ms: 'number',
+      modules_ms: 'number',
+      capabilities_ms: 'number',
+      account_ms: 'number',
+      account_data_ms: 'number',
+      workspace_ms: 'number',
+    },
+    composer_ready: { duration_ms: 'number' },
+    composer_submitted: {
+      generation_id: 'string',
+      surface: 'string',
+      model: 'string',
+      variant_count: 'number',
+      output_count: 'number',
+      input_image_count: 'number',
+      has_mask: 'boolean',
+    },
+    generation_requested: request,
+    generation_accepted: { ...request, task_id: 'string', submit_ms: 'number' },
+    generation_unacknowledged: { ...request, submit_ms: 'number' },
+    generation_media_fetched: { task_id: 'string', fetch_ms: 'number', output_count: 'number' },
+    generation_delivery_failed: { task_id: 'string', fetch_ms: 'number', stage: 'string' },
+    generation_delivered: { task_id: 'string', surface: 'string', wait_ms: 'number' },
+    output_downloaded: { count: 'number', failed_count: 'number' },
+    output_reused: { action: 'string' },
+    inspiration_cover_fallback: { item_id: 'string', outcome: 'string' },
+    generation_result_visible: {
+      task_id: 'string',
+      surface: 'string',
+      delivery_ms: 'number',
+      duration_ms: 'number',
+      render_ms: 'number',
+    },
+    work_reused: work,
+    work_downloaded: { ...work, output_count: 'number' },
+  },
+} as const
+
+type Catalog = typeof ANALYTICS_EVENTS
+type Scalars = { string: string; number: number; boolean: boolean }
+export type AnalyticsEvent<S extends keyof Catalog> = {
+  [E in keyof Catalog[S]]: {
+    event: E
+    properties: {
+      [K in keyof Catalog[S][E]]?: Scalars[Catalog[S][E][K] & keyof Scalars] | null
+    }
+  }
+}[keyof Catalog[S]]
+
+export function analyticsProperties(input: AnalyticsEvent<'web'> | AnalyticsEvent<'server'>) {
+  const shape: Readonly<Record<string, string>> =
+    input.event in ANALYTICS_EVENTS.web
+      ? ANALYTICS_EVENTS.web[input.event as keyof Catalog['web']]
+      : ANALYTICS_EVENTS.server[input.event as keyof Catalog['server']]
+  const result: Record<string, string | number | boolean | null> = {}
+  for (const [key, value] of Object.entries(input.properties)) {
+    if (!Object.prototype.hasOwnProperty.call(shape, key)) continue
+    if (value !== null && typeof value !== shape[key]) continue
+    if (typeof value === 'number' && !Number.isFinite(value)) continue
+    if (typeof value === 'string' && value.length > 128) continue
+    result[key] = value
+  }
+  return result
+}
+
+export function analyticsLengthBucket(length: number): string {
+  if (!Number.isFinite(length) || length <= 0) return '0'
+  if (length <= 20) return '1-20'
+  if (length <= 100) return '21-100'
+  if (length <= 500) return '101-500'
+  if (length <= 2000) return '501-2000'
+  return '2000+'
+}
+
+export function isAnalyticsProjectKey(value: string): boolean {
+  return /^phc_[A-Za-z0-9]{20,80}$/.test(value)
+}
+
+export function normalizeAnalyticsHost(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== '/'
+    )
+      return null
+    return url.origin
+  } catch {
+    return null
+  }
+}

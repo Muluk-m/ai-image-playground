@@ -9,14 +9,13 @@ vi.mock('../../../i18n', () => {
   const t = (key: string) => key
   return { useTranslation: () => ({ t }) }
 })
-const track = vi.hoisted(() => vi.fn())
-vi.mock('../../../lib/posthog', () => ({ trackProductEvent: track }))
 vi.mock('../../../features/toolbox/lib/deliver', () => ({ downloadImages: vi.fn() }))
+const capture = vi.hoisted(() => vi.fn())
+vi.mock('../../../lib/posthog', () => ({ trackEvent: capture }))
 vi.mock('../../../features/image-export/export', async (importActual) => ({
   ...(await importActual<typeof import('../../../features/image-export/export')>()),
   prepareExports: vi.fn(async (inputs: readonly { load: () => Promise<Blob> }[]) => {
-    for (const input of inputs) await input.load()
-    return []
+    return Promise.all(inputs.map(async (input) => ({ name: 'out.png', blob: await input.load() })))
   }),
 }))
 const sources = [
@@ -50,21 +49,6 @@ function exportButton() {
     (button) => button.textContent === 'export.action',
   )!
 }
-describe('下载事件', () => {
-  const second = { ...sources[0]!, id: 'two' }
-  const broken = { ...second, load: () => Promise.reject(new Error('gone')) }
-  it.each([
-    ['单图', sources, { count: 1, failed_count: 0 }],
-    ['批量', [...sources, second], { count: 2, failed_count: 0 }],
-    ['原图取不到', [...sources, broken], { count: 0, failed_count: 2 }],
-  ])('%s：导出走完按原件数报一次', async (_name, input, expected) => {
-    track.mockClear()
-    await act(async () => root.render(<ExportForm sources={input} />))
-    expect(track).not.toHaveBeenCalled()
-    await act(async () => exportButton().click())
-    expect(track.mock.calls).toEqual([['output_downloaded', expected]])
-  })
-})
 describe('image resize editing', () => {
   it('shows the settings disabled and asks for images before anything is added', async () => {
     await act(async () => root.render(<ExportForm sources={[]} />))
@@ -107,6 +91,37 @@ describe('image resize editing', () => {
     await act(async () => root.render(<ExportForm sources={[{ ...sources[0], load }]} />))
     await act(async () => exportButton().click())
     expect(load).toHaveBeenCalledTimes(1)
+  })
+  it('counts source outputs per task after download, including zip exports', async () => {
+    capture.mockClear()
+    const one = { ...sources[0], taskId: 'task' }
+    await act(async () => root.render(<ExportForm sources={[one, { ...one, id: 'two' }]} />))
+    await act(async () => exportButton().click())
+    expect(capture).toHaveBeenCalledWith({
+      event: 'work_downloaded',
+      properties: { task_id: 'task', media_type: 'image', output_count: 2 },
+    })
+    expect(capture).toHaveBeenCalledWith({
+      event: 'output_downloaded',
+      properties: { count: 2, failed_count: 0 },
+    })
+    capture.mockClear()
+    await act(async () => root.render(<ExportForm sources={[one]} />))
+    await act(async () => exportButton().click())
+    expect(capture).toHaveBeenCalledWith({
+      event: 'work_downloaded',
+      properties: { task_id: 'task', media_type: 'image', output_count: 1 },
+    })
+  })
+  it('reports a failed archive without counting any work as downloaded', async () => {
+    capture.mockClear()
+    const one = { ...sources[0], taskId: 'task' }
+    const broken = { ...one, id: 'two', load: () => Promise.reject(new Error('gone')) }
+    await act(async () => root.render(<ExportForm sources={[one, broken]} />))
+    await act(async () => exportButton().click())
+    expect(capture.mock.calls).toEqual([
+      [{ event: 'output_downloaded', properties: { count: 0, failed_count: 2 } }],
+    ])
   })
   it('exposes only the replacement image resize tool', () => {
     expect(TOOLS.filter((tool) => tool.id === 'export')).toHaveLength(1)

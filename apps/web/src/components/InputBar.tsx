@@ -102,6 +102,7 @@ import {
   getParamCapabilities,
   normalizeParamsForSettings,
 } from '../lib/paramCompatibility'
+import { trackEvent } from '../lib/posthog'
 import { usePrivateSubmissionGuard } from '../lib/privateOverlay'
 import { syncMentionTagSelection } from '../lib/promptEditorDom'
 import { computePromptHeight } from '../lib/promptHeight'
@@ -192,6 +193,8 @@ function referenceUploadGate(references: readonly { dataUrl: string }[]) {
   }
   return { failed, pending, oversized }
 }
+
+let composerReady = false
 
 export default function InputBar({ inline = false }: { inline?: boolean } = {}) {
   const { t, i18n } = useTranslation([
@@ -604,6 +607,15 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   const creationMode = creationModeOf(createTarget, { inline })
   const apiReady = toCanvas || hasSubmitApiConfig
+  useEffect(() => {
+    if (apiReady && !composerReady) {
+      composerReady = true
+      trackEvent({
+        event: 'composer_ready',
+        properties: { duration_ms: Math.round(performance.now()) },
+      })
+    }
+  }, [apiReady])
   // 技能只有画布里的智能体认得。生成档开头挂着 `/技能` 时不提交：否则这行命令会被当成提示词直接拿去出图。
   const skills = useAgentSkills(agentModeOf(creationMode))
   const leadingSkill = useMemo(() => getLeadingAgentSkill(prompt, skills), [prompt, skills])

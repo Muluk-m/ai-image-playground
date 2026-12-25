@@ -69,6 +69,8 @@ export interface CreateQueueTaskInput {
    * 缺席即自开事务，与从前一样。
    */
   readonly tx?: ExecutionTransaction
+  /** 外层事务负责在提交成功后运行收集的回调。 */
+  readonly afterCommit?: (notify: () => void) => void
 }
 
 export type CreateQueueTaskOutcome =
@@ -119,6 +121,8 @@ export interface SubmissionInputTransformResult {
 }
 
 export interface TaskSubmissionContext {
+  /** Set by the archive plugin only when the transaction reserved project outputs. */
+  projectOutputsReserved?: boolean
   readonly input: CreateQueueTaskInput
   readonly taskId: string
   readonly submittedAt: number
@@ -135,6 +139,12 @@ export interface TaskSubmissionPlugin {
   beforeAdmission?(tx: ExecutionTransaction, input: CreateQueueTaskInput): Promise<void>
   /** 任务行与计费/配额准入落库后、同事务内执行（阶段授权消费、项目产物预留、agent_jobs 登记）。 */
   afterTaskCreated?(tx: ExecutionTransaction, context: TaskSubmissionContext): Promise<void>
+  /**
+   * 任务所在事务提交之后执行（产品分析等旁路投影）。必须是同步、不抛错的轻量调用；
+   * 抛出的异常会被吞掉，绝不影响已提交的任务。调用方自带事务（`input.tx`）时不触发：
+   * 那时这里看不到外层事务是否提交。
+   */
+  afterTaskCommitted?(context: TaskSubmissionContext): void
 }
 
 export class MissingTaskSubmissionPluginError extends Error {
@@ -208,6 +218,16 @@ export async function runSubmissionAfterTaskCreated(
 ): Promise<void> {
   for (const plugin of [...plugins]) {
     await plugin.afterTaskCreated?.(tx, context)
+  }
+}
+
+export function runSubmissionAfterTaskCommitted(context: TaskSubmissionContext): void {
+  for (const plugin of [...plugins]) {
+    try {
+      plugin.afterTaskCommitted?.(context)
+    } catch {
+      // 旁路投影失败不影响已提交的任务。
+    }
   }
 }
 

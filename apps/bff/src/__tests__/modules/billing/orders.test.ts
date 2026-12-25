@@ -219,10 +219,31 @@ it('confirms a real receipt before a user claim and prevents duplicate fulfilmen
     received_at: Date.now(),
     note: 'matched order remark',
   }
-  const results = await Promise.all([
-    request('POST', `/internal/admin/private/billing/orders/${order.id}/confirm`, receipt),
-    request('POST', `/internal/admin/private/billing/orders/${order.id}/confirm`, receipt),
-  ])
+  const analytics = await import('../../../lib/analytics')
+  const { config } = await import('../../../config')
+  const previous = config.operator
+  config.operator = {
+    ...previous,
+    capabilities: { ...previous.capabilities, 'analytics:product': true },
+  }
+  const paid: string[] = []
+  analytics._resetAnalyticsForTesting({
+    env: { POSTHOG_API_KEY: `phc_${'x'.repeat(32)}` },
+    fetch: async (_url, init) => {
+      for (const event of JSON.parse(String(init?.body)).batch) {
+        if (event.event === 'order_paid') paid.push(event.properties.order_id)
+      }
+      return new Response(null)
+    },
+  })
+  const confirm = () =>
+    request('POST', `/internal/admin/private/billing/orders/${order.id}/confirm`, receipt)
+  const results = await Promise.all([confirm(), confirm()]).finally(async () => {
+    await analytics.flushAnalytics()
+    config.operator = previous
+    analytics._resetAnalyticsForTesting()
+  })
+  expect(paid).toEqual([order.id])
   expect(results.map((r) => ({ status: r.status, error: r.json.error }))).toEqual([
     { status: 200, error: undefined },
     { status: 200, error: undefined },

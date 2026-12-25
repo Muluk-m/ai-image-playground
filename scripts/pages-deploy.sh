@@ -106,6 +106,9 @@ if [ "$app" = web ] && [ -n "$posthog_key" ] && [ -n "$posthog_project" ]; then
   POSTHOG_SOURCEMAPS=true pnpm --filter "@image-playground/$app" build:static-host
   sh "$repo_root/scripts/upload-posthog-sourcemaps.sh" "$dist_dir"
 else
+  if [ "$app" = web ] && [ -n "$posthog_project" ]; then
+    echo "::warning::PostHog sourcemaps skipped for project $posthog_project. Configure POSTHOG_CLI_API_KEY in Actions."
+  fi
   POSTHOG_SOURCEMAPS=false pnpm --filter "@image-playground/$app" build:static-host
 fi
 if [ -n "${EXTRA_ASSETS_DIR:-}" ]; then

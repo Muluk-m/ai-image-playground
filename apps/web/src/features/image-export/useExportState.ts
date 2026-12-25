@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { accountScope } from '../../lib/authScope'
+import { trackEvent } from '../../lib/posthog'
 import { CanvasLimitError } from '../toolbox/lib/canvasLimits'
 import { downloadImages } from '../toolbox/lib/deliver'
 import { type ExportSettings, type ExportSource, exportSize, prepareExports } from './export'
@@ -22,13 +24,10 @@ export function useExportState({
   sources,
   name = 'images',
   onBusyChange,
-  onSettled,
 }: {
   sources: readonly ExportSource[]
   name?: string
   onBusyChange?: (busy: boolean) => void
-  /** 导出走完（取消的不算）：`count` 是原件数，不是文件数。 */
-  onSettled?: (outcome: { ok: boolean; count: number }) => void
 }) {
   const [settings, setSettings] = useState<ExportSettings>(() => ({
     mode: 'original',
@@ -257,6 +256,7 @@ export function useExportState({
   const setQuality = (quality: number) => setSettings((prev) => ({ ...prev, quality }))
 
   const runExport = async () => {
+    const current = accountScope()
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
@@ -275,18 +275,31 @@ export function useExportState({
       const files = await prepareExports(inputs, settings, controller.signal, reportProgress)
       controller.signal.throwIfAborted()
       await downloadImages(files, `${name}.zip`, controller.signal)
-      if (!controller.signal.aborted && abort.current === controller) {
-        setDone(files.length)
-        onSettled?.({ ok: true, count: total })
+      if (current() && !controller.signal.aborted && abort.current === controller) {
+        trackEvent({
+          event: 'output_downloaded',
+          properties: { count: total, failed_count: 0 },
+        })
+        const downloaded = new Map<string, { media_type: string; output_count: number }>()
+        for (const source of inputs) {
+          if (!source.taskId) continue
+          const item = downloaded.get(source.taskId)
+          if (item) item.output_count++
+          else downloaded.set(source.taskId, { media_type: source.media, output_count: 1 })
+        }
+        for (const [task_id, counts] of downloaded)
+          trackEvent({ event: 'work_downloaded', properties: { task_id, ...counts } })
       }
+      if (!controller.signal.aborted && abort.current === controller) setDone(files.length)
     } catch (err) {
       if (!controller.signal.aborted && abort.current === controller) {
+        if (current())
+          trackEvent({ event: 'output_downloaded', properties: { count: 0, failed_count: total } })
         setError(
           err instanceof CanvasLimitError
             ? { key: 'export.limit', width: err.width, height: err.height }
             : { key: 'export.failed' },
         )
-        onSettled?.({ ok: false, count: total })
       }
     } finally {
       if (abort.current === controller) {

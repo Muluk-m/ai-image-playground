@@ -159,7 +159,6 @@ export function canvasGenerationSink(
   editor: CanvasEditor,
 ): GenerationSink<CanvasJobHandle, CanvasJobContext> {
   return {
-    surface: 'canvas',
     /**
      * 同步建 loading 占位框 + 登记内存运行态（第一个 await 之前完成，所以占位框立即出现）。
      * 决策 2：恢复元数据（含参数 / profile 快照）存元素 customData，随画布持久化；不含输入图。
@@ -238,7 +237,7 @@ export function canvasGenerationSink(
           if (images[index]) promoteCanvasQueueOutput(requestId, index)
         }
       }
-      return placed
+      return Boolean(placed)
     },
 
     failed(handle, failure) {

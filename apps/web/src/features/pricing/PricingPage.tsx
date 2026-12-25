@@ -8,6 +8,7 @@ import { formatCount, formatNumber } from '../../i18n/format'
 import { useLocalePicker } from '../../i18n/useLocalePicker'
 import { isClientCapabilityEnabled } from '../../lib/clientCapabilities'
 import { navigate } from '../../lib/pathname'
+import { trackEvent } from '../../lib/posthog'
 import {
   clearPendingBillingModal,
   hasPendingBillingModal,
@@ -108,6 +109,10 @@ export default function PricingPage({
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null)
   const [catalogError, setCatalogError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    trackEvent({ event: 'pricing_viewed', properties: { surface: presentation } })
+  }, [presentation])
 
   useEffect(() => {
     if (embedded) return
