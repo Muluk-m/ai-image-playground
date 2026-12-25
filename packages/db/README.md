@@ -8,4 +8,4 @@ PostgreSQL schema、Drizzle migration 和连接池。迁移由 `src/migrate.ts` 
 
 不要补 `0013` 或 `0080` 去填这个洞。Drizzle 按 journal 的 `when` 决定哪些还没跑；把一个新迁移插进历史序号，会让已经应用过的库把顺序看乱（2026-10-27 测试环境因此中断过）。新迁移接在当前最大编号之后，并带上同名的 `rollback/*.down.sql`。
 
-已在测试库或生产库应用过的迁移不改号、不挪 `when`。细节见仓库根 `AGENTS.md`「改迁移编号前先查两个库」。
+已在测试库或生产库应用过的迁移不改号、不挪 `when`。细节见仓库根 `AGENTS.md`「数据库迁移」。
