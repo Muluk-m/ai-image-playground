@@ -10,11 +10,12 @@ vi.mock('../../../i18n', () => {
   return { useTranslation: () => ({ t }) }
 })
 vi.mock('../../../features/toolbox/lib/deliver', () => ({ downloadImages: vi.fn() }))
+const capture = vi.hoisted(()=>vi.fn())
+vi.mock('../../../lib/posthog',()=>({trackEvent:capture}))
 vi.mock('../../../features/image-export/export', async (importActual) => ({
   ...(await importActual<typeof import('../../../features/image-export/export')>()),
   prepareExports: vi.fn(async (inputs: readonly { load: () => Promise<Blob> }[]) => {
-    for (const input of inputs) await input.load()
-    return []
+    return Promise.all(inputs.map(async input=>({name:'out.png',blob:await input.load()})))
   }),
 }))
 const sources = [
@@ -90,6 +91,18 @@ describe('image resize editing', () => {
     await act(async () => root.render(<ExportForm sources={[{ ...sources[0], load }]} />))
     await act(async () => exportButton().click())
     expect(load).toHaveBeenCalledTimes(1)
+  })
+  it('counts source outputs per task after download, including zip exports',async()=>{
+    capture.mockClear()
+    const one={...sources[0],taskId:'task'}
+    await act(async()=>root.render(<ExportForm sources={[one,{...one,id:'two'}]} />))
+    await act(async()=>exportButton().click())
+    expect(capture).toHaveBeenCalledWith({event:'work_downloaded',properties:{task_id:'task',media_type:'image',output_count:2}})
+    expect(capture).toHaveBeenCalledWith({event:'output_downloaded',properties:{count:2,failed_count:0}})
+    capture.mockClear()
+    await act(async()=>root.render(<ExportForm sources={[one]} />))
+    await act(async()=>exportButton().click())
+    expect(capture).toHaveBeenCalledWith({event:'work_downloaded',properties:{task_id:'task',media_type:'image',output_count:1}})
   })
   it('exposes only the replacement image resize tool', () => {
     expect(TOOLS.filter((tool) => tool.id === 'export')).toHaveLength(1)

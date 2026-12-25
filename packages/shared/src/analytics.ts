@@ -89,7 +89,11 @@ export const ANALYTICS_EVENTS = {
     generation_accepted: { ...request, task_id: 'string', submit_ms: 'number' },
     generation_unacknowledged: { ...request, submit_ms: 'number' },
     generation_media_fetched: { task_id: 'string', fetch_ms: 'number', output_count: 'number' },
-    generation_delivery_failed: { task_id: 'string', fetch_ms: 'number' },
+    generation_delivery_failed: { task_id: 'string', fetch_ms: 'number',stage:'string' },
+    generation_delivered: {task_id:'string',surface:'string',wait_ms:'number'},
+    output_downloaded: {count:'number',failed_count:'number'},
+    output_reused:{action:'string'},
+    inspiration_cover_fallback:{item_id:'string',outcome:'string'},
     generation_result_visible: {
       task_id: 'string',
       surface: 'string',

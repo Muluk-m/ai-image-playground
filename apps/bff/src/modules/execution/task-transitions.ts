@@ -289,7 +289,6 @@ export async function finishTask(
         submittedAt: schema.tasks.submitted_at,
         upstreamInvocationCount: schema.tasks.upstream_invocation_count,
         gptRoute: schema.tasks.gpt_route,
-        submittedAt: schema.tasks.submitted_at,
         startedAt: schema.tasks.started_at,
       })
     if (!finished) return false
@@ -315,7 +314,6 @@ export async function finishTask(
       status,
       submittedAt: finished.submittedAt,
       completedAt: update.completedAt,
-      submittedAt: finished.submittedAt,
       startedAt: finished.startedAt,
       errorType: update.errorType,
       upstreamStatus: update.upstreamStatus ?? null,

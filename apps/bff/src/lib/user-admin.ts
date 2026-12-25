@@ -15,7 +15,6 @@ import { loadAccountLifecyclePort } from './billing-ports'
 import { isCapabilityEnabled } from './capabilities'
 import { oauthUsernameCandidates } from './oauth/username'
 import { revokePasswordResetTokens } from './password-reset'
-import { captureProductEvent } from './product-analytics'
 import { consumeRegistrationVerification } from './registration-verification'
 import {
   type IssuedWebSession,
@@ -185,8 +184,6 @@ async function provisionUser(
       return { ok: true as const, user: created, sessionToken: issued?.accessToken ?? null, issued }
     })
     if (!result.ok) throw new UserOperationError(result.verificationError)
-    if (options.source === 'self-registration')
-      captureProductEvent(id, 'account_registered', { method: 'password' })
     return { user: result.user, sessionToken: result.sessionToken, issued: result.issued }
   } catch (error) {
     if (isUniqueViolation(error)) throw new UserOperationError('username_taken')
@@ -340,7 +337,7 @@ export async function loginWithOAuthIdentity(
     const now = Date.now()
     const userId = randomUUID()
     try {
-      const registered = await db.transaction(async (tx) => {
+      return await db.transaction(async (tx) => {
         const [created] = await tx
           .insert(schema.users)
           .values({
@@ -388,8 +385,6 @@ export async function loginWithOAuthIdentity(
           registered: true as const,
         }
       })
-      captureProductEvent(userId, 'account_registered', { method: identity.provider })
-      return registered
     } catch (error) {
       if (!isUniqueViolation(error)) throw error
       // A concurrent callback for the same subject wins the identity index; join its account.

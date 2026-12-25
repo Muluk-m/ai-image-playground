@@ -174,6 +174,7 @@ async function sendBatch(current: AnalyticsSettings, batch: QueuedEvent[]): Prom
       body: JSON.stringify({ api_key: current.projectKey, batch }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
+    await response.body?.cancel()
     if (!response.ok) {
       droppedSinceWarn += batch.length
       warn('analytics batch rejected', { status: response.status })

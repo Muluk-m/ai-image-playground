@@ -10,6 +10,7 @@ export interface GenerationIntent {
 }
 interface Delivery {
   intent: GenerationIntent
+  accepted: number
   fetching?: number
   fetched?: number
   observers?: Map<string, () => void>
@@ -76,7 +77,7 @@ export function generationRequest(intent: GenerationIntent | undefined, clientRe
       properties: { ...properties, task_id: taskId, submit_ms },
     })
     if (deliveries.size >= 256) forget(deliveries.keys().next().value!)
-    deliveries.set(taskId, { intent })
+    deliveries.set(taskId, { intent, accepted: performance.now() })
   }
 }
 
@@ -90,7 +91,7 @@ export function mediaFetchStarted(taskId: string) {
     const end = performance.now()
     const properties = { task_id: taskId, fetch_ms: Math.round(end - start) }
     if (count === undefined) {
-      trackEvent({ event: 'generation_delivery_failed', properties })
+      trackEvent({ event: 'generation_delivery_failed', properties:{...properties,stage:'fetch'} })
     } else {
       delivery.fetched = end
       trackEvent({
@@ -101,11 +102,22 @@ export function mediaFetchStarted(taskId: string) {
   }
 }
 
+export function recordGenerationDelivery(taskId: string | undefined, failed = false) {
+  if (!taskId) return
+  const delivery = deliveries.get(taskId)
+  if (!delivery?.intent.current()) return
+  if (failed) {
+    trackEvent({event:'generation_delivery_failed', properties:{task_id:taskId,stage:'persist'}})
+    return
+  }
+  trackEvent({event:'generation_delivered',properties:{task_id:taskId,surface:delivery.intent.surface,wait_ms:Math.round(performance.now()-delivery.accepted)}})
+}
+
 /** A loaded image below the fold or in a background tab is not yet visible. */
 export function observeGenerationResult(
   taskId: string | undefined,
   element: HTMLElement,
-  surface: 'history' | 'detail' | 'library',
+  surface: 'history' | 'detail' | 'library' | 'node_canvas',
 ) {
   if (!taskId || typeof IntersectionObserver === 'undefined') return
   const delivery = deliveries.get(taskId)

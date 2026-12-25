@@ -151,6 +151,20 @@ it('never throws when the collector is unreachable', async () => {
   expect(analytics._pendingAnalyticsEventsForTesting()).toHaveLength(0)
 })
 
+it('keeps sending after the previous response stream failed during cleanup', async () => {
+  let requests = 0
+  analytics._resetAnalyticsForTesting({env: ENV,fetch: async () => {
+    requests++
+    if(requests===1) return new Response(new ReadableStream({cancel(){throw new Error('interrupted')}}))
+    return new Response(null)
+  }})
+  setCapabilities({'analytics:product':true})
+  for(const id of ['u1','u2']) {
+    analytics.captureServerEvent({event:'user_logged_in',distinctId:id,properties:{method:'password'}})
+    await analytics.flushAnalytics()
+  }
+  expect(requests).toBe(2)
+})
 it('drops already-queued events once the operator switch is turned off', async () => {
   const { calls, fetch } = recordingFetch()
   analytics._resetAnalyticsForTesting({ env: ENV, fetch })

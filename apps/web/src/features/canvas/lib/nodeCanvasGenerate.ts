@@ -16,7 +16,6 @@ import { i18next, UserFacingError } from '../../../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
 import { getImageDimensions } from '../../../lib/canvasImage'
 import { type GenerationSink, resumeGeneration, startGeneration } from '../../../lib/generationJob'
-import { noteGenerationVisible } from '../../../lib/generationVisibility'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
 import { type CanvasProfileSnapshot, useStore } from '../../../store'
 import type { AppSettings, TaskParams } from '../../../types'
@@ -147,7 +146,6 @@ function nodeGenerationSink(
 ): GenerationSink<NodeJobHandle, NodeJobContext> {
   let selectFirst = true
   return {
-    surface: 'canvas',
     open(unit): NodeJobHandle {
       adoptNodeResult(doc, primaryId)
       for (const job of canvasNodeJobs(doc, primaryId))
@@ -257,7 +255,7 @@ function nodeGenerationSink(
         }
       }
       finishCanvasNodeJob(doc, handle.jobId, generationOrigin)
-      noteGenerationVisible(handle.requestId)
+      return results.some(Boolean)
     },
     failed(handle, failure) {
       noteNodeJobFailure(handle.jobId, failure.error)

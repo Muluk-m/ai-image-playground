@@ -100,7 +100,7 @@ it('distinguishes exhausted downloads from submission failures and drops work af
   mediaFetchStarted('failed')?.()
   expect(trackEvent).toHaveBeenLastCalledWith({
     event: 'generation_delivery_failed',
-    properties: { task_id: 'failed', fetch_ms: expect.any(Number) },
+    properties: { task_id: 'failed', fetch_ms: expect.any(Number),stage:'fetch' },
   })
   const retry = mediaFetchStarted('failed')
   vi.clearAllMocks()

@@ -85,9 +85,6 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
   useEffect(installWorkbenchNavigation, [])
   // 会话检查和懒加载期间闪屏继续盖着；工作台这一帧才淡出。
   useEffect(() => {
-    const timings = takeBootTimings()
-    if (timings)
-      trackProductEvent('workspace_ready', { ...timings, ready_ms: Math.round(performance.now()) })
     signalBootReady()
     const properties = workspaceTimings()
     if (properties) trackEvent({ event: 'workspace_ready', properties })

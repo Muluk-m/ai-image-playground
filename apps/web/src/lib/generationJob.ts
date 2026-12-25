@@ -1,5 +1,4 @@
 import type {
-  ProductSurface,
   StageAuthorizationSubmission,
   TaskErrorType,
   TaskProgressPhase,
@@ -8,17 +7,16 @@ import { requireAccount } from '../auth/loginPrompt'
 import { describeError, i18next } from '../i18n'
 import type { AppSettings, TaskParams } from '../types'
 import { callImageApi, resumeQueueImageApi } from './api'
-import { clientProfileToApiProfile, getActiveApiProfile } from './apiProfiles'
+import { clientProfileToApiProfile } from './apiProfiles'
 import { showAppToast } from './appStorePort'
 import { getModelCapabilities } from './channels/profileSelectors'
 import { getPublicChannels } from './channels/publicChannels'
 import type { ClientProfile } from './channels/types'
 import { isClientCapabilityEnabled } from './clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
-import { type GenerationIntent, generationIntent, generationRequest } from './generationAnalytics'
+import { type GenerationIntent, generationIntent, generationRequest, recordGenerationDelivery } from './generationAnalytics'
 import type { CallApiResult } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
-import { trackProductEvent } from './posthog'
 import {
   getPrivateSubmissionGuard,
   notifyPrivateSubmissionAccepted,
@@ -147,14 +145,12 @@ export interface GenerationResumption {
  */
 export interface GenerationOutcomeReport<H, R> {
   /** 出片。宿主落盘失败单独归为交付失败。 */
-  delivered(handle: H, result: R): void | Promise<void>
+  delivered(handle: H, result: R): void | boolean | Promise<void | boolean>
   failed(handle: H, failure: GenerationFailure): void
 }
 
 /** 宿主记录（工作台任务行 / 画布占位框）在生命周期各处的回写口。 */
 export interface GenerationReport<H> extends GenerationOutcomeReport<H, CallApiResult> {
-  /** 产品事件里的来源；不写按工作台算。 */
-  surface?: ProductSurface
   /** 上游受理，交回可恢复句柄。宿主必须把它写进**持久**记录。 */
   accepted(handle: H, reference: GenerationReference): void
   /**
@@ -333,22 +329,18 @@ export function resumeGeneration<H>(
     return send()
   }
   const requestId = input.requestId
-  return superviseGeneration(
-    handle,
-    report,
-    () =>
-      resumeQueueImageApi(
-        {
-          settings: input.settings,
-          prompt: input.prompt,
-          params: input.params,
-          // 续跑不重传输入图：它们本来就没随记录持久化。
-          inputImageDataUrls: [],
-          onQueueStatus: (phase) => report.progress(handle, phase),
-        },
-        requestId,
-      ),
-    { surface: report.surface ?? 'workbench', taskId: requestId },
+  return superviseGeneration(handle, report, () =>
+    resumeQueueImageApi(
+      {
+        settings: input.settings,
+        prompt: input.prompt,
+        params: input.params,
+        // 续跑不重传输入图：它们本来就没随记录持久化。
+        inputImageDataUrls: [],
+        onQueueStatus: (phase) => report.progress(handle, phase),
+      },
+      requestId,
+    ),
   )
 }
 
@@ -369,8 +361,9 @@ function runUnit<H>(
     settled = true
     settle()
   }
-  const send = () =>
-    superviseGeneration(handle, report, async () => {
+  const send = () => {
+    let taskId: string | undefined
+    return superviseGeneration(handle, report, async () => {
       let finish: ((taskId?: string) => void) | undefined
       try {
         // 要发的东西可能得现取（续跑时输入图只存了 id，位图在 IndexedDB 里）：取不到也是
@@ -397,6 +390,7 @@ function runUnit<H>(
           ...(unit.maskDataUrl ? { maskDataUrl: unit.maskDataUrl } : {}),
           clientRequestId: unit.clientRequestId,
           onQueueSubmitted: (requestId) => {
+            taskId = requestId
             finish?.(requestId)
             report.accepted(handle, { kind: 'queue', requestId })
             notifyPrivateSubmissionAccepted()
@@ -410,44 +404,9 @@ function runUnit<H>(
         // 路径也要在这里解锁，不能让按钮一直转圈。
         acknowledge()
       }
-    })
-  return { send, acknowledged, acknowledge }
-}
-
-/** 一趟生成的埋点上下文，受理后补上任务号。不给就不报（视频那条路由服务端的终态事件覆盖）。 */
-export interface GenerationJourney {
-  surface: ProductSurface
-  model?: string
-  startedAt?: number
-  taskId?: string
-  acceptedAt?: number
-}
-
-function trackOutcome(journey: GenerationJourney, failure?: GenerationFailure): void {
-  const { taskId, acceptedAt, startedAt, surface } = journey
-  if (failure?.cancelled) return
-  if (!taskId) {
-    if (failure && startedAt !== undefined)
-      trackProductEvent('generation_submit_failed', {
-        surface,
-        model: journey.model ?? '',
-        error_type: failure.code ?? (isNetworkFailure(failure.error) ? 'network' : 'unknown'),
-        submit_ms: Math.round(performance.now() - startedAt),
-      })
-    return
+    }, () => taskId)
   }
-  const common = { task_id: taskId, surface, resumed: acceptedAt === undefined }
-  if (!failure)
-    trackProductEvent('generation_delivered', {
-      ...common,
-      ...(acceptedAt === undefined ? {} : { wait_ms: Math.round(performance.now() - acceptedAt) }),
-    })
-  // 任务本身失败由服务端的 generation_finished 报，这里只报「出了图但没到手」。
-  else if (failure.deliveryStatus)
-    trackProductEvent('generation_delivery_failed', {
-      ...common,
-      delivery_status: failure.deliveryStatus,
-    })
+  return { send, acknowledged, acknowledge }
 }
 
 /**
@@ -460,20 +419,20 @@ export async function superviseGeneration<H, R>(
   handle: H,
   report: GenerationOutcomeReport<H, R>,
   call: () => Promise<R>,
-  journey?: GenerationJourney,
+  acceptedTask?: () => string | undefined,
 ): Promise<void> {
   let received = false
   try {
     const result = await call()
     received = true
-    await report.delivered(handle, result)
-    if (journey) trackOutcome(journey)
+    const placed = await report.delivered(handle, result)
+    if (placed === true) recordGenerationDelivery(acceptedTask?.())
   } catch (err) {
     const failure = generationFailure(err)
     if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus
     else if (received) failure.deliveryStatus = 'retryable'
     else notifyPrivateSubmissionError(err)
-    if (journey) trackOutcome(journey, failure)
+    if (received) recordGenerationDelivery(acceptedTask?.(),true)
     report.failed(handle, failure)
   } finally {
     // 预扣此刻已经结算（成功扣费、失败退回），顶栏余额与提交门禁跟着刷新。

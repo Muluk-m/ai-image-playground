@@ -12,7 +12,7 @@ import { useTranslation } from '../../../i18n'
 import { modelLabel } from '../../../lib/channels/publicChannels'
 import { copyTextToClipboard, getClipboardFailureMessage } from '../../../lib/clipboard'
 import { reportClientError } from '../../../lib/errorReporting'
-import { trackProductEvent } from '../../../lib/posthog'
+import { trackEvent } from '../../../lib/posthog'
 import { useStore } from '../../../store'
 import { applyInspiration } from '../lib/applyInspiration'
 import { groupOf } from '../lib/groups'
@@ -233,10 +233,10 @@ function InspirationCardCover({ item, onMeasured, onRetry }: CoverProps) {
           rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
           onMeasured?.(image.naturalWidth, image.naturalHeight)
           if (fallbackAttempted)
-            trackProductEvent('inspiration_cover_fallback', {
+            trackEvent({event:'inspiration_cover_fallback',properties:{
               item_id: item.id,
               outcome: 'recovered',
-            })
+            }})
         }}
         onError={(event) => {
           const image = event.currentTarget
@@ -248,7 +248,7 @@ function InspirationCardCover({ item, onMeasured, onRetry }: CoverProps) {
             }
           }
           setSrc(null)
-          trackProductEvent('inspiration_cover_fallback', { item_id: item.id, outcome: 'failed' })
+          trackEvent({event:'inspiration_cover_fallback',properties:{ item_id: item.id, outcome: 'failed' }})
           reportClientError('error', new Error('inspiration_cover_failed'), {
             operation: 'inspiration.cover',
             itemId: item.id,

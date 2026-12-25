@@ -6,6 +6,7 @@ import {
   type CanvasSnapshot,
   canvasKindsConnect,
   canvasLinkAllowed,
+  canvasMainResult,
   canvasOrigin,
   canvasResults,
   canvasText,
@@ -478,8 +479,14 @@ function Picture({
   const uploadingElsewhere = useUploadingElsewhere(upload, nodeId)
   const files = useContext(FilesContext)
   const record = fileId ? files[fileId] : undefined
+  const canvas = useContext(TextCanvasContext)
   return (
     <NodePicture
+      displayedTask={() => {
+        if (!canvas || !fileId) return
+        const result = canvasMainResult(canvas.doc,nodeId)
+        if (result?.source.type === 'queue' && result.display?.fileId === fileId) return result.source.taskId
+      }}
       source={record}
       identity={upload.meta?.contentIdentity ?? fileId}
       // 别的设备还在上传的图片：文档里先到的只有它的本机 fileId，原图要等那边传完。
