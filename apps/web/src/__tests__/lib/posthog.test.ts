@@ -123,9 +123,16 @@ describe('posthog integration', () => {
         session_recording: expect.objectContaining({
           maskAllInputs: true,
           maskTextSelector: '*',
+          blockSelector: 'img, picture, video, canvas, image',
         }),
       }),
     )
+    const { maskAttributeFn } = mockPostHog.init.mock.calls[0]![1].session_recording
+    expect(maskAttributeFn('aria-label', '一只猫')).toBe('***')
+    expect(maskAttributeFn('style', 'color: red; background: url("blob:x")')).toBe(
+      'color: red; background: none',
+    )
+    expect(maskAttributeFn('class', 'card')).toBe('card')
     expect(mockPostHog.register).toHaveBeenCalledWith(
       expect.objectContaining({ environment: 'prod', device_id: expect.any(String) }),
     )
