@@ -1,10 +1,7 @@
-import type {
-  AdminCapabilityManifest,
-  ClientCapabilityManifest,
-  ClientPostHogConfig,
-} from '@image-playground/shared'
+import type { AdminCapabilityManifest, ClientCapabilityManifest } from '@image-playground/shared'
 import { Elysia } from 'elysia'
 import { config } from '../config'
+import { clientPostHogConfig } from '../lib/analytics'
 import { capabilityManifest, isCapabilityEnabled } from '../lib/capabilities'
 import { requireInternalService } from '../lib/user-auth'
 
@@ -13,21 +10,6 @@ import { requireInternalService } from '../lib/user-auth'
  * 所以先发布能容忍这种节点的新读取端（#1452），旧页面换代后由本开关打开写入。
  */
 export const CANVAS_PENDING_MEDIA_WRITES = true
-
-function clientPostHogConfig(): ClientPostHogConfig | undefined {
-  try {
-    const apiKey = config.analytics.posthog.apiKey
-    if (!apiKey) return undefined
-    const environment = config.analytics.posthog.environment
-    return {
-      apiKey,
-      apiHost: config.analytics.posthog.apiHost,
-      ...(environment ? { environment } : {}),
-    }
-  } catch {
-    return undefined
-  }
-}
 
 export const capabilitiesRoutes = new Elysia().get(
   '/api/capabilities',

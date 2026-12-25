@@ -289,6 +289,7 @@ export async function finishTask(
         submittedAt: schema.tasks.submitted_at,
         upstreamInvocationCount: schema.tasks.upstream_invocation_count,
         gptRoute: schema.tasks.gpt_route,
+        startedAt: schema.tasks.started_at,
       })
     if (!finished) return false
     const existingPayload = (await readTaskPayloads(tx, [finished.id])).get(finished.id)
@@ -313,6 +314,7 @@ export async function finishTask(
       status,
       submittedAt: finished.submittedAt,
       completedAt: update.completedAt,
+      startedAt: finished.startedAt,
       errorType: update.errorType,
       upstreamStatus: update.upstreamStatus ?? null,
       upstreamInvocationCount: finished.upstreamInvocationCount,

@@ -386,6 +386,7 @@ export async function submitPrepared(
     : [input.inputImages]
   const jobs = startGeneration<WorkbenchJob, WorkbenchVariant>(
     {
+      surface: eachImage ? 'batch' : 'workbench',
       settings: requestSettings,
       profile,
       params: taskParams,
@@ -629,7 +630,6 @@ export function requestPromptOf(task: TaskRecord, inputCount: number): string {
 
 export function workbenchReport(): GenerationReport<WorkbenchJob> {
   return {
-    surface: 'workbench',
     persisted: (job) => job.stored.then(() => undefined),
 
     accepted(job, reference) {
@@ -715,6 +715,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         ) {
           useStore.getState().clearMaskDraft()
         }
+        return true
       } finally {
         releaseGenerationTask(job.taskId)
       }

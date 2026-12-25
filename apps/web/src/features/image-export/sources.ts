@@ -27,6 +27,7 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
       return [
         {
           id: `${task.id}:video`,
+          taskId: task.bffRequestId,
           name: `video-${stamp(task.createdAt)}`,
           media: 'video',
           load: async (signal?: AbortSignal) => {
@@ -40,6 +41,7 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
     }
     return (task.outputImages ?? []).map((ref, index) => ({
       id: `${task.id}:${ref}`,
+      taskId: task.bffRequestId,
       name: `image-${stamp(task.createdAt)}${task.outputImages.length > 1 ? `-${index + 1}` : ''}`,
       media: 'image' as const,
       load: async (signal?: AbortSignal) => {

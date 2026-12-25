@@ -195,29 +195,19 @@ const productAnalyticsListener: TaskLifecycleListener = {
   id: 'product-analytics',
   stage: 'after-settlement',
   async afterTaskFinished(event) {
-    if (event.taskKind !== 'queue') return
-    const { captureProductEvent } = await import('../lib/product-analytics')
-    captureProductEvent(event.userId, 'generation_finished', {
-      task_id: event.taskId,
-      model: event.model,
-      status: event.status,
-      ...(event.errorType ? { error_type: event.errorType } : {}),
-      upstream_calls: event.upstreamInvocationCount,
-      ...(event.submittedAt ? { total_ms: event.completedAt - event.submittedAt } : {}),
-    })
+    try {
+      const { captureGenerationFinished } = await import('../lib/generation-analytics')
+      captureGenerationFinished(event)
+    } catch {
+      // 分析上报失败不影响任务终态。
+    }
   },
   async afterTasksCancelled(event) {
-    const { captureProductEvent } = await import('../lib/product-analytics')
-    for (const task of event.tasks) {
-      if (task.taskKind !== 'queue') continue
-      captureProductEvent(task.userId, 'generation_finished', {
-        task_id: task.taskId,
-        model: task.model ?? '',
-        status: event.failedAs ? 'failed' : 'cancelled',
-        ...(event.failedAs ? { error_type: event.failedAs } : {}),
-        upstream_calls: task.upstreamInvocationCount,
-        ...(task.submittedAt ? { total_ms: event.completedAt - task.submittedAt } : {}),
-      })
+    try {
+      const { captureGenerationsCancelled } = await import('../lib/generation-analytics')
+      captureGenerationsCancelled(event)
+    } catch {
+      // 同上。
     }
   },
 }

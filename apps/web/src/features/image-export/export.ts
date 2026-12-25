@@ -3,6 +3,7 @@ import { extensionFor, outputFileName } from '../toolbox/lib/naming'
 import { createOutputCanvas } from '../toolbox/lib/render'
 
 export interface ExportSource {
+  taskId?: string
   id: string
   name: string
   media: 'image' | 'video'

@@ -123,6 +123,7 @@ export async function confirmAgentGeneration(
   const prompt = input.prompt.trim()
   const prepared = await prepareConfirmation(input, prompt)
   if ('kind' in prepared) return prepared
+  const afterCommit: Array<() => void> = []
   const outcome = await db.transaction(
     async (tx): Promise<ConfirmGenerationOutcome & { readonly draftId?: string }> => {
       await lockConversation(
@@ -196,6 +197,7 @@ export async function confirmAgentGeneration(
       const submitted = await createQueueTask({
         entry: 'agent',
         tx,
+        afterCommit: (notify) => afterCommit.push(notify),
         provider: draft.provider,
         model: draft.model,
         ...(prepared.video ? { video: prepared.video } : {}),
@@ -236,6 +238,7 @@ export async function confirmAgentGeneration(
     },
   )
   // 任务已经把输入图归档到自己名下，草稿那一份不必再留。删不掉只是个孤儿，由 bucket lifecycle 收。
+  if (outcome.kind === 'created') for (const notify of afterCommit) notify()
   if (outcome.draftId) await discardDraftInputs(outcome.draftId)
   if (outcome.kind === 'created' || outcome.kind === 'replayed') {
     for (const block of outcome.message.content) {

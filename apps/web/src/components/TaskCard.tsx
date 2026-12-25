@@ -6,6 +6,7 @@ import { useImagePreview } from '../hooks/useImagePreview'
 import { useTranslation } from '../i18n'
 import { modelLabel } from '../lib/channels/publicChannels'
 import { activityFromRecord, showsGenerationTimer } from '../lib/generationActivity'
+import { observeGenerationResult } from '../lib/generationAnalytics'
 import {
   awaitingQueuePhase,
   estimatedProgressPercent,
@@ -15,7 +16,6 @@ import {
   progressStartedAt,
   typicalDurationMs,
 } from '../lib/generationProgress'
-import { noteGenerationVisible } from '../lib/generationVisibility'
 import { image26DegradeNoticeKey } from '../lib/gptQuote'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, getParamDisplay, measuredSizeOf } from '../lib/paramDisplay'
@@ -390,6 +390,9 @@ export default function TaskCard({
                 <video
                   ref={videoRef}
                   src={videoUrl}
+                  onLoadedData={(event) =>
+                    observeGenerationResult(task.bffRequestId, event.currentTarget, 'history')
+                  }
                   muted
                   playsInline
                   loop
@@ -421,11 +424,13 @@ export default function TaskCard({
               <>
                 <img
                   src={playingGif ?? thumbSrc}
+                  onLoad={(event) =>
+                    observeGenerationResult(task.bffRequestId, event.currentTarget, 'history')
+                  }
                   data-image-id={task.outputImages[0]}
                   className="saveable-image animate-media-reveal w-full h-full object-cover"
                   loading="lazy"
                   alt=""
-                  onLoad={() => noteGenerationVisible(task.bffRequestId)}
                   onMouseEnter={() => {
                     if (motionFormat !== 'gif' || !task.outputImages[0]) return
                     void loadImageOriginal(task.outputImages[0]).then((url) => {

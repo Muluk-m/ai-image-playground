@@ -22,7 +22,11 @@ vi.mock('../../lib/privateOverlay', async (importOriginal) => {
 })
 
 const track = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/posthog', () => ({ trackProductEvent: track }))
+vi.mock('../../lib/posthog', () => ({
+  trackEvent: track,
+  productAnalyticsEnabled: () => true,
+  capturePostHogException: vi.fn(),
+}))
 
 import { setSignedIn, subscribeLoginPrompt } from '../../auth/loginPrompt'
 import { UserFacingError } from '../../i18n'
@@ -38,7 +42,6 @@ import {
   resumeGeneration,
   startGeneration,
 } from '../../lib/generationJob'
-import { noteGenerationVisible } from '../../lib/generationVisibility'
 import { type AppSettings, DEFAULT_PARAMS } from '../../types'
 import { allCapabilitiesOff } from '../fixtures/capabilities'
 
@@ -113,6 +116,7 @@ function recordingSink() {
     progress() {},
     delivered(_handle, result) {
       delivered.push(result.images)
+      return true
     },
     failed(_handle, failure) {
       failures.push(failure)
@@ -239,8 +243,9 @@ describe('产品事件', () => {
         profile: getActiveApiProfile(settings),
         params: { ...DEFAULT_PARAMS, n: 1 },
         variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
+        surface: 'canvas',
       },
-      { ...recordingSink().sink, surface: 'canvas' },
+      recordingSink().sink,
     )
 
   it('受理与到手各报一次，用同一个任务号关联，且不带提示词', async () => {
@@ -248,22 +253,24 @@ describe('产品事件', () => {
     stubQueueFlow()
     start(settings)
 
-    await vi.waitFor(() => expect(track).toHaveBeenCalledTimes(2))
-    expect(track.mock.calls).toEqual([
-      [
-        'generation_submitted',
-        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', model: 'gpt-image-2' }),
-      ],
-      [
-        'generation_delivered',
-        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', resumed: false }),
-      ],
+    await vi.waitFor(() =>
+      expect(track).toHaveBeenCalledWith({
+        event: 'generation_delivered',
+        properties: expect.objectContaining({ task_id: 'rid-1', surface: 'canvas' }),
+      }),
+    )
+    expect(track.mock.calls.map(([item]) => item.event)).toEqual([
+      'composer_submitted',
+      'generation_requested',
+      'generation_accepted',
+      'generation_media_fetched',
+      'generation_delivered',
     ])
+    expect(track).toHaveBeenCalledWith({
+      event: 'generation_accepted',
+      properties: expect.objectContaining({ task_id: 'rid-1', surface: 'canvas' }),
+    })
     expect(JSON.stringify(track.mock.calls)).not.toContain('提示词')
-
-    noteGenerationVisible('rid-1')
-    noteGenerationVisible('rid-1')
-    expect(track.mock.calls.filter(([name]) => name === 'generation_visible')).toHaveLength(1)
   })
 
   it('没受理就失败只报提交失败', async () => {
@@ -271,8 +278,13 @@ describe('产品事件', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     start(settings)
 
-    await vi.waitFor(() => expect(track).toHaveBeenCalled())
-    expect(track.mock.calls.map(([name]) => name)).toEqual(['generation_submit_failed'])
+    await vi.waitFor(() =>
+      expect(track.mock.calls.map(([item]) => item.event)).toEqual([
+        'composer_submitted',
+        'generation_requested',
+        'generation_unacknowledged',
+      ]),
+    )
   })
 })
 

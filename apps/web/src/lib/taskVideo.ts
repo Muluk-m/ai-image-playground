@@ -1,9 +1,11 @@
 import type { VideoDuration, VideoGenerationRecord, VideoRequest } from '@image-playground/shared'
 import type { TaskRecord, TaskVideoMeta } from '../types'
 import { authenticatedBffFetch } from './authClient'
+import { accountScope } from './authScope'
 import { queueOutputUrl } from './channels/queueClient'
 import { mediaIdentity } from './cloudMedia'
 import { downloadBlob } from './downloadImages'
+import { trackEvent } from './posthog'
 import { bffBaseUrl } from './runtimeConfig'
 
 /** 判定一条作品记录是否为视频任务。 */
@@ -225,6 +227,7 @@ export function captureTaskVideoPoster(url: string, timeoutMs = 10_000): Promise
 
 /** 下载视频成片（带认证 Cookie 拉取并落盘，不触发跨域跳转）。 */
 export async function downloadTaskVideo(task: TaskRecord): Promise<boolean> {
+  const current = accountScope()
   const url = taskVideoOutputUrl(task)
   if (!url) return false
   try {
@@ -235,6 +238,13 @@ export async function downloadTaskVideo(task: TaskRecord): Promise<boolean> {
     const ext =
       blob.type === 'video/webm' ? 'webm' : blob.type === 'video/quicktime' ? 'mov' : 'mp4'
     downloadBlob(blob, `muvloom-${task.bffRequestId ?? task.id}.${ext}`)
+    if (current())
+      trackEvent({ event: 'output_downloaded', properties: { count: 1, failed_count: 0 } })
+    if (current() && task.bffRequestId)
+      trackEvent({
+        event: 'work_downloaded',
+        properties: { task_id: task.bffRequestId, media_type: 'video', output_count: 1 },
+      })
     return true
   } catch {
     return false

@@ -1,5 +1,6 @@
 import { type ImgHTMLAttributes, useEffect, useRef, useState } from 'react'
 import { mediaIdentity, resolveMediaSource } from '../../../lib/cloudMedia'
+import { observeGenerationResult } from '../../../lib/generationAnalytics'
 
 export type NodeMediaState =
   | { status: 'ready'; url: string }
@@ -64,6 +65,7 @@ export default function NodeMediaImage({
  * 只有确认缺失，或别的设备还在上传，才写说明。
  */
 export function NodePicture({
+  displayedTask,
   source,
   identity,
   uploading,
@@ -71,6 +73,7 @@ export function NodePicture({
   missingLabel,
   uploadingLabel,
 }: {
+  displayedTask?: () => string | undefined
   source: string | undefined
   /** 同一张像素的身份。云同步只换存储地址，不换这个值。 */
   identity: string | undefined
@@ -105,6 +108,10 @@ export function NodePicture({
     return (
       <img
         src={url}
+        key={identity}
+        onLoad={(event) =>
+          observeGenerationResult(displayedTask?.(), event.currentTarget, 'node_canvas')
+        }
         alt=""
         draggable={false}
         className="studio-node-media"
