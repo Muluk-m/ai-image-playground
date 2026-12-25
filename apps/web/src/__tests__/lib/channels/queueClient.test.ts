@@ -392,6 +392,43 @@ describe('callQueueChannelApi submit body', () => {
     }
   })
 
+  it('服务端推来这条任务的终态就立刻查状态，别的任务不叫醒', async () => {
+    vi.useFakeTimers()
+    try {
+      const call = await loadCallQueueChannelApi()
+      const { _emitUserEventForTesting } = await import('../../../lib/userEvents')
+      const pending = { request_id: 'rid-1', status: 'in_progress', submitted_at: Date.now() }
+      const responses: unknown[] = [
+        { request_id: 'rid-1', status: 'queued' },
+        ...Array.from({ length: 5 }, () => pending),
+        {
+          request_id: 'rid-1',
+          status: 'failed',
+          submitted_at: Date.now(),
+          error: { message: 'test-stop', type: 'unknown' },
+        },
+      ]
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        async () => new Response(JSON.stringify(responses.shift()), { status: 200 }),
+      )
+      const outcome = expect(call(mockOpts(), mockProfile(), mockChannel())).rejects.toThrow(
+        'test-stop',
+      )
+      // 0.5 + 1 + 2 + 3 + 5 s 之后正处在下一段 5 s 等待里。
+      await vi.advanceTimersByTimeAsync(11_600)
+      expect(responses).toHaveLength(1)
+      _emitUserEventForTesting({ type: 'task_settled', taskId: 'someone-else' })
+      await vi.advanceTimersByTimeAsync(50)
+      expect(responses).toHaveLength(1)
+      _emitUserEventForTesting({ type: 'task_settled', taskId: 'rid-1' })
+      await vi.advanceTimersByTimeAsync(50)
+      expect(responses).toHaveLength(0)
+      await outcome
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('确认中遇到连不上照常退避，1 s 只给成功拿到「确认中」之后的那一下', async () => {
     vi.useFakeTimers()
     try {
