@@ -92,6 +92,12 @@ async function mapInputImages<T, R>(
 }
 
 /**
+ * 长期存储没有 bucket lifecycle，而输入先于任务行写入：每批输入带一个标记，
+ * `purgeAbandonedTaskInputs` 靠它找回提交失败、清理失败或进程中断留下的图片。
+ */
+export const PENDING_INPUTS_ROOT = 'pending-inputs/'
+
+/**
  * 提交时把输入原件写进对象存储，请求里换成引用。
  * `durable`：直接写进长期存储，执行器就不必在调模型之前再复制一遍。
  */
@@ -106,13 +112,20 @@ export async function archiveInputImages(
   if (sources.length === 0) return archived
 
   const store = options.durable ? durableMediaStore() : objectStore()
-  const refs = await mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
+  const marked = options.durable
+    ? writeWithRetry(`${PENDING_INPUTS_ROOT}${taskId}`, new Uint8Array([1]), 'text/plain', store)
+    : Promise.resolve()
+  const written = mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
     const decoded = decodeDataUrl(source)
     const mime = inputImageMime(decoded.bytes, decoded.mime)
     const object = `${taskId}/in/${index}`
     await writeWithRetry(object, decoded.bytes, mime, store)
     return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
   })
+  // 两边都落定再抛，调用方随后的前缀清理才删得干净。
+  await Promise.allSettled([marked, written])
+  await marked
+  const refs = await written
   if (inputs.length) archived.input_images = refs.slice(0, inputs.length)
   if (request.mask) archived.mask = refs[inputs.length]!
   return archived
@@ -129,7 +142,7 @@ export function archiveTaskInputs(
   })
 }
 
-/** 没有任务行引用这个前缀了。普通前缀删不掉有 bucket lifecycle 兜底；长期存储没有，删不掉就记一条。 */
+/** 没有任务行引用这个前缀了。删不掉时普通前缀有 bucket lifecycle 兜底，长期存储由标记驱动的定时清理重试。 */
 export async function discardArchivedInputs(taskId: string): Promise<void> {
   const stores = isCapabilityEnabled('accounts:sync')
     ? [objectStore, durableMediaStore]

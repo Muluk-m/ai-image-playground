@@ -106,6 +106,7 @@ describe('archiveInputImages', () => {
         store: 'durable',
       })
       expect(store.objects.size).toBe(0)
+      expect(durable.objects.has('pending-inputs/task-durable')).toBe(true)
 
       const hydrated = await hydrateInputImages(request)
       expect(hydrated.input_images).toEqual(images.slice(0, 4))
