@@ -35,7 +35,6 @@ const ALLOWED_EXECUTION_TO_LEGACY_LIB = new Set([
   'modules/execution/submission-idempotency.ts -> lib/queueProvider.ts',
   'modules/execution/submission-prepare.ts -> lib/channels.ts',
   'modules/execution/submission-prepare.ts -> lib/imageArchive.ts',
-  'modules/execution/submission-prepare.ts -> lib/objectStore.ts',
   'modules/execution/submission-tier.ts -> lib/billing-ports.ts',
   'modules/execution/submission-tier.ts -> lib/channels.ts',
   'modules/execution/submission-tier.ts -> lib/gpt-membership.ts',

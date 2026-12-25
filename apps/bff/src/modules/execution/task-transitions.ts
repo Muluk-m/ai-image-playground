@@ -286,6 +286,7 @@ export async function finishTask(
         agentTurnId: schema.tasks.agent_turn_id,
         userId: schema.tasks.user_id,
         model: schema.tasks.model,
+        submittedAt: schema.tasks.submitted_at,
         upstreamInvocationCount: schema.tasks.upstream_invocation_count,
         gptRoute: schema.tasks.gpt_route,
         submittedAt: schema.tasks.submitted_at,
@@ -312,6 +313,7 @@ export async function finishTask(
       userId: finished.userId,
       model: finished.model,
       status,
+      submittedAt: finished.submittedAt,
       completedAt: update.completedAt,
       submittedAt: finished.submittedAt,
       startedAt: finished.startedAt,
@@ -385,6 +387,8 @@ export async function cancelTasks(access: SQL, options: CancelTasksOptions = {})
         agentConversationId: schema.tasks.agent_conversation_id,
         agentTurnId: schema.tasks.agent_turn_id,
         userId: schema.tasks.user_id,
+        model: schema.tasks.model,
+        submittedAt: schema.tasks.submitted_at,
         upstreamInvocationCount: schema.tasks.upstream_invocation_count,
       })
     const payloads = await readTaskPayloads(
@@ -402,6 +406,8 @@ export async function cancelTasks(access: SQL, options: CancelTasksOptions = {})
         agentConversationId: row.agentConversationId,
         agentTurnId: row.agentTurnId,
         userId: row.userId,
+        model: row.model,
+        submittedAt: row.submittedAt,
         meteringMode: row.metering?.mode === 'none' ? 'none' : 'credits',
         upstreamInvocationCount: row.upstreamInvocationCount,
       })),

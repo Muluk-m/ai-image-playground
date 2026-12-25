@@ -12,6 +12,7 @@ import {
   videoPromptRejection,
   videoRequestRejection,
 } from '@image-playground/shared'
+import { trace } from '@opentelemetry/api'
 import { Elysia, t } from 'elysia'
 import { isModelDisabled, resolveModelMedia } from '../lib/channels'
 import { resolveImageBytesRef } from '../lib/extractImages'
@@ -318,6 +319,7 @@ export const submitRoutes = new Elysia()
       }
       if (outcome.kind !== 'created') return submissionRefusalResponse(outcome, { model })
 
+      trace.getActiveSpan()?.setAttribute('task.id', outcome.taskId)
       return {
         request_id: outcome.taskId,
         status: 'queued',

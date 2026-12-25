@@ -19,6 +19,7 @@ export interface PostHogUserIdentity {
 type PendingResetMode = false | 'always' | 'if_identified'
 
 const MAX_PENDING_EXCEPTIONS = 20
+const MAX_PENDING_EVENTS = 50
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const SENSITIVE_QUERY_KEYS = new Set([
   'reset_token',
@@ -130,6 +131,14 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
   return event
 }
 
+/** 遮文字管不到属性：提示词会出现在 aria-label、title 里，图片地址会出现在内联样式里。 */
+function maskRecordedAttribute(name: string, value: string): string {
+  if (/^(aria-label|aria-description|title|alt|placeholder|value|data-prompt)$/.test(name))
+    return '*'.repeat(value.length)
+  if (name === 'style') return value.replace(/url\([^)]*\)/gi, 'none')
+  return value
+}
+
 function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
   if (identifiedUserId === user.id) return
   identifiedUserId = user.id
@@ -154,6 +163,14 @@ function applyReset(instance: PostHog, onlyIfIdentified: boolean): void {
 function applyException(instance: PostHog, item: PendingException): void {
   try {
     instance.captureException(item.error, item.properties)
+  } catch {
+    // 观测库异常不能影响业务流程。
+  }
+}
+
+function applyEvent(instance: PostHog, name: string, properties: Record<string, unknown>): void {
+  try {
+    instance.capture(name, properties)
   } catch {
     // 观测库异常不能影响业务流程。
   }
@@ -225,6 +242,8 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         const queued = pendingExceptions.splice(0)
         for (const item of queued) applyException(posthog, item)
       }
+      for (const { name, properties } of pendingEvents.splice(0))
+        applyEvent(posthog, name, properties)
     })
     .catch(() => {
       disabled = true
@@ -232,6 +251,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
       pendingEvents.length = 0
       pendingReset = false
       pendingExceptions.length = 0
+      pendingEvents.length = 0
     })
 }
 
@@ -264,6 +284,17 @@ export function capturePostHogException(
   if (pendingExceptions.length < MAX_PENDING_EXCEPTIONS) {
     pendingExceptions.push({ error, properties })
   }
+}
+
+/** 上报一条产品事件。事件名与属性只能取自 `@image-playground/shared` 的事件表。 */
+export function trackProductEvent<E extends ClientProductEvent>(
+  name: E,
+  properties: ClientProductEvents[E],
+): void {
+  if (disabled) return
+  if (client) applyEvent(client, name, { ...properties })
+  else if (pendingEvents.length < MAX_PENDING_EVENTS)
+    pendingEvents.push({ name, properties: { ...properties } })
 }
 
 export function identifyPostHogUser(user: PostHogUserIdentity): void {
@@ -301,4 +332,5 @@ export function _resetPostHogForTesting(): void {
   pendingUser = null
   pendingReset = false
   pendingExceptions.length = 0
+  pendingEvents.length = 0
 }

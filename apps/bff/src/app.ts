@@ -233,11 +233,16 @@ export const app = new Elysia()
     requestStartedAt.set(request, performance.now())
   })
   // 服务端 span 在 request-context 里建，那时还不知道路由模板；匹配到路由后补上，按路由聚合耗时。
-  .onBeforeHandle({ as: 'global' }, ({ request, route }) => {
+  .onBeforeHandle({ as: 'global' }, ({ request, route, params }) => {
     const span = trace.getActiveSpan()
     if (!span || !route) return
     span.updateName(`${request.method} ${route}`)
     span.setAttribute('http.route', route)
+    // 查状态、取图与 worker 的 task.execute 用同一个 task.id，才算得出出图后用户又等了多久。
+    const taskId = route.startsWith('/v1/queue/requests/:id')
+      ? (params as { id?: string } | undefined)?.id
+      : undefined
+    if (taskId) span.setAttribute('task.id', taskId.slice(0, 64))
   })
   // 参数必须解构：Elysia 按用到的字段决定要不要提前解析请求体，整个 context 传进来会让所有路由
   // 都被预先读掉 body（头像上传、自读 JSON 的路由会坏）。

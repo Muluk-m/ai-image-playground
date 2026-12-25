@@ -8,10 +8,14 @@ process.env.PORT ||= '0'
 const {
   archiveInputImages,
   archiveOutputImages,
+  discardArchivedInputs,
   hydrateInputImages,
   ObjectStorageError,
   SourceImageFetchError,
 } = await import('../../lib/imageArchive')
+const { config } = await import('../../config')
+const { durableGenerationInputs } = await import('../../lib/generationMedia')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { isRetryableError } = await import('../../lib/retry')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { InMemoryObjectStore } = await import('../helpers/inMemoryObjectStore')
@@ -71,6 +75,133 @@ describe('archiveInputImages', () => {
       input_images: [{ object: 'task-jpeg/in/0', mime: 'image/png' }],
     })
     expect(old.input_images?.[0]).toBe(`data:image/jpeg;base64,${JPEG_8X8_BASE64}`)
+  })
+
+  it('writes durable inputs once, in order, and reads them back from durable storage', async () => {
+    const durable = Object.assign(new InMemoryObjectStore(), {
+      sign: (key: string) => `https://storage.example.test/${key}`,
+    })
+    setDurableMediaStoreForTesting(durable)
+    try {
+      const images = await Promise.all(
+        ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#000000'].map(async (background) => {
+          const png = await sharp({ create: { width: 2, height: 2, channels: 4, background } })
+            .png()
+            .toBuffer()
+          return `data:image/png;base64,${png.toString('base64')}`
+        }),
+      )
+      const request = await archiveInputImages(
+        'task-durable',
+        { prompt: 'edit', input_images: images.slice(0, 4), mask: images[4]! },
+        { durable: true },
+      )
+      expect(request.input_images).toEqual(
+        [0, 1, 2, 3].map((index) => ({
+          object: `task-durable/in/${index}`,
+          mime: 'image/png',
+          store: 'durable',
+        })),
+      )
+      expect(request.mask).toEqual({
+        object: 'task-durable/in/4',
+        mime: 'image/png',
+        store: 'durable',
+      })
+      expect(store.objects.size).toBe(0)
+      expect(durable.objects.has('pending-inputs/task-durable')).toBe(true)
+
+      const hydrated = await hydrateInputImages(request)
+      expect(hydrated.input_images).toEqual(images.slice(0, 4))
+      expect(hydrated.mask).toBe(images[4])
+    } finally {
+      setDurableMediaStoreForTesting()
+    }
+  })
+})
+
+describe('durable input lifecycle', () => {
+  const image = `data:image/jpeg;base64,${JPEG_8X8_BASE64}`
+  let durable: InstanceType<typeof InMemoryObjectStore>
+  let syncEnabled: boolean | undefined
+  let imageLimit: number | undefined
+  const operator = config.operator as unknown as {
+    capabilities: Record<string, boolean>
+    quotas: Record<string, number>
+  }
+
+  beforeEach(() => {
+    durable = new InMemoryObjectStore()
+    setDurableMediaStoreForTesting(Object.assign(durable, { sign: (key: string) => key }))
+    syncEnabled = operator.capabilities['accounts:sync']
+    imageLimit = operator.quotas['sync:asset-image-bytes']
+    operator.capabilities['accounts:sync'] = true
+  })
+
+  afterEach(() => {
+    operator.capabilities['accounts:sync'] = syncEnabled ?? false
+    operator.quotas['sync:asset-image-bytes'] = imageLimit ?? 0
+    setDurableMediaStoreForTesting()
+  })
+
+  it('writes the recovery marker before any image', async () => {
+    await archiveInputImages('t', { prompt: 'p', input_images: [image, image] }, { durable: true })
+    expect(durable.events[0]).toBe('write:pending-inputs/t')
+  })
+
+  it('stores nothing when the marker cannot be written', async () => {
+    durable.writeFailuresRemaining = Number.POSITIVE_INFINITY
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(ObjectStorageError)
+    expect(durable.events.some((event) => event.startsWith('write:t/'))).toBe(false)
+  })
+
+  it('refuses an oversized input before storing or generating anything', async () => {
+    operator.quotas['sync:asset-image-bytes'] = 10
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(durable.events).toEqual([])
+  })
+
+  it('waits for in-flight writes before reporting a failed one', async () => {
+    const write = durable.write.bind(durable)
+    let slowLanded = false
+    durable.write = async (key, bytes, type) => {
+      if (key === 't/in/0') throw new Error('storage down')
+      if (key === 't/in/1') {
+        await Bun.sleep(500)
+        slowLanded = true
+      }
+      return write(key, bytes, type)
+    }
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image, image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(ObjectStorageError)
+    expect(slowLanded).toBe(true)
+  })
+
+  it('clears both stores and keeps the marker when durable deletion fails', async () => {
+    await store.write('t/in/0', new Uint8Array(1), 'image/png')
+    await archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true })
+    durable.deleteFailuresRemaining = 1
+    await discardArchivedInputs('t')
+    expect(store.objects.size).toBe(0)
+    expect(durable.objects.has('pending-inputs/t')).toBe(true)
+    await discardArchivedInputs('t')
+    expect(durable.objects.size).toBe(0)
+  })
+
+  it('does not touch storage again for inputs that are already durable', async () => {
+    const request = await archiveInputImages(
+      't',
+      { prompt: 'p', input_images: [image] },
+      { durable: true },
+    )
+    durable.events.length = 0
+    expect(await durableGenerationInputs(request)).toBe(request)
+    expect([...durable.events, ...store.events]).toEqual([])
   })
 })
 

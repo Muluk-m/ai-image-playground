@@ -10,6 +10,7 @@ import type {
   GenerationSink,
   GenerationUnit,
 } from '../../../lib/generationJob'
+import { noteGenerationVisible } from '../../../lib/generationVisibility'
 import { promoteCanvasQueueOutput } from '../../../lib/promoteCanvasWork'
 import { removeKeyedBackgroundFromDataUrl } from '../../../lib/transparentImage'
 import { type CanvasProfileSnapshot, useStore } from '../../../store'
@@ -159,6 +160,7 @@ export function canvasGenerationSink(
   editor: CanvasEditor,
 ): GenerationSink<CanvasJobHandle, CanvasJobContext> {
   return {
+    surface: 'canvas',
     /**
      * 同步建 loading 占位框 + 登记内存运行态（第一个 await 之前完成，所以占位框立即出现）。
      * 决策 2：恢复元数据（含参数 / profile 快照）存元素 customData，随画布持久化；不含输入图。
@@ -231,6 +233,7 @@ export function canvasGenerationSink(
       // 留在画布上的每一张都提升进作品；没落上的候选不进。
       // 抠图在本机键出透明，作品归档的是队列里的原件。
       if (placed && requestId) {
+        noteGenerationVisible(requestId)
         // 改已有图时只把第一张贴回源图，其余输出没有落在画布上。
         const outputCount = handle.editKind ? 1 : images.length
         for (let index = 0; index < outputCount; index++) {

@@ -25,6 +25,7 @@ export interface TaskFinishedEvent {
   readonly userId: string | null
   readonly model: string
   readonly status: TerminalTaskStatus
+  readonly submittedAt?: number
   readonly completedAt: number
   /** 任务行的提交与开始执行时刻（毫秒），供耗时统计；旧调用方可不给。 */
   readonly submittedAt?: number
@@ -44,6 +45,8 @@ export interface CancelledTaskRecord {
   readonly agentConversationId?: string | null
   readonly agentTurnId?: string | null
   readonly userId: string | null
+  readonly model?: string
+  readonly submittedAt?: number
   readonly meteringMode: 'credits' | 'none'
   readonly upstreamInvocationCount: number
 }

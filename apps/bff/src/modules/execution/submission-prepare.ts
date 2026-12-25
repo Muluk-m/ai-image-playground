@@ -1,8 +1,11 @@
 import type { PersistedSubmitRequest } from '@image-playground/shared'
 import { DEFAULT_IMAGE_MODERATION, shapeQueuePrompt } from '@image-playground/shared'
 import { modelCapabilities } from '../../lib/channels'
-import { archiveInputImages, ObjectStorageError } from '../../lib/imageArchive'
-import { objectStore } from '../../lib/objectStore'
+import {
+  archiveTaskInputs,
+  discardArchivedInputs,
+  ObjectStorageError,
+} from '../../lib/imageArchive'
 import { commandHash } from './submission-idempotency'
 import {
   alignImageTier,
@@ -76,7 +79,7 @@ export async function prepareAlignedQueueTask(
         }
       : baseRequest
     requestPayload = {
-      ...(await archiveInputImages(id, request)),
+      ...(await archiveTaskInputs(id, request, input.userId)),
       ...(input.video ? { video: input.video } : {}),
       ...transformed.facts,
       ...(shaping ? { prompt_shaping: shaping } : {}),
@@ -111,11 +114,4 @@ export async function prepareAlignedQueueTask(
   }
 }
 
-/** 没有任务行引用这个前缀了；删不掉也只是留个孤儿，由 bucket lifecycle 收。 */
-export async function discardArchivedInputs(taskId: string): Promise<void> {
-  try {
-    await objectStore().deletePrefix(`${taskId}/in/`)
-  } catch {
-    // Bucket lifecycle cleanup removes any orphan.
-  }
-}
+export { discardArchivedInputs }

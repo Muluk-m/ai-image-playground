@@ -21,6 +21,9 @@ vi.mock('../../lib/privateOverlay', async (importOriginal) => {
   }
 })
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/posthog', () => ({ trackProductEvent: track }))
+
 import { setSignedIn, subscribeLoginPrompt } from '../../auth/loginPrompt'
 import { UserFacingError } from '../../i18n'
 import { DEFAULT_SETTINGS, getActiveApiProfile, normalizeSettings } from '../../lib/apiProfiles'
@@ -35,6 +38,7 @@ import {
   resumeGeneration,
   startGeneration,
 } from '../../lib/generationJob'
+import { noteGenerationVisible } from '../../lib/generationVisibility'
 import { type AppSettings, DEFAULT_PARAMS } from '../../types'
 import { allCapabilitiesOff } from '../fixtures/capabilities'
 
@@ -120,6 +124,7 @@ function recordingSink() {
 beforeEach(async () => {
   await bootstrapClientCapabilities(false, '')
   setSignedIn(true)
+  track.mockClear()
   overlay.accepted.mockClear()
   overlay.errored.mockClear()
   overlay.settled.mockClear()
@@ -223,6 +228,51 @@ describe('扇出规则只有一份', () => {
 
     expect(opened).toHaveLength(1)
     expect(opened[0]!.params.n).toBe(3)
+  })
+})
+
+describe('产品事件', () => {
+  const start = (settings: AppSettings) =>
+    startGeneration(
+      {
+        settings,
+        profile: getActiveApiProfile(settings),
+        params: { ...DEFAULT_PARAMS, n: 1 },
+        variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
+      },
+      { ...recordingSink().sink, surface: 'canvas' },
+    )
+
+  it('受理与到手各报一次，用同一个任务号关联，且不带提示词', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    stubQueueFlow()
+    start(settings)
+
+    await vi.waitFor(() => expect(track).toHaveBeenCalledTimes(2))
+    expect(track.mock.calls).toEqual([
+      [
+        'generation_submitted',
+        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', model: 'gpt-image-2' }),
+      ],
+      [
+        'generation_delivered',
+        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', resumed: false }),
+      ],
+    ])
+    expect(JSON.stringify(track.mock.calls)).not.toContain('提示词')
+
+    noteGenerationVisible('rid-1')
+    noteGenerationVisible('rid-1')
+    expect(track.mock.calls.filter(([name]) => name === 'generation_visible')).toHaveLength(1)
+  })
+
+  it('没受理就失败只报提交失败', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    start(settings)
+
+    await vi.waitFor(() => expect(track).toHaveBeenCalled())
+    expect(track.mock.calls.map(([name]) => name)).toEqual(['generation_submit_failed'])
   })
 })
 
