@@ -155,3 +155,32 @@ it('drag-selects cards that are scrolled out and not mounted', async () => {
   expect(visible.has('task-20')).toBe(false)
   expect(selected).not.toContain('task-21')
 })
+
+it('leaves the page untouched on a plain press and only marks it while dragging', async () => {
+  await act(async () => root.render(<TaskGrid />))
+  const mutations: MutationRecord[] = []
+  const observer = new MutationObserver((records) => mutations.push(...records))
+  observer.observe(document.body, { attributes: true })
+  const press = () =>
+    host.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 1, clientY: 1 }),
+    )
+  await act(async () => {
+    press()
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  })
+  expect([...mutations, ...observer.takeRecords()]).toHaveLength(0)
+
+  await act(async () => {
+    press()
+    document.dispatchEvent(
+      new MouseEvent('mousemove', { bubbles: true, buttons: 1, clientX: 200, clientY: 200 }),
+    )
+  })
+  expect(document.body.classList.contains('drag-selecting')).toBe(true)
+  await act(async () => {
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+  })
+  expect(document.body.classList.contains('drag-selecting')).toBe(false)
+  observer.disconnect()
+})
