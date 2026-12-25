@@ -12,8 +12,8 @@ export function signalBootReady(): void {
 
 /** Only finite phase names reach the independent startup report, never account or project data. */
 export function signalBootStage(stage: (typeof BOOT_STAGES)[number]): void {
-  if (signaled) return
   starts[stage] ??= performance.now()
+  if (signaled) return
   document.dispatchEvent(new CustomEvent(BOOT_STAGE_EVENT, { detail: stage }))
 }
 

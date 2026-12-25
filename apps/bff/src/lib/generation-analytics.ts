@@ -6,6 +6,7 @@ import type {
 } from '../modules/execution'
 import { analyticsEnabled, captureServerEvent, trackAnalyticsWork } from './analytics'
 import { loadMeteringPort } from './billing-ports'
+import { extractMeta } from './extractImages'
 
 /**
  * 生成任务的产品分析事件（generation_submitted / completed / failed / cancelled）。
@@ -38,7 +39,7 @@ export function captureGenerationSubmitted(context: TaskSubmissionContext): void
       media_type: input.video ? 'video' : mediaType(input.model),
       entry: input.entry,
       is_agent: Boolean(input.agent),
-      in_project: Boolean(input.projectSlot),
+      in_project: context.projectOutputsReserved === true,
       input_image_count: request.input_images?.length ?? 0,
       has_mask: Boolean(request.mask),
       output_count: request.n ?? 1,
@@ -51,16 +52,23 @@ export function captureGenerationSubmitted(context: TaskSubmissionContext): void
 
 function durations(event: TaskFinishedEvent): Record<string, number | undefined> {
   const total = event.submittedAt ? event.completedAt - event.submittedAt : undefined
-  const queue =
+  // started_at is overwritten on every claim, including archive recovery.
+  const beforeLastClaim =
     event.submittedAt && event.startedAt ? event.startedAt - event.submittedAt : undefined
   const run = event.startedAt ? event.completedAt - event.startedAt : undefined
   const valid = (value: number | undefined) =>
     value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
-  return { duration_ms: valid(total), queue_ms: valid(queue), run_ms: valid(run) }
+  return {
+    duration_ms: valid(total),
+    before_last_claim_ms: valid(beforeLastClaim),
+    last_attempt_ms: valid(run),
+  }
 }
 
 function outputCount(event: TaskFinishedEvent): number {
-  return event.media?.filter((link) => link.role === 'output').length ?? 0
+  const linked = event.media?.filter((link) => link.role === 'output').length ?? 0
+  if (linked || !event.provider || !event.resultPayload) return linked
+  return extractMeta(event.provider, event.resultPayload).images.length
 }
 
 /**

@@ -1,6 +1,5 @@
 import { i18next } from '../../../i18n'
-import { reloadQueueImages } from '../../../lib/channels/queueClient'
-import { resumeGeneration, superviseGeneration } from '../../../lib/generationJob'
+import { redeliverGeneration, resumeGeneration } from '../../../lib/generationJob'
 import { storedImageDeliveryStatus } from '../../../lib/taskError'
 import { useStore } from '../../../store'
 import { canvasGenerationSink, resumedCanvasJob } from './canvasGenerationSink'
@@ -37,10 +36,7 @@ export function recoverCanvasTasks(editor: CanvasEditor): void {
       // 参数优先用发起时的快照（随 meta 持久化），跨会话恢复保真；旧占位框无快照则当前参数兜底。
       const params = meta.params ?? snapshotParams()
       if (storedImageDeliveryStatus(meta) === 'retryable') {
-        const requestId = meta.bffRequestId
-        void superviseGeneration(resumedCanvasJob(placeholder, params), sink, () =>
-          reloadQueueImages(requestId),
-        )
+        void redeliverGeneration(resumedCanvasJob(placeholder, params), sink, meta.bffRequestId)
         continue
       }
       void resumeGeneration(

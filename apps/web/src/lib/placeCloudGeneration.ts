@@ -46,7 +46,7 @@ export async function placeCloudGeneration(
       )) ?? fallbackVideoPoster(videoReq?.aspect_ratio))
     : `aip-media:${image.mediaId}`
   await workspace.ready
-  if (!isCurrent()) return
+  if (!isCurrent()) return false
   if (workspace.getSnapshot().loadFailed) throw new Error('project_unavailable')
   const result = await workspace.sink.place(
     [
@@ -70,10 +70,11 @@ export async function placeCloudGeneration(
     ],
     { isCurrent },
   )
-  if (!isCurrent()) return
+  if (!isCurrent()) return false
   if (result !== 'placed') throw new Error('project_not_ready')
   if (!(await workspace.flush())) throw new Error('save_failed')
-  if (!isCurrent()) return
+  if (!isCurrent()) return false
   workspace.sink.focus([artifactId])
   getAppStorePort().getState().setAppMode('canvas')
+  return true
 }

@@ -14,8 +14,8 @@ const terminal = {
   is_agent: 'boolean',
   upstream_invocation_count: 'number',
   duration_ms: 'number',
-  queue_ms: 'number',
-  run_ms: 'number',
+  before_last_claim_ms: 'number',
+  last_attempt_ms: 'number',
 } as const
 const request = { generation_id: 'string', client_request_id: 'string', surface: 'string' } as const
 const work = { task_id: 'string', media_type: 'string' } as const

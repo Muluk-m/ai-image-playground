@@ -275,10 +275,10 @@ export function useExportState({
       const files = await prepareExports(inputs, settings, controller.signal, reportProgress)
       controller.signal.throwIfAborted()
       await downloadImages(files, `${name}.zip`, controller.signal)
-      if (current()) {
+      if (current() && !controller.signal.aborted && abort.current === controller) {
         trackEvent({
           event: 'output_downloaded',
-          properties: { count: files.length, failed_count: 0 },
+          properties: { count: total, failed_count: 0 },
         })
         const downloaded = new Map<string, { media_type: string; output_count: number }>()
         for (const source of inputs) {
@@ -293,6 +293,8 @@ export function useExportState({
       if (!controller.signal.aborted && abort.current === controller) setDone(files.length)
     } catch (err) {
       if (!controller.signal.aborted && abort.current === controller) {
+        if (current())
+          trackEvent({ event: 'output_downloaded', properties: { count: 0, failed_count: total } })
         setError(
           err instanceof CanvasLimitError
             ? { key: 'export.limit', width: err.width, height: err.height }

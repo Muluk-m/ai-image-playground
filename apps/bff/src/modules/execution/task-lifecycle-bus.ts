@@ -1,5 +1,5 @@
 import type { DbHandle } from '@image-playground/db'
-import type { AgentToolErrorCode, TaskErrorType } from '@image-playground/shared'
+import type { AgentToolErrorCode, QueueProvider, TaskErrorType } from '@image-playground/shared'
 
 export type ExecutionTransaction = Parameters<Parameters<DbHandle['db']['transaction']>[0]>[0]
 
@@ -24,6 +24,7 @@ export interface TaskFinishedEvent {
   readonly agentTurnId?: string | null
   readonly userId: string | null
   readonly model: string
+  readonly provider?: QueueProvider
   readonly status: TerminalTaskStatus
   readonly completedAt: number
   /** 任务行的提交与开始执行时刻（毫秒），供耗时统计；旧调用方可不给。 */

@@ -101,7 +101,12 @@ export type InboxSendResult =
   /** 当场开了一轮，把它的事件流交给发送方。 */
   | { readonly kind: 'started'; readonly turn: RunningTurn }
   /** 排着（或已经被取走、被撤回）：`entry` 是它此刻的状态，`runningTurnId` 是正在跑的那一轮。 */
-  | { readonly kind: 'queued'; readonly entry: InboxEntry; readonly runningTurnId?: string }
+  | {
+      readonly kind: 'queued'
+      readonly entry: InboxEntry
+      readonly runningTurnId?: string
+      readonly duplicate?: true
+    }
   /** 轮到它却开不了轮（余额不足等）：它已经撤出队列，原因原样交回，草稿留在输入框。 */
   | { readonly kind: 'not_started'; readonly failure: TurnNotStarted }
   /** 短确认语直接提交了待确认卡，没有入箱、也没有开对话轮。 */
@@ -198,7 +203,12 @@ export async function sendToConversationInbox(
   const local = runningTurn(conversationId)
   // 网络重发的同一条：交回它此刻的状态，不排第二次、不开第二轮，也不再通知一遍。
   if (enqueued.kind === 'duplicate')
-    return { kind: 'queued', entry, ...(local ? { runningTurnId: local.turnId } : {}) }
+    return {
+      kind: 'queued',
+      entry,
+      duplicate: true,
+      ...(local ? { runningTurnId: local.turnId } : {}),
+    }
   if (local) {
     notifyQueued(conversationId, entry.view)
     return { kind: 'queued', entry, runningTurnId: local.turnId }

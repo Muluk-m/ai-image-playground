@@ -80,8 +80,8 @@ it('reports completion with durations, outputs and the charged credits', async (
       media_type: 'image',
       is_agent: false,
       duration_ms: 9000,
-      queue_ms: 3000,
-      run_ms: 6000,
+      before_last_claim_ms: 3000,
+      last_attempt_ms: 6000,
       output_count: 2,
       credits_charged: 42,
       environment: 'test',
@@ -89,6 +89,25 @@ it('reports completion with durations, outputs and the charged credits', async (
   })
 })
 
+it('counts unlinked outputs and distinguishes the last claim from total retry time', async () => {
+  const batches = enable()
+  generation.captureGenerationFinished({
+    ...finished,
+    status: 'completed',
+    provider: 'openai-compat',
+    media: undefined,
+    resultPayload: { data: [{ object: 'one' }, { object: 'two' }] },
+    upstreamInvocationCount: 3,
+    startedAt: 9_500,
+  })
+  await analytics.shutdownAnalytics()
+  expect(batches.flat()[0]?.properties).toMatchObject({
+    output_count: 2,
+    duration_ms: 9000,
+    before_last_claim_ms: 8500,
+    last_attempt_ms: 500,
+  })
+})
 it('reports failures with the error type and skips chat tasks and anonymous users', async () => {
   const batches = enable()
   generation.captureGenerationFinished({

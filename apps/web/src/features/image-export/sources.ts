@@ -61,6 +61,7 @@ function stamp(time: number) {
 export function canvasExportSources(doc: CanvasDoc, ids?: Iterable<string>): ExportSource[] {
   return exportableElements(doc, ids).map((element) => ({
     id: element.id,
+    taskId: element.video?.taskId ?? element.meta?.bffRequestId,
     name: safeFileName(canvasImageName(element)),
     media: element.video ? 'video' : 'image',
     load: async (signal) => {
@@ -82,8 +83,13 @@ export function assetExportSource(
   item: AssetItem,
   loadReference: StoredReferenceLoader,
 ): ExportSource {
+  const artifact =
+    item.open.kind === 'result'
+      ? item.open.message.artifacts?.find((one) => one.artifactId === item.id)
+      : undefined
   return {
     id: item.id,
+    taskId: artifact?.taskId,
     name: safeFileName(item.title),
     media: item.media,
     load: async (signal) => {
@@ -96,7 +102,6 @@ export function assetExportSource(
         if (!source) throw new Error('Original image unavailable')
         return originalBlob(source, signal)
       }
-      const artifact = item.open.message.artifacts?.find((one) => one.artifactId === item.id)
       if (artifact) {
         if (artifact.media === 'video') {
           const response = await authenticatedBffFetch(

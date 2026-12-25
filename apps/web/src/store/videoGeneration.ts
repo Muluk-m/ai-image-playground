@@ -93,6 +93,7 @@ async function runSupervisedVideoJob(args: {
   const { taskId, createdAt, stored, submit, acknowledge } = args
   const sameAccount = args.sameAccount ?? accountScope()
   activeVideoTaskIds.add(taskId)
+  let acceptedTask: string | undefined
   try {
     await superviseGeneration<string, { requestId: string; outputs: ResultImageMeta[] }>(
       taskId,
@@ -122,6 +123,7 @@ async function runSupervisedVideoJob(args: {
               })
               .catch(() => {})
           }
+          return true
         },
         failed(id, failure) {
           if (!sameAccount()) return
@@ -141,6 +143,7 @@ async function runSupervisedVideoJob(args: {
           await stored
           if (!sameAccount()) throw new ScopeChangedError()
           const requestId = await submit()
+          acceptedTask = requestId
           if (!sameAccount()) throw new ScopeChangedError()
           const outputs = await awaitQueueOutputs(requestId, (phase) => {
             if (sameAccount()) transitionVideoTask(taskId, reportEvent(phase))
@@ -150,6 +153,7 @@ async function runSupervisedVideoJob(args: {
           acknowledge?.()
         }
       },
+      () => acceptedTask,
     )
   } finally {
     activeVideoTaskIds.delete(taskId)

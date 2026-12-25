@@ -487,6 +487,7 @@ function Picture({
         const result = canvasMainResult(canvas.doc, nodeId)
         if (result?.source.type === 'queue' && result.display?.fileId === fileId)
           return result.source.taskId
+        if (!result || result.display?.fileId !== fileId) return upload.meta?.bffRequestId
       }}
       source={record}
       identity={upload.meta?.contentIdentity ?? fileId}

@@ -121,6 +121,8 @@ export interface SubmissionInputTransformResult {
 }
 
 export interface TaskSubmissionContext {
+  /** Set by the archive plugin only when the transaction reserved project outputs. */
+  projectOutputsReserved?: boolean
   readonly input: CreateQueueTaskInput
   readonly taskId: string
   readonly submittedAt: number
