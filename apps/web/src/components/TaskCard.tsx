@@ -6,7 +6,7 @@ import { useImagePreview } from '../hooks/useImagePreview'
 import { useTranslation } from '../i18n'
 import { modelLabel } from '../lib/channels/publicChannels'
 import { activityFromRecord, showsGenerationTimer } from '../lib/generationActivity'
-import { observeGenerationResult } from '../lib/generationAnalytics'
+import { generationResultRef } from '../lib/generationAnalytics'
 import {
   awaitingQueuePhase,
   estimatedProgressPercent,
@@ -388,11 +388,8 @@ export default function TaskCard({
             {task.status === 'done' && videoTask && videoUrl && (
               <>
                 <video
-                  ref={videoRef}
+                  ref={generationResultRef(task.bffRequestId, 'history', videoRef)}
                   src={videoUrl}
-                  onLoadedData={(event) =>
-                    observeGenerationResult(task.bffRequestId, event.currentTarget, 'history')
-                  }
                   muted
                   playsInline
                   loop
@@ -424,9 +421,7 @@ export default function TaskCard({
               <>
                 <img
                   src={playingGif ?? thumbSrc}
-                  onLoad={(event) =>
-                    observeGenerationResult(task.bffRequestId, event.currentTarget, 'history')
-                  }
+                  ref={generationResultRef<HTMLImageElement>(task.bffRequestId, 'history')}
                   data-image-id={task.outputImages[0]}
                   className="saveable-image animate-media-reveal w-full h-full object-cover"
                   loading="lazy"

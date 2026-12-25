@@ -35,7 +35,7 @@ interface QueuedEvent {
 
 export type ServerAnalyticsEvent = AnalyticsEvent<'server'> & {
   readonly distinctId: string | null | undefined
-  readonly set?: { is_paying: boolean; last_paid_at: string }
+  readonly set?: { is_paying: boolean }
   readonly setOnce?: { signup_method: string; signed_up_at: string } | { first_paid_at: string }
   /** 事件实际发生的时刻（毫秒）；缺省为现在。 */
   readonly timestamp?: number
@@ -133,8 +133,7 @@ export function captureServerEvent(input: ServerAnalyticsEvent): void {
       // 请求来自我们的服务器，按它的 IP 解析地区只会把所有人都算到机房所在地。
       $geoip_disable: true,
     }
-    if (input.set)
-      properties.$set = { is_paying: input.set.is_paying, last_paid_at: input.set.last_paid_at }
+    if (input.set) properties.$set = { is_paying: input.set.is_paying }
     if (input.setOnce)
       properties.$set_once =
         'first_paid_at' in input.setOnce

@@ -76,10 +76,8 @@ it('reports the payment funnel only when the order really advanced, without paym
   ])
   const paid = events[2]!
   expect(paid.properties.amount_cents).toBe(2900)
-  expect(paid.properties.$set).toEqual({
-    is_paying: true,
-    last_paid_at: new Date(1_700_000_200_000).toISOString(),
-  })
+  expect(paid.properties.$set).toEqual({ is_paying: true })
+  expect(paid.timestamp).toBe(new Date(1_700_000_200_000).toISOString())
   expect(JSON.stringify(events)).not.toContain('pay.example')
   expect(JSON.stringify(events)).not.toContain('acct')
 })

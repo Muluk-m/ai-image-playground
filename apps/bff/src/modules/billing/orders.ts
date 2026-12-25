@@ -18,6 +18,7 @@ import { grantSubscriptionInTransaction } from './commerce'
 import { rechargeAmountsYuan, rechargeCreditsPerYuan } from './config'
 import { unmeteredEntitlement } from './entitlement'
 import { adjustRechargeCreditsInTransaction } from './ledger'
+import { captureOrderPaid } from './order-analytics'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const shortCode = () =>
@@ -452,14 +453,16 @@ export async function confirmOrder(
     if (!completed) throw new Error('order_missing')
     return { row: completed, changed: true }
   })
+  const order = presentOrder(row)
   if (changed) {
+    captureOrderPaid(order)
     await notifyUserEvent(db, row.user_id, {
       type: 'billing_changed',
       reason: 'order_completed',
       orderId: row.id,
     })
   }
-  return presentOrder(row)
+  return order
 }
 
 export async function userOrderAction(

@@ -1,6 +1,6 @@
 import { type ImgHTMLAttributes, useEffect, useRef, useState } from 'react'
 import { mediaIdentity, resolveMediaSource } from '../../../lib/cloudMedia'
-import { observeGenerationResult } from '../../../lib/generationAnalytics'
+import { generationResultRef } from '../../../lib/generationAnalytics'
 
 export type NodeMediaState =
   | { status: 'ready'; url: string }
@@ -109,9 +109,7 @@ export function NodePicture({
       <img
         src={url}
         key={identity}
-        onLoad={(event) =>
-          observeGenerationResult(displayedTask?.(), event.currentTarget, 'node_canvas')
-        }
+        ref={generationResultRef<HTMLImageElement>(displayedTask?.(), 'node_canvas')}
         alt=""
         draggable={false}
         className="studio-node-media"

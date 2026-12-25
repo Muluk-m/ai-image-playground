@@ -64,7 +64,8 @@ export function captureOrderPaid(order: PurchaseOrder): void {
         ...orderProperties(order),
         subscription_action: order.subscription_action ?? null,
       },
-      set: { is_paying: true, last_paid_at: new Date(paidAt).toISOString() },
+      // Multiple workers may send payments out of order. Use max(order_paid.timestamp) for recency.
+      set: { is_paying: true },
       setOnce: { first_paid_at: new Date(paidAt).toISOString() },
     })
   })

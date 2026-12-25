@@ -130,23 +130,47 @@ export function recordGenerationDelivery(taskId: string | undefined, failed = fa
   })
 }
 
-/** A loaded image below the fold or in a background tab is not yet visible. */
-export function observeGenerationResult(
+/** React detaches the media ref on replacement, virtualization or modal close. */
+export function generationResultRef<T extends HTMLImageElement | HTMLVideoElement>(
   taskId: string | undefined,
-  element: HTMLElement,
   surface: 'history' | 'detail' | 'library' | 'node_canvas',
+  ref?: { current: T | null },
 ) {
-  if (!taskId || typeof IntersectionObserver === 'undefined') return
+  if (!taskId || typeof IntersectionObserver === 'undefined') return ref
   const delivery = deliveries.get(taskId)
-  if (!delivery?.intent.current() || delivery.visible) return
+  if (!delivery?.intent.current() || delivery.visible) return ref
+  return (element: T | null) => {
+    if (ref) ref.current = element
+    if (!element) return
+    const cleanup = observeGenerationResult(taskId, element, surface, delivery)
+    return () => {
+      cleanup()
+      if (ref) ref.current = null
+    }
+  }
+}
+
+function observeGenerationResult(taskId: string, element: HTMLImageElement | HTMLVideoElement, surface: string, delivery: Delivery) {
+  let intersecting = false
+  let active = true
+  const video = element instanceof HTMLVideoElement
+  const readyEvent = video ? 'loadeddata' : 'load'
   const visible = () => {
     if (
+      !active || !intersecting ||
       document.visibilityState !== 'visible' ||
       !element.isConnected ||
       delivery.visible ||
       deliveries.get(taskId) !== delivery
     )
       return
+    if (video) {
+      if (element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        // Request a frame only for a newly submitted, on-screen video. Never autoplay.
+        if (element.preload !== 'auto') element.preload = 'auto'
+        return
+      }
+    } else if (!element.complete || !element.naturalWidth) return
     delivery.visible = true
     if (delivery.observers) for (const cleanup of delivery.observers.values()) cleanup()
     delivery.observers = undefined
@@ -170,9 +194,10 @@ export function observeGenerationResult(
   }
   const observer = new IntersectionObserver(
     (entries) => {
-      if (delivery.visible || deliveries.get(taskId) !== delivery) return
+      if (!active || delivery.visible || deliveries.get(taskId) !== delivery) return
       const last = entries[entries.length - 1]
-      if (last?.isIntersecting && last.intersectionRatio > 0) {
+      intersecting = !!last?.isIntersecting && last.intersectionRatio > 0
+      if (intersecting) {
         document.addEventListener('visibilitychange', visible)
         visible()
       } else document.removeEventListener('visibilitychange', visible)
@@ -181,9 +206,16 @@ export function observeGenerationResult(
   )
   const observers = (delivery.observers ??= new Map<HTMLElement, () => void>())
   observers.get(element)?.()
-  observers.set(element, () => {
+  const cleanup = () => {
+    if (!active) return
+    active = false
     observer.disconnect()
+    element.removeEventListener(readyEvent, visible)
     document.removeEventListener('visibilitychange', visible)
-  })
+    observers.delete(element)
+  }
+  observers.set(element, cleanup)
+  element.addEventListener(readyEvent, visible)
   observer.observe(element)
+  return cleanup
 }

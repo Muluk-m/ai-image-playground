@@ -5,7 +5,7 @@ import {
   generationIntent,
   generationRequest,
   mediaFetchStarted,
-  observeGenerationResult,
+  generationResultRef,
   recordGenerationDelivery,
 } from '../../lib/generationAnalytics'
 import { trackEvent } from '../../lib/posthog'
@@ -50,7 +50,10 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   finish?.(2)
   const img = document.createElement('img')
   document.body.append(img)
-  observeGenerationResult('task', img, 'history')
+  Object.defineProperty(img, 'naturalWidth', { value: 100 })
+  const attach = generationResultRef<HTMLImageElement>('task', 'history')
+  if (typeof attach !== 'function') throw new Error('missing history ref')
+  attach(img)
   intersect([{ isIntersecting: true, intersectionRatio: 1 }])
   expect(vi.mocked(trackEvent).mock.calls.map(([item]) => item.event)).toEqual([
     'composer_submitted',
@@ -73,7 +76,7 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   visibility.mockReturnValue('visible')
   now = 180
   document.dispatchEvent(new Event('visibilitychange'))
-  observeGenerationResult('task', img, 'detail')
+  expect(generationResultRef('task', 'detail')).toBeUndefined()
   now = 200
   recordGenerationDelivery('task')
   recordGenerationDelivery('task')
@@ -107,6 +110,41 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   ])
 })
 
+it('loads an on-screen first frame without playback and disconnects detached media', () => {
+  const disconnect = vi.fn()
+  let intersect: (entries: {isIntersecting:boolean; intersectionRatio:number}[])=>void = () => {throw new Error('missing observer')}
+  vi.stubGlobal('IntersectionObserver',class {
+    constructor(callback: typeof intersect){intersect = callback}
+    observe() {}
+    disconnect = disconnect
+  })
+  vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
+  const intent = generationIntent('video','model',1,1,0,false)
+  generationRequest(intent,'video-request')?.('video-task')
+  recordGenerationDelivery('video-task')
+  const video = document.createElement('video')
+  video.preload='metadata'
+  document.body.append(video)
+  const attach = generationResultRef<HTMLVideoElement>('video-task','library')
+  if(typeof attach !== 'function') throw new Error('missing video ref')
+  const detach = attach(video)
+  const entry = [{isIntersecting:true,intersectionRatio:1}]
+  expect(video.preload).toBe('metadata')
+  intersect(entry)
+  expect(video.preload).toBe('auto')
+  detach?.()
+  expect(disconnect).toHaveBeenCalledTimes(1)
+  vi.mocked(trackEvent).mockClear()
+  Object.defineProperty(video,'readyState',{value:2})
+  video.dispatchEvent(new Event('loadeddata'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  intersect(entry)
+  expect(trackEvent).not.toHaveBeenCalled()
+  attach(video)
+  intersect(entry)
+  expect(video.paused).toBe(true)
+  expect(trackEvent).toHaveBeenCalledWith({event:'generation_result_visible', properties:expect.objectContaining({task_id:'video-task'})})
+})
 it('distinguishes exhausted downloads from submission failures and drops work after an account switch', () => {
   setClientStorageScope('old')
   const intent = generationIntent('workbench', 'model', 1, 1, 0, false)
