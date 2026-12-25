@@ -107,9 +107,8 @@ export function useDragSelection(
     }
 
     const endSelection = (clearEmptySurfaceClick = false, suppressClick = false) => {
-      if (isDragging.current) {
-        document.body.classList.remove('select-none')
-        document.body.classList.remove('drag-selecting')
+      if (isDragging.current && hasDragged.current) {
+        document.body.classList.remove('select-none', 'drag-selecting')
       }
       if (
         isDragging.current &&
@@ -151,14 +150,6 @@ export function useDragSelection(
       hasDragged.current = false
       dragStart.current = point
       lastClientPoint.current = { x: e.clientX, y: e.clientY }
-      document.body.classList.add('select-none')
-      document.body.classList.add('drag-selecting')
-      setSelectionBox({
-        startPageX: point.pageX,
-        startPageY: point.pageY,
-        currentPageX: point.pageX,
-        currentPageY: point.pageY,
-      })
       e.preventDefault()
     }
 
@@ -169,7 +160,11 @@ export function useDragSelection(
       lastClientPoint.current = { x: e.clientX, y: e.clientY }
       const distance = Math.hypot(point.pageX - start.pageX, point.pageY - start.pageY)
       if (distance < DRAG_THRESHOLD && !hasDragged.current) return
-      hasDragged.current = true
+      if (!hasDragged.current) {
+        // 真拖起来才动 body 和选框：放在按下时做，每次普通点击都要整页重算样式并重渲染作品列表。
+        hasDragged.current = true
+        document.body.classList.add('select-none', 'drag-selecting')
+      }
       setSelectionBox({
         startPageX: start.pageX,
         startPageY: start.pageY,
