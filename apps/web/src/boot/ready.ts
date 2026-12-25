@@ -21,6 +21,6 @@ export function signalBootStage(stage: (typeof BOOT_STAGES)[number]): void {
 export function takeBootTimings(): Record<string, number> | null {
   if (signaled) return null
   return Object.fromEntries(
-    [...stageStartedAt].map(([stage, at]) => [`${stage.replaceAll('-', '_')}_ms`, at]),
+    [...stageStartedAt].map(([stage, at]) => [`${stage.replace(/-/g, '_')}_ms`, at]),
   )
 }
