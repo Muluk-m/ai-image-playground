@@ -41,6 +41,7 @@ import {
   isPlatformGeneration,
   promptFromGeneration,
 } from '../lib/platformGenerations'
+import { trackProductEvent } from '../lib/posthog'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
 import {
@@ -332,6 +333,7 @@ async function retryLocalTask(task: TaskRecord) {
  * 不给回执用户看到的就是「点了没反应」。
  */
 export async function reuseConfig(task: TaskRecord) {
+  trackProductEvent('output_reused', { action: 'reuse_config' })
   if (task.remoteOnly) {
     const current = accountScope()
     try {
@@ -445,6 +447,7 @@ export function editImageInComposer(image: InputImage): boolean {
     return false
   }
   setMaskEditorImageId(image.id)
+  trackProductEvent('output_reused', { action: 'edit' })
   return true
 }
 
@@ -540,6 +543,7 @@ export async function addCompletedCanvasTask(args: {
  * 不覆盖已经被移动过的那张，也不会和同步送达的产物撞成两个。
  */
 export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
+  trackProductEvent('output_reused', { action: 'canvas' })
   if (task.remoteOnly) return placeRemoteOutputOnCanvas(task, imageId)
   if (isVideoTask(task)) return placeLocalVideoOnCanvas(task)
   const { queueCanvasImages, setAppMode, showToast } = useStore.getState()
