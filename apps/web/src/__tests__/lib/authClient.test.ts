@@ -102,6 +102,32 @@ describe('auth client', () => {
     expect(takeStartupUser()).toBeNull()
   })
 
+  it('asks again when another tab switches accounts while the startup lookup is in flight', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    })
+    const other = { ...USER, id: 'someone-else' }
+    let answer: (response: Response) => void = () => {}
+    const first = new Promise<Response>((resolve) => {
+      answer = resolve
+    })
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce(Response.json({ user: other }))
+    vi.stubGlobal('fetch', fetchMock)
+    rememberStorageUser(USER.id)
+    preloadCurrentUser()
+    const taken = takeStartupUser()
+    rememberStorageUser(other.id)
+    answer(Response.json({ user: USER }))
+    await expect(taken).resolves.toEqual(other)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('logs in with JSON and an included credential cookie', async () => {
     const fetchSpy = vi.fn(async (_input: string, _init?: RequestInit) =>
       Response.json({ user: USER }),

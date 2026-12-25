@@ -153,7 +153,12 @@ export function takeStartupUser(): Promise<AuthUserView> | null {
   const taken = startupUser
   startupUser = null
   if (!taken || Date.now() - taken.at > STARTUP_USER_MAX_AGE_MS) return null
-  return taken.mark === rememberedUserMark() ? taken.user : null
+  const unchanged = () => taken.mark === rememberedUserMark()
+  if (!unchanged()) return null
+  // 取走时请求可能还在路上：答案回来再核对一次。
+  return taken.user.then((user) =>
+    unchanged() ? user : getCurrentUser(AbortSignal.timeout(15_000)),
+  )
 }
 
 export async function loginUser(username: string, password: string): Promise<AuthUserView> {
