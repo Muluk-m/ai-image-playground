@@ -41,6 +41,7 @@ import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
 import { traceIdOf } from '../traceContext'
+import { subscribeUserEvent, subscribeUserEventReconnect } from '../userEvents'
 import type { BuiltinEdgeProfile, ProviderKind, PublicChannel } from './types'
 
 /**
@@ -714,8 +715,9 @@ function isDocumentHidden(): boolean {
  * 轮询的「叫醒」：页面回到前台、网络恢复时，立刻结束当前等待，并中止卡了一阵的在途请求，
  * 马上重新问一次——后台标签页的定时器会被节流，睡眠中的连接也常在这时已经断了。
  * 请求在后台发起或中途切入后台时一并记下，避免后台节流/挂起造成的超时误报为故障。
+ * 服务端推来这条任务的终态（或事件流断线重连，可能漏推）时同样叫醒；推不到就按退避轮询。
  */
-function createPollWake() {
+function createPollWake(requestId: string) {
   let wakeSleep: (() => void) | undefined
   let inflight:
     | { controller: AbortController; startedAt: number; backgrounded: boolean }
@@ -736,6 +738,10 @@ function createPollWake() {
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   if (typeof window !== 'undefined') window.addEventListener('online', wake)
+  const unsubscribeSettled = subscribeUserEvent('task_settled', (event) => {
+    if (event.taskId === requestId) wake()
+  })
+  const unsubscribeReconnect = subscribeUserEventReconnect(wake)
   return {
     sleep(ms: number): Promise<void> {
       if (pending) {
@@ -763,6 +769,8 @@ function createPollWake() {
       inflight = undefined
     },
     dispose(): void {
+      unsubscribeSettled()
+      unsubscribeReconnect()
       if (typeof document !== 'undefined')
         document.removeEventListener('visibilitychange', onVisibility)
       if (typeof window !== 'undefined') window.removeEventListener('online', wake)
@@ -909,7 +917,7 @@ async function poll(
   let lastProbeAt = 0
   let reconnectingShown = false
   let lastPollDiagnostics: ReturnType<PollRequest['diagnostics']> | undefined
-  const wake = createPollWake()
+  const wake = createPollWake(requestId)
   try {
     for (let attempt = 0; Date.now() < deadline; attempt++) {
       const backoff = POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]!

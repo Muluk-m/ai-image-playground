@@ -13,15 +13,21 @@ export const BILLING_CHANGE_REASONS = [
 
 export type BillingChangeReason = (typeof BILLING_CHANGE_REASONS)[number]
 
-export type UserEvent = {
-  readonly type: 'billing_changed'
-  readonly reason: BillingChangeReason
-  readonly orderId?: string
-}
+export type UserEvent =
+  | {
+      readonly type: 'billing_changed'
+      readonly reason: BillingChangeReason
+      readonly orderId?: string
+    }
+  /** 生成任务到了终态（完成、失败或取消）。不带结局：前端收到后照常问一次状态接口。 */
+  | { readonly type: 'task_settled'; readonly taskId: string }
 
 export type UserEventType = UserEvent['type']
 
-export const USER_EVENT_TYPES: readonly UserEventType[] = ['billing_changed'] as const
+export const USER_EVENT_TYPES: readonly UserEventType[] = [
+  'billing_changed',
+  'task_settled',
+] as const
 
 const BILLING_REASON_SET = new Set<string>(BILLING_CHANGE_REASONS)
 
@@ -45,6 +51,10 @@ export function parseUserEvent(raw: unknown): UserEvent | null {
       reason: record.reason as BillingChangeReason,
       ...(orderId ? { orderId } : {}),
     }
+  }
+  if (record.type === 'task_settled') {
+    if (typeof record.taskId !== 'string' || !record.taskId) return null
+    return { type: 'task_settled', taskId: record.taskId }
   }
   return null
 }
