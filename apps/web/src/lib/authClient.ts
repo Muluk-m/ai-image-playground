@@ -133,6 +133,22 @@ export async function getCurrentUser(signal?: AbortSignal): Promise<AuthUserView
   return result.user
 }
 
+let startupUser: Promise<AuthUserView> | null = null
+
+/** 启动时与能力清单并行认人，少等一个往返；结果由 AuthGate 的第一次读取取走。 */
+export function preloadCurrentUser(): void {
+  startupUser = getCurrentUser(AbortSignal.timeout(15_000))
+  // 没人取走（这个部署没开登录）也不能变成未处理的异常。
+  startupUser.catch(() => {})
+}
+
+/** 只给一次：重试和会话轮换之后都要重新问。 */
+export function takeStartupUser(): Promise<AuthUserView> | null {
+  const taken = startupUser
+  startupUser = null
+  return taken
+}
+
 export async function loginUser(username: string, password: string): Promise<AuthUserView> {
   const result = await authJson<{ user: AuthUserView }>('/api/auth/login', {
     method: 'POST',
