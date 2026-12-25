@@ -29,6 +29,10 @@ import { Button } from './ui/button'
 import { Icon } from './ui/icon'
 import { Hint } from './ui/tooltip'
 
+/** 人工回复不需要秒级到达：前台每 5 分钟问一次，切回页面时补问，但一分钟内不重复。 */
+const FEEDBACK_POLL_MS = 5 * 60_000
+const FEEDBACK_MIN_GAP_MS = 60_000
+
 export default function Header() {
   const { t } = useTranslation('shell')
   useWorkspaceViewport()
@@ -57,8 +61,10 @@ export default function Header() {
     if (feedbackOpen) return
 
     let request: AbortController | undefined
+    let lastAskedAt = 0
     const refresh = () => {
-      if (document.hidden || request) return
+      if (document.hidden || request || Date.now() - lastAskedAt < FEEDBACK_MIN_GAP_MS) return
+      lastAskedAt = Date.now()
       const controller = new AbortController()
       request = controller
       void fetchFeedbackSummary(controller.signal)
@@ -71,7 +77,7 @@ export default function Header() {
         })
     }
     refresh()
-    const timer = window.setInterval(refresh, 60_000)
+    const timer = window.setInterval(refresh, FEEDBACK_POLL_MS)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       request?.abort()
