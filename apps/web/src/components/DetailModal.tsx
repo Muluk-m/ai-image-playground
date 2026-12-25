@@ -16,7 +16,7 @@ import {
   getClipboardFailureMessage,
 } from '../lib/clipboard'
 import { activityFromRecord, showsGenerationTimer } from '../lib/generationActivity'
-import { observeGenerationResult } from '../lib/generationAnalytics'
+import { generationResultRef } from '../lib/generationAnalytics'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'
@@ -435,7 +435,7 @@ export default function DetailModal() {
               <>
                 <img
                   key={currentOutputImageId}
-                  ref={mainImageRef}
+                  ref={generationResultRef(task.bffRequestId, 'detail', mainImageRef)}
                   src={outputDisplaySrc}
                   data-image-id={currentOutputImageId}
                   decoding="async"
@@ -444,7 +444,6 @@ export default function DetailModal() {
                     const panel = imagePanelRef.current
                     const image = mainImageRef.current
                     if (!panel || !image) return
-                    observeGenerationResult(task.bffRequestId, image, 'detail')
 
                     if (
                       currentOutputImageId &&

@@ -18,6 +18,7 @@ import { grantSubscriptionInTransaction } from './commerce'
 import { rechargeAmountsYuan, rechargeCreditsPerYuan } from './config'
 import { unmeteredEntitlement } from './entitlement'
 import { adjustRechargeCreditsInTransaction } from './ledger'
+import { captureOrderPaid } from './order-analytics'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const shortCode = () =>
@@ -459,7 +460,9 @@ export async function confirmOrder(
       orderId: row.id,
     })
   }
-  return presentOrder(row)
+  const order = await presentOrder(row)
+  if (changed) captureOrderPaid(order)
+  return order
 }
 
 export async function userOrderAction(

@@ -2,11 +2,7 @@ import { Elysia, t } from 'elysia'
 import { capabilityUnavailable, isCapabilityEnabled } from '../../lib/capabilities'
 import { requireInternalService, requireUser } from '../../lib/user-auth'
 import { adminOperator, validateAdminOperator } from './admin-operator'
-import {
-  captureOrderCreated,
-  captureOrderPaid,
-  captureOrderPaymentClaimed,
-} from './order-analytics'
+import { captureOrderCreated, captureOrderPaymentClaimed } from './order-analytics'
 import {
   adminOrder,
   confirmOrder,
@@ -115,11 +111,7 @@ export const orderRoutes = new Elysia()
       )
       .post(
         '/:id/confirm',
-        async ({ params, body, operatorId }) => {
-          const order = await confirmOrder(params.id, body, operatorId)
-          captureOrderPaid(order)
-          return order
-        },
+        ({ params, body, operatorId }) => confirmOrder(params.id, body, operatorId),
         {
           body: t.Object({
             channel: t.UnionEnum(['wechat', 'alipay']),

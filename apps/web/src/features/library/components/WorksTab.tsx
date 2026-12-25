@@ -29,7 +29,7 @@ import { useNearEnd } from '../../../hooks/useNearEnd'
 import { useWindowVirtualizer } from '../../../hooks/useWindowVirtualizer'
 import { useTranslation } from '../../../i18n'
 import { getGenerationRetention, isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
-import { observeGenerationResult } from '../../../lib/generationAnalytics'
+import { generationResultRef } from '../../../lib/generationAnalytics'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
@@ -426,7 +426,7 @@ function WorkTileImage({
     <>
       {!loaded && <WorkTileSkeleton />}
       <img
-        ref={imageRef}
+        ref={generationResultRef(taskId, 'library', imageRef)}
         src={url}
         data-image-id={imageId}
         className={cn('saveable-image size-full object-cover', !loaded && 'opacity-0')}
@@ -434,10 +434,7 @@ function WorkTileImage({
         decoding="async"
         draggable={false}
         alt=""
-        onLoad={(event) => {
-          setLoaded(true)
-          observeGenerationResult(taskId, event.currentTarget, 'library')
-        }}
+        onLoad={() => setLoaded(true)}
         onError={() => setLoaded(true)}
       />
     </>
@@ -490,11 +487,8 @@ const WorkTile = memo(function WorkTile({
     >
       {videoTask && videoUrl ? (
         <video
-          ref={videoRef}
+          ref={generationResultRef(task.bffRequestId, 'library', videoRef)}
           src={videoUrl}
-          onLoadedData={(event) =>
-            observeGenerationResult(task.bffRequestId, event.currentTarget, 'library')
-          }
           muted
           playsInline
           loop
