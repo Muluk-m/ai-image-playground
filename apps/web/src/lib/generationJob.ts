@@ -12,10 +12,11 @@ import { clientProfileToApiProfile, getActiveApiProfile } from './apiProfiles'
 import { showAppToast } from './appStorePort'
 import { getModelCapabilities } from './channels/profileSelectors'
 import { getPublicChannels } from './channels/publicChannels'
+import { reloadQueueImages } from './channels/queueClient'
 import type { ClientProfile } from './channels/types'
 import { isClientCapabilityEnabled } from './clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
-import { awaitGenerationVisible } from './generationVisibility'
+import { awaitGenerationVisible, settleGenerationVisible } from './generationVisibility'
 import type { CallApiResult } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
 import { trackProductEvent } from './posthog'
@@ -420,6 +421,18 @@ function runUnit<H>(
   return { send, acknowledged, acknowledge }
 }
 
+/** 图已经在服务端，只是上次没取回来：重取一遍再交付，不重新生成。 */
+export function redeliverGeneration<H>(
+  handle: H,
+  report: GenerationReport<H>,
+  requestId: string,
+): Promise<void> {
+  return superviseGeneration(handle, report, () => reloadQueueImages(requestId), {
+    surface: report.surface ?? 'workbench',
+    taskId: requestId,
+  })
+}
+
 /** 一趟生成的埋点上下文，受理后补上任务号。不给就不报（视频那条路由服务端的终态事件覆盖）。 */
 export interface GenerationJourney {
   surface: ProductSurface
@@ -431,6 +444,7 @@ export interface GenerationJourney {
 
 function trackOutcome(journey: GenerationJourney, failure?: GenerationFailure): void {
   const { taskId, acceptedAt, startedAt, surface } = journey
+  if (taskId) settleGenerationVisible(taskId)
   if (failure?.cancelled) return
   if (!taskId) {
     if (failure && startedAt !== undefined)
@@ -474,6 +488,7 @@ export async function superviseGeneration<H, R>(
     received = true
     const landed = await report.delivered(handle, result)
     if (journey && landed !== false) trackOutcome(journey)
+    else if (journey?.taskId) settleGenerationVisible(journey.taskId)
   } catch (err) {
     const failure = generationFailure(err)
     if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus

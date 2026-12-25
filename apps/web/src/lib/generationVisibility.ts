@@ -1,6 +1,8 @@
 import { trackProductEvent } from './posthog'
 
 const MAX_WAITING = 50
+/** 交付后留给缩略图加载和绘制的时间。 */
+const PAINT_WINDOW_MS = 5_000
 const waiting = new Map<string, number>()
 
 /** 工作台受理后登记：等这条任务的第一张产物画出来。只记本次打开里发起的，刷新后起点已丢。 */
@@ -10,6 +12,14 @@ export function awaitGenerationVisible(taskId: string, startedAt: number): void 
     const oldest = waiting.keys().next()
     if (!oldest.done) waiting.delete(oldest.value)
   }
+}
+
+/**
+ * 这条任务已经收尾：限时内没画出来就作废。卡片当时可能没挂载（虚拟列表、切到了别处），
+ * 等用户回来才加载的那次不能算进链路耗时。
+ */
+export function settleGenerationVisible(taskId: string): void {
+  if (waiting.has(taskId)) setTimeout(() => waiting.delete(taskId), PAINT_WINDOW_MS)
 }
 
 /**

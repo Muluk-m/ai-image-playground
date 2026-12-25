@@ -35,6 +35,7 @@ import {
   type GenerationReference,
   type GenerationSink,
   type GenerationUnit,
+  redeliverGeneration,
   resumeGeneration,
   startGeneration,
 } from '../../lib/generationJob'
@@ -338,6 +339,16 @@ describe('受理与结算通知', () => {
     expect(delivered).toEqual([])
     expect(overlay.errored).not.toHaveBeenCalled()
     expect(overlay.settled).toHaveBeenCalledTimes(1)
+
+    // 首次没取回来，重取成功：先报失败，再补一条到手，两条同一个任务号。
+    vi.restoreAllMocks()
+    stubQueueFlow()
+    await redeliverGeneration(0, sink, 'rid-multi')
+    expect(delivered).toHaveLength(1)
+    expect(track.mock.calls.slice(-2)).toEqual([
+      ['generation_delivery_failed', expect.objectContaining({ task_id: 'rid-multi' })],
+      ['generation_delivered', { task_id: 'rid-multi', surface: 'workbench', resumed: true }],
+    ])
   })
 
   it('任务行落盘失败：不发请求，标错并发出结算通知', async () => {
