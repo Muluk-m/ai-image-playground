@@ -25,7 +25,7 @@ import { clearScopedClientStorage } from '../lib/clearScopedStorage'
 import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import { recoverStorageUser } from '../lib/localRecovery'
 import { usePathname } from '../lib/pathname'
-import { identifyPostHogUser, resetPostHogUser } from '../lib/posthog'
+import { identifyPostHogUser, resetPostHogUser, trackEvent } from '../lib/posthog'
 import { getRuntimeConfig } from '../lib/runtimeConfig'
 import { adoptAnonymousStorage } from '../lib/storageAdoption'
 import { AuthContextProvider } from './AuthContext'
@@ -256,6 +256,11 @@ export function AuthGate() {
   useEffect(() => subscribeLoginPrompt(setLoginReason), [])
 
   useEffect(() => {
+    if (loginReason)
+      trackEvent({ event: 'login_prompt_shown', properties: { reason: loginReason } })
+  }, [loginReason])
+
+  useEffect(() => {
     if (phase !== 'ready' || user || sessionExpired || loginReason) return
     if (!shouldAutoOpenGuestLoginPrompt(pathname)) return
     setLoginReason('gated-action')
@@ -263,11 +268,7 @@ export function AuthGate() {
 
   useEffect(() => {
     if (!user) return
-    identifyPostHogUser({
-      id: user.id,
-      username: user.username,
-      nickname: user.nickname,
-    })
+    identifyPostHogUser({ id: user.id })
   }, [user])
 
   const logout = useCallback(async (clearLocalData: boolean) => {

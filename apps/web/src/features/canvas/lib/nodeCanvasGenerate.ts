@@ -303,6 +303,7 @@ export function submitNodeImage(
   }
   const handles = startGeneration<NodeJobHandle, NodeJobContext>(
     {
+      surface: 'node_canvas',
       settings,
       outputRetention: 'candidate',
       stageAuthorization: configuration?.stageAuthorization,

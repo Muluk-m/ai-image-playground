@@ -1,7 +1,7 @@
 import { type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { useAuth } from './auth/AuthContext'
 import { resumePendingSubmission } from './auth/resumePendingSubmission'
-import { signalBootReady } from './boot/ready'
+import { signalBootReady, workspaceTimings } from './boot/ready'
 import ConfirmDialog from './components/ConfirmDialog'
 import DetailModal from './components/DetailModal'
 import GenerationHistory from './components/GenerationHistory'
@@ -41,6 +41,7 @@ import { lazyWithReload } from './lib/chunkLoad'
 import { dragTargetIsImage } from './lib/dragTarget'
 import { installWorkbenchNavigation } from './lib/navigation/workbenchNavigation'
 import { usePathname } from './lib/pathname'
+import { trackEvent } from './lib/posthog'
 import { startSyncEngine } from './lib/sync/engine'
 import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
 import { startUserEvents } from './lib/userEvents'
@@ -85,6 +86,8 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
   // 会话检查和懒加载期间闪屏继续盖着；工作台这一帧才淡出。
   useEffect(() => {
     signalBootReady()
+    const properties = workspaceTimings()
+    if (properties) trackEvent({ event: 'workspace_ready', properties })
   }, [])
 
   // 匿名设备没有同步；能力关不关由引擎自己判断。

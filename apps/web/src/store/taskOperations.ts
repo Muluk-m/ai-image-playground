@@ -41,6 +41,7 @@ import {
   isPlatformGeneration,
   promptFromGeneration,
 } from '../lib/platformGenerations'
+import { trackEvent } from '../lib/posthog'
 import { replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import { referenceAdmission } from '../lib/referenceDraft'
 import {
@@ -282,6 +283,7 @@ async function retryLocalTask(task: TaskRecord) {
   let acknowledged: Promise<void> = Promise.resolve()
   startGeneration<WorkbenchJob, WorkbenchVariant>(
     {
+      surface: 'retry',
       settings: requestSettings,
       profile: activeProfile,
       params: taskParams,
@@ -359,10 +361,19 @@ export async function reuseConfig(task: TaskRecord) {
       useStore.getState().showToast(msg, 'error')
       return
     }
+    trackReuse(task)
     useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
     return
   }
   return reuseLocalConfig(task)
+}
+
+function trackReuse(task: TaskRecord) {
+  if (task.bffRequestId)
+    trackEvent({
+      event: 'work_reused',
+      properties: { task_id: task.bffRequestId, media_type: isVideoTask(task) ? 'video' : 'image' },
+    })
 }
 
 async function reuseLocalConfig(task: TaskRecord) {
@@ -392,6 +403,7 @@ async function reuseLocalConfig(task: TaskRecord) {
     clearMaskDraft()
     replaceInputImages(imgs, { prompt: task.prompt })
     useStore.getState().setAppMode('image')
+    trackReuse(task)
     showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
     return
   }
@@ -426,6 +438,7 @@ async function reuseLocalConfig(task: TaskRecord) {
   // 复用出来的提示词与参数落在生图入口的输入框里，作品入口没有它，不切过去就只剩一句 toast。
   useStore.getState().setAppMode('image')
 
+  trackReuse(task)
   showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
 }
 

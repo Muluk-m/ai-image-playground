@@ -386,6 +386,7 @@ export async function submitPrepared(
     : [input.inputImages]
   const jobs = startGeneration<WorkbenchJob, WorkbenchVariant>(
     {
+      surface: eachImage ? 'batch' : 'workbench',
       settings: requestSettings,
       profile,
       params: taskParams,

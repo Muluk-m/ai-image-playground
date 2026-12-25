@@ -14,6 +14,7 @@ import { getPublicChannels } from './channels/publicChannels'
 import type { ClientProfile } from './channels/types'
 import { isClientCapabilityEnabled } from './clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
+import { type GenerationIntent, generationIntent, generationRequest } from './generationAnalytics'
 import type { CallApiResult } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
 import {
@@ -75,6 +76,7 @@ export interface GenerationVariant<C> {
 
 /** 起一批生成要知道的全部。 */
 export interface GenerationSpec<C> {
+  surface?: 'workbench' | 'batch' | 'retry' | 'canvas' | 'node_canvas'
   stageAuthorization?: StageAuthorizationSubmission
   member?: boolean
   outputRetention?: 'candidate'
@@ -239,6 +241,14 @@ export function startGeneration<H, C>(spec: GenerationSpec<C>, sink: GenerationS
   }
   const quantity = Math.max(1, spec.params.n)
   const model = clientProfileToApiProfile(spec.profile).model
+  const intent = generationIntent(
+    spec.surface ?? 'workbench',
+    model,
+    spec.variants.length,
+    quantity * spec.variants.length,
+    spec.variants[0]!.inputImageDataUrls.length,
+    spec.variants.some((variant) => Boolean(variant.maskDataUrl)),
+  )
   // 门禁按整批的量判，否则积分不够时会先发一半再报错。倍率与提交时的 imageRateMultiplier 一致。
   if (
     !admitGeneration(spec.profile.source, {
@@ -276,7 +286,7 @@ export function startGeneration<H, C>(spec: GenerationSpec<C>, sink: GenerationS
       }
       const handle = sink.open(unit)
       handles.push(handle)
-      const { send, acknowledged, acknowledge } = runUnit(spec.settings, unit, handle, sink)
+      const { send, acknowledged, acknowledge } = runUnit(spec.settings, unit, handle, sink, intent)
       acknowledgements.push(acknowledged)
       if (sink.schedule) sink.schedule(handle, send, acknowledge)
       else void send()
@@ -339,6 +349,7 @@ function runUnit<H>(
   source: GenerationUnit<unknown> | (() => Promise<GenerationUnit<unknown>>),
   handle: H,
   report: GenerationReport<H>,
+  intent?: GenerationIntent,
 ): { send: () => Promise<void>; acknowledged: Promise<void>; acknowledge: () => void } {
   let settled = false
   let settle: () => void = () => {}
@@ -352,12 +363,14 @@ function runUnit<H>(
   }
   const send = () =>
     superviseGeneration(handle, report, async () => {
+      let finish: ((taskId?: string) => void) | undefined
       try {
         // 要发的东西可能得现取（续跑时输入图只存了 id，位图在 IndexedDB 里）：取不到也是
         // 本次提交失败，与请求失败同一条标错和结算通知路径。
         const unit = typeof source === 'function' ? await source() : source
         // 落盘失败也是本次提交失败：必须走同一条标错和结算通知路径，不能留一条永久 running 的任务。
         await report.persisted?.(handle)
+        finish = generationRequest(intent, unit.clientRequestId)
         return await callImageApi({
           settings,
           outputRetention: unit.outputRetention,
@@ -376,6 +389,7 @@ function runUnit<H>(
           ...(unit.maskDataUrl ? { maskDataUrl: unit.maskDataUrl } : {}),
           clientRequestId: unit.clientRequestId,
           onQueueSubmitted: (requestId) => {
+            finish?.(requestId)
             report.accepted(handle, { kind: 'queue', requestId })
             notifyPrivateSubmissionAccepted()
             acknowledge()
@@ -383,6 +397,7 @@ function runUnit<H>(
           onQueueStatus: (phase) => report.progress(handle, phase),
         })
       } finally {
+        finish?.()
         // 受理回调里已经决议过则这是空操作。提交失败、测试替身或不叫 onQueueSubmitted 的
         // 路径也要在这里解锁，不能让按钮一直转圈。
         acknowledge()

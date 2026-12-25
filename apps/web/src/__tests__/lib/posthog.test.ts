@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockPostHog = vi.hoisted(() => ({
   init: vi.fn(),
+  capture: vi.fn(),
   register: vi.fn(),
   identify: vi.fn(),
   reset: vi.fn(),
@@ -26,6 +27,7 @@ import {
   initPostHog,
   resetPostHogUser,
   sanitizePostHogEvent,
+  trackEvent,
 } from '../../lib/posthog'
 
 function setHostAndAgent(hostname: string, userAgent: string, search = ''): void {
@@ -79,7 +81,7 @@ describe('posthog integration', () => {
   it('lazy-loads posthog-js, registers super props, and flushes queued identify & exceptions', async () => {
     const earlyError = new Error('boom')
     capturePostHogException(earlyError, { error_kind: 'error', trace_id: 'a'.repeat(32) })
-    identifyPostHogUser({ id: 'u_1', username: 'alice', nickname: 'Alice' })
+    identifyPostHogUser({ id: 'u_1' })
 
     initPostHog({
       apiKey: 'phc_test',
@@ -95,6 +97,8 @@ describe('posthog integration', () => {
       expect.objectContaining({
         api_host: 'https://us.i.posthog.com',
         capture_exceptions: false,
+        capture_pageview: 'history_change',
+        autocapture: false,
         mask_all_text: true,
         person_profiles: 'identified_only',
         before_send: sanitizePostHogEvent,
@@ -108,21 +112,18 @@ describe('posthog integration', () => {
     expect(mockPostHog.register).toHaveBeenCalledWith(
       expect.objectContaining({ environment: 'prod', device_id: expect.any(String) }),
     )
-    expect(mockPostHog.identify).toHaveBeenCalledWith('u_1', {
-      username: 'alice',
-      name: 'Alice',
-    })
+    expect(mockPostHog.identify).toHaveBeenCalledWith('u_1')
     expect(mockPostHog.captureException).toHaveBeenCalledWith(earlyError, {
       error_kind: 'error',
       trace_id: 'a'.repeat(32),
     })
 
     // Repeated identify for same user is deduplicated; reset clears it.
-    identifyPostHogUser({ id: 'u_1', username: 'alice' })
+    identifyPostHogUser({ id: 'u_1' })
     expect(mockPostHog.identify).toHaveBeenCalledTimes(1)
     resetPostHogUser()
     expect(mockPostHog.reset).toHaveBeenCalledTimes(1)
-    identifyPostHogUser({ id: 'u_1', username: 'alice' })
+    identifyPostHogUser({ id: 'u_1' })
     expect(mockPostHog.identify).toHaveBeenCalledTimes(2)
   })
 
@@ -155,13 +156,48 @@ describe('posthog integration', () => {
       },
     })
     expect(sanitized?.properties).toEqual({
-      $current_url: 'https://muvloom.online/workspace#/projects',
+      $current_url: 'https://muvloom.online/workspace',
       $referrer: 'https://muvloom.online/login',
       $set_once: {
         $initial_current_url: 'https://muvloom.online/',
         $initial_referrer: 'https://example.com/path',
       },
     })
+  })
+
+  it('groups private canvas paths and removes nested performance URLs', () => {
+    const url = 'https://muvloom.online/p/private?code=one#draft'
+    const result = sanitizePostHogEvent({
+      event: '$web_vitals',
+      uuid: 'x',
+      timestamp: new Date(),
+      properties: {
+        $pathname: '/p/private',
+        $web_vitals_LCP_event: {
+          navigationURL: url,
+          attribution: { url: 'https://example.org/private.jpg' },
+        },
+      },
+    })
+    expect(result?.properties).toEqual({
+      $pathname: '/p/:projectId',
+      $web_vitals_LCP_event: {
+        navigationURL: 'https://muvloom.online/p/:projectId',
+        attribution: {},
+      },
+    })
+  })
+
+  it('buffers submissions while loading and drops unknown scalar properties', async () => {
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'prod' })
+    const properties = { task_id: 'task', delivery_ms: 300, prompt: 'sensitive prompt' }
+    trackEvent({ event: 'generation_result_visible', properties })
+    await vi.waitFor(() =>
+      expect(mockPostHog.capture).toHaveBeenCalledWith('generation_result_visible', {
+        task_id: 'task',
+        delivery_ms: 300,
+      }),
+    )
   })
 
   it('disables session recording when URL carries sensitive query credentials', async () => {

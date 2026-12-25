@@ -1,4 +1,8 @@
-import type { ClientPostHogConfig } from '@image-playground/shared'
+import {
+  type AnalyticsEvent,
+  analyticsProperties,
+  type ClientPostHogConfig,
+} from '@image-playground/shared'
 import type { CaptureResult, PostHog } from 'posthog-js'
 import { BUILD_META_NAME } from '../boot/constants'
 import { getDeviceId } from './deviceId'
@@ -10,8 +14,6 @@ interface PendingException {
 
 export interface PostHogUserIdentity {
   id: string
-  username?: string | null
-  nickname?: string | null
 }
 
 type PendingResetMode = false | 'always' | 'if_identified'
@@ -20,6 +22,7 @@ const MAX_PENDING_EXCEPTIONS = 20
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const SENSITIVE_QUERY_KEYS = new Set([
   'reset_token',
+  'ref',
   'token',
   'code',
   'apikey',
@@ -34,6 +37,9 @@ const URL_PROPERTY_KEYS = [
   '$referrer',
   '$initial_current_url',
   '$initial_referrer',
+  '$session_entry_url',
+  '$session_entry_referrer',
+  'navigationURL',
 ] as const
 
 let client: PostHog | null = null
@@ -43,10 +49,17 @@ let identifiedUserId: string | null = null
 let pendingUser: PostHogUserIdentity | null = null
 let pendingReset: PendingResetMode = false
 const pendingExceptions: PendingException[] = []
+const pendingEvents: AnalyticsEvent<'web'>[] = []
+let common: Record<string, string | number> | undefined
 
 function shouldSkipPostHog(): boolean {
   if (typeof window === 'undefined') return true
   if (LOCAL_HOSTS.has(window.location.hostname)) return true
+  if (
+    navigator.doNotTrack === '1' ||
+    (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
+  )
+    return true
   if (typeof navigator !== 'undefined' && /HeadlessChrome\//.test(navigator.userAgent)) return true
   return false
 }
@@ -71,21 +84,27 @@ function currentRelease(): string | undefined {
   return meta?.content.slice(0, 12) || undefined
 }
 
-/** 剥离 URL query string，防止 `?reset_token=` / `?apiKey=` / `?code=` 等凭据外泄。 */
-function stripUrlQuery(value: unknown): unknown {
-  if (typeof value !== 'string' || !value.includes('?')) return value
+function routePath(path: string): string {
+  return path.replace(/^\/p\/[^/]+/, '/p/:projectId')
+}
+
+function sanitizeUrl(value: unknown): unknown {
+  if (typeof value !== 'string' || value === '$direct') return value
   try {
     const parsed = new URL(value)
-    return `${parsed.origin}${parsed.pathname}${parsed.hash}`
+    return parsed.origin + routePath(parsed.pathname)
   } catch {
-    return value.split('?')[0]
+    return undefined
   }
 }
 
 function sanitizeUrlProps(record: Record<string, unknown> | undefined): void {
   if (!record) return
   for (const key of URL_PROPERTY_KEYS) {
-    if (key in record) record[key] = stripUrlQuery(record[key])
+    if (key in record) record[key] = sanitizeUrl(record[key])
+  }
+  for (const key of ['$pathname', '$initial_pathname', '$session_entry_pathname']) {
+    if (typeof record[key] === 'string') record[key] = routePath(record[key])
   }
 }
 
@@ -94,6 +113,13 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
   const props = event.properties
   if (props && typeof props === 'object') {
     sanitizeUrlProps(props)
+    if (common) Object.assign(props, common)
+    for (const metric of ['INP', 'LCP', 'CLS', 'FCP']) {
+      const detail = props['$web_vitals_' + metric + '_event']
+      if (!detail || typeof detail !== 'object') continue
+      sanitizeUrlProps(detail)
+      if (detail.attribution) delete detail.attribution.url
+    }
     if (props.$set && typeof props.$set === 'object') {
       sanitizeUrlProps(props.$set as Record<string, unknown>)
     }
@@ -107,11 +133,8 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
 function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
   if (identifiedUserId === user.id) return
   identifiedUserId = user.id
-  const props: Record<string, string> = {}
-  if (user.username) props.username = user.username
-  if (user.nickname) props.name = user.nickname
   try {
-    instance.identify(user.id, props)
+    instance.identify(user.id)
   } catch {
     // 观测库异常不能影响业务流程。
   }
@@ -122,6 +145,7 @@ function applyReset(instance: PostHog, onlyIfIdentified: boolean): void {
   try {
     if (onlyIfIdentified && !instance._isIdentified?.()) return
     instance.reset()
+    if (common) instance.register(common)
   } catch {
     // 观测库异常不能影响登出流程。
   }
@@ -146,6 +170,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     pendingUser = null
     pendingReset = false
     pendingExceptions.length = 0
+    pendingEvents.length = 0
     return
   }
   initStarted = true
@@ -153,14 +178,23 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     .then(({ default: posthog }) => {
       if (disabled) return
       const disableRecording = hasSensitiveQuery(window.location.search)
+      const release = currentRelease()
+      common = {
+        schema_version: 1,
+        event_source: 'web',
+        device_id: getDeviceId(),
+        ...(config.environment ? { environment: config.environment } : {}),
+        ...(release ? { app_release: release } : {}),
+      }
       posthog.init(config.apiKey, {
         api_host: config.apiHost,
         ui_host: 'https://us.posthog.com',
         person_profiles: 'identified_only',
-        autocapture: true,
-        // 不在 autocapture 事件里采集元素正文，避免提示词或对话内容进入事件流。
+        autocapture: false,
+        save_campaign_params: false,
+        custom_campaign_params: [],
         mask_all_text: true,
-        capture_pageview: true,
+        capture_pageview: 'history_change',
         capture_pageleave: true,
         // 由 errorReporting.ts 统一去重、限流并附带 trace_id 后通过 captureException 上报。
         capture_exceptions: false,
@@ -170,15 +204,10 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
           maskAllInputs: true,
           // 回放默认遮罩全部渲染文本，防止提示词详情、历史记录与 Agent 对话正文进入第三方。
           maskTextSelector: '*',
+          blockSelector: 'img, video, canvas, picture, [data-ph-block]',
         },
       })
-      const superProps: Record<string, string> = {
-        device_id: getDeviceId(),
-      }
-      if (config.environment) superProps.environment = config.environment
-      const release = currentRelease()
-      if (release) superProps.app_release = release
-      posthog.register(superProps)
+      posthog.register(common)
 
       client = posthog
       if (pendingReset) {
@@ -191,6 +220,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         pendingUser = null
         applyIdentify(posthog, user)
       }
+      for (const event of pendingEvents.splice(0)) trackEvent(event)
       if (pendingExceptions.length > 0) {
         const queued = pendingExceptions.splice(0)
         for (const item of queued) applyException(posthog, item)
@@ -199,9 +229,27 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     .catch(() => {
       disabled = true
       pendingUser = null
+      pendingEvents.length = 0
       pendingReset = false
       pendingExceptions.length = 0
     })
+}
+
+export function productAnalyticsEnabled(): boolean {
+  return initStarted && !disabled
+}
+
+export function trackEvent(input: AnalyticsEvent<'web'>): void {
+  if (!productAnalyticsEnabled()) return
+  if (!client) {
+    if (pendingEvents.length < 50) pendingEvents.push(input)
+    return
+  }
+  try {
+    client.capture(input.event, analyticsProperties(input))
+  } catch {
+    // 统计不可用时仍允许创作和下载。
+  }
 }
 
 export function capturePostHogException(
@@ -232,6 +280,7 @@ export function resetPostHogUser(options?: { onlyIfIdentified?: boolean }): void
   const onlyIfIdentified = options?.onlyIfIdentified === true
   pendingUser = null
   identifiedUserId = null
+  pendingEvents.length = 0
   if (!client) {
     if (!disabled && pendingReset !== 'always') {
       pendingReset = onlyIfIdentified ? 'if_identified' : 'always'
@@ -245,6 +294,8 @@ export function resetPostHogUser(options?: { onlyIfIdentified?: boolean }): void
 export function _resetPostHogForTesting(): void {
   client = null
   initStarted = false
+  common = undefined
+  pendingEvents.length = 0
   disabled = false
   identifiedUserId = null
   pendingUser = null

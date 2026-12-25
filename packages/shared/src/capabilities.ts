@@ -43,6 +43,7 @@ export const CAPABILITIES = {
    * 保留天数见 `sync:generation-retention-days`。
    */
   'sync:media-retention': { defaultValue: false, clientExposed: false },
+  'analytics:product': { defaultValue: false, clientExposed: false },
 } as const satisfies Record<`${string}:${string}`, CapabilityDefinition>
 
 /**
@@ -469,6 +470,13 @@ const OPERATOR_METADATA: Readonly<Record<string, Partial<OperatorRegistryEntry>>
     max: 256 * 1024 ** 2,
   },
   'quota:daily': { name: '每日额度', description: '启用每日生成额度', group: 'generation' },
+  'analytics:product': {
+    name: '产品分析',
+    description:
+      '仅在部署配置了 PostHog 时采集使用事件和性能数据。关闭后服务端停止上报，浏览器刷新后生效。',
+    group: 'analytics',
+    risk: 'high',
+  },
 }
 
 const registryEntry = (
