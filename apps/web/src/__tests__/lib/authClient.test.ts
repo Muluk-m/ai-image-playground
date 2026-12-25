@@ -14,11 +14,13 @@ import {
   logoutUser,
   oauthLinkUrl,
   oauthStartUrl,
+  preloadCurrentUser,
   refreshWebSession,
   registerUser,
   requestPasswordReset,
   revokeCliConnection,
   shouldProbeSession,
+  takeStartupUser,
 } from '../../lib/authClient'
 import { bootstrapClientCapabilities } from '../../lib/clientCapabilities'
 import { _setRuntimeConfigForTesting } from '../../lib/runtimeConfig'
@@ -59,6 +61,23 @@ describe('auth client', () => {
     vi.restoreAllMocks()
     _setRuntimeConfigForTesting(BAKED_DEFAULTS)
     await bootstrapClientCapabilities(false, '')
+  })
+
+  it('hands the startup user lookup over once and keeps a failure contained', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ user: USER })),
+    )
+    preloadCurrentUser()
+    await expect(takeStartupUser()).resolves.toEqual(USER)
+    expect(takeStartupUser()).toBeNull()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'unauthorized' }, { status: 401 })),
+    )
+    preloadCurrentUser()
+    await expect(takeStartupUser()).rejects.toMatchObject({ status: 401 })
   })
 
   it('logs in with JSON and an included credential cookie', async () => {
