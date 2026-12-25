@@ -23,6 +23,7 @@ import {
   takeStartupUser,
 } from '../../lib/authClient'
 import { bootstrapClientCapabilities } from '../../lib/clientCapabilities'
+import { rememberStorageUser } from '../../lib/localRecovery'
 import { _setRuntimeConfigForTesting } from '../../lib/runtimeConfig'
 import { _resetTraceContextForTesting, recentFailedTraceId } from '../../lib/traceContext'
 import { allCapabilitiesOff } from '../fixtures/capabilities'
@@ -78,6 +79,27 @@ describe('auth client', () => {
     )
     preloadCurrentUser()
     await expect(takeStartupUser()).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('drops the startup user once another tab switched accounts or it went stale', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ user: USER })),
+    )
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    })
+    rememberStorageUser(USER.id)
+    preloadCurrentUser()
+    rememberStorageUser('someone-else')
+    expect(takeStartupUser()).toBeNull()
+
+    preloadCurrentUser()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001)
+    expect(takeStartupUser()).toBeNull()
   })
 
   it('logs in with JSON and an included credential cookie', async () => {

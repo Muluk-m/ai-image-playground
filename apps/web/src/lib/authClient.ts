@@ -18,7 +18,7 @@ import {
   toolRouteSlug,
 } from './appPaths'
 import { isClientCapabilityEnabled } from './clientCapabilities'
-import { hasRememberedSignedInUser, rememberStorageUser } from './localRecovery'
+import { hasRememberedSignedInUser, rememberedUserMark, rememberStorageUser } from './localRecovery'
 import { bffBaseUrl } from './runtimeConfig'
 import {
   acquireRefreshAttempt,
@@ -133,20 +133,27 @@ export async function getCurrentUser(signal?: AbortSignal): Promise<AuthUserView
   return result.user
 }
 
-let startupUser: Promise<AuthUserView> | null = null
+/** 能力清单可能重试到几十秒；预取的身份放这么久就不再可信。 */
+const STARTUP_USER_MAX_AGE_MS = 5_000
+let startupUser: { user: Promise<AuthUserView>; at: number; mark: string | null } | null = null
 
 /** 启动时与能力清单并行认人，少等一个往返；结果由 AuthGate 的第一次读取取走。 */
 export function preloadCurrentUser(): void {
-  startupUser = getCurrentUser(AbortSignal.timeout(15_000))
+  const user = getCurrentUser(AbortSignal.timeout(15_000))
   // 没人取走（这个部署没开登录）也不能变成未处理的异常。
-  startupUser.catch(() => {})
+  user.catch(() => {})
+  startupUser = { user, at: Date.now(), mark: rememberedUserMark() }
 }
 
-/** 只给一次：重试和会话轮换之后都要重新问。能力清单没加载成时由启动流程取走丢弃。 */
+/**
+ * 只给一次：重试和会话轮换之后都要重新问；能力清单没加载成时由启动流程取走丢弃。
+ * 放太久，或期间别的标签页换过账号，也返回 null 让调用方重新问，免得身份与 Cookie 对不上。
+ */
 export function takeStartupUser(): Promise<AuthUserView> | null {
   const taken = startupUser
   startupUser = null
-  return taken
+  if (!taken || Date.now() - taken.at > STARTUP_USER_MAX_AGE_MS) return null
+  return taken.mark === rememberedUserMark() ? taken.user : null
 }
 
 export async function loginUser(username: string, password: string): Promise<AuthUserView> {
