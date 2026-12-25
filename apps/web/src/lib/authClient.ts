@@ -142,7 +142,7 @@ export function preloadCurrentUser(): void {
   startupUser.catch(() => {})
 }
 
-/** 只给一次：重试和会话轮换之后都要重新问。 */
+/** 只给一次：重试和会话轮换之后都要重新问。能力清单没加载成时由启动流程取走丢弃。 */
 export function takeStartupUser(): Promise<AuthUserView> | null {
   const taken = startupUser
   startupUser = null
