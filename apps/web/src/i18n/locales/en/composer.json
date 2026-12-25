@@ -18,6 +18,8 @@
     "deselectAll": "Deselect all",
     "selectAllVisible": "Select all visible",
     "delete": "Delete selected",
+    "deleteShort": "Delete",
+    "cancel": "Cancel",
     "export": "Export selected",
     "selectAllMatching_one": "Select {{count}} work",
     "selectAllMatching_other": "Select all {{count}}",

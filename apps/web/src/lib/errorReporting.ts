@@ -160,8 +160,8 @@ function boundedContext(
  * 都没有才取最近一次失败的 BFF 请求作兜底。
  */
 function reportTraceId(error: unknown, context?: Record<string, unknown>): string | undefined {
-  // 轮询已按请求精确关联。没收到响应头时不要借用其他并发任务最近失败的链路。
-  if (context?.operation === 'queue.stall' && context.pollRequestId) {
+  // 队列轮询与取图卡顿只关联本次请求自身携带的链路；未收到响应头时留空，不借用其他并发任务最近失败的全局链路。
+  if (context?.operation === 'queue.stall') {
     return isTraceId(context.traceId) ? context.traceId : undefined
   }
   const seen = new Set<unknown>()

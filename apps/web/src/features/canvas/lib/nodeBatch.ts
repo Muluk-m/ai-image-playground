@@ -32,6 +32,7 @@ import {
   validateCanvasWiring,
   videoRequestRejection,
 } from '@image-playground/shared'
+import { type ModelCostTier, modelCostTier } from '@image-playground/shared/model-catalog'
 import type * as Y from 'yjs'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
 import { accountScope } from '../../../lib/authScope'
@@ -101,6 +102,8 @@ export interface NodeBatchJob {
   reusable?: boolean
   /** 存在模式或规格冲突时的合法一键修正候选项。 */
   fixChoices?: readonly CanvasRunFixChoice[]
+  /** 模型成本分层展示标签（draft / standard / flagship）。 */
+  costTier?: ModelCostTier
 }
 export interface NodeBatchPlan {
   jobs: NodeBatchJob[]
@@ -314,6 +317,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
           }
         : {}),
     })
+    const costTier = kind === 'image' ? modelCostTier(model) : undefined
     jobs.push({
       id: node.id,
       kind,
@@ -328,6 +332,7 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
       ...(draft ? { draft } : {}),
       dependencies,
       ...(blocked ? { blocked } : {}),
+      ...(costTier ? { costTier } : {}),
     })
   }
   const wiringWarnings = validateCanvasWiring(snapshot, [...ids], resolvedVideoModes).filter(
@@ -383,10 +388,12 @@ export function buildNodeBatch(input: NodeBatchInput): NodeBatchPlan {
     JSON.stringify({
       settings,
       params,
-      jobs: jobs.map(({ label: _label, fixChoices: _fix, reusable: _reusable, ...job }) => ({
-        ...job,
-        refs: job.refs.map((ref) => (ids.has(ref.id) ? { id: ref.id, kind: ref.kind } : ref)),
-      })),
+      jobs: jobs.map(
+        ({ label: _label, fixChoices: _fix, reusable: _reusable, costTier: _tier, ...job }) => ({
+          ...job,
+          refs: job.refs.map((ref) => (ids.has(ref.id) ? { id: ref.id, kind: ref.kind } : ref)),
+        }),
+      ),
       external: snapshot.nodes
         .filter(
           (node) =>

@@ -9,10 +9,6 @@ import { assetUrl, MAX_REFERENCE_IMAGES } from './constants'
 
 /** 公开桶只收这四种，跟 BFF createInspirationUploadTarget 的白名单一致。 */
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
-const SHARED_REFERENCE_ASSET_HOSTS = new Set([
-  'cms-r2.deepclick.com',
-  'muvloom-inspiration-assets.deepclick.com',
-])
 
 function trustedReferenceUrl(raw: string, assetBaseUrl: string): string | null {
   try {
@@ -20,7 +16,8 @@ function trustedReferenceUrl(raw: string, assetBaseUrl: string): string | null {
     const configuredOrigin = assetBaseUrl ? new URL(assetBaseUrl).origin : null
     if (
       url.protocol !== 'https:' ||
-      (!SHARED_REFERENCE_ASSET_HOSTS.has(url.hostname) && url.origin !== configuredOrigin) ||
+      !configuredOrigin ||
+      url.origin !== configuredOrigin ||
       url.username ||
       url.password
     ) {

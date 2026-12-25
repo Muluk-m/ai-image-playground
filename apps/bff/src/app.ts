@@ -52,6 +52,7 @@ import { internalOpsRoutes } from './routes/internal-ops'
 import { internalTaskReconciliationRoutes } from './routes/internal-task-reconciliation'
 import { internalUpstreamSecretRoutes } from './routes/internal-upstream-secrets'
 import { internalUserRoutes } from './routes/internal-users'
+import { mcpRoutes } from './routes/mcp'
 import { mediaRoutes } from './routes/media'
 import { oauthRoutes } from './routes/oauth'
 import { productionRoutes } from './routes/production'
@@ -303,6 +304,7 @@ export const app = new Elysia()
   .use(cliOAuthRoutes)
   .use(cliAccountRoutes)
   .use(cliApiRoutes)
+  .use(mcpRoutes)
   .use(capabilitiesRoutes)
   .use(channelsRoutes)
   .use(submitRoutes)

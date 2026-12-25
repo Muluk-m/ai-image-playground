@@ -101,7 +101,7 @@ function originsOf(read: () => string[]): string[] {
 }
 
 /**
- * 要检查的站点：部署的全部 API 域名（访问 /health）与全部前端域名（访问 /）。
+ * 要检查的站点：部署的全部 API 域名（访问 /health）、全部前端域名（访问 /）以及公开素材域名（访问 /_health）。
  * 本机、IP 与写错的地址跳过。
  */
 export function reachabilitySiteTargets(): ReachabilityTarget[] {
@@ -114,6 +114,10 @@ export function reachabilitySiteTargets(): ReachabilityTarget[] {
   for (const origin of originsOf(() => config.auth.frontendOrigins)) {
     const host = hostnameOf(origin)
     if (host && !targets.has(host)) targets.set(host, { kind: 'site', id: host, host, path: '/' })
+  }
+  const assetHost = config.publicAssets.baseUrl ? hostnameOf(config.publicAssets.baseUrl) : null
+  if (assetHost && !targets.has(assetHost)) {
+    targets.set(assetHost, { kind: 'site', id: assetHost, host: assetHost, path: '/_health' })
   }
   return [...targets.values()]
 }

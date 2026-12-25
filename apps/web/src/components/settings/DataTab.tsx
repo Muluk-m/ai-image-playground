@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../auth/AuthContext'
 import { useTranslation } from '../../i18n'
-import { clearData, exportData, importData, useStore } from '../../store'
+import { clearData, exportData, importData, useStore, worksLiveInCloud } from '../../store'
 import { Checkbox } from '../patterns/Checkbox'
 import SyncStatusPanel from '../SyncStatusPanel'
 import { Button } from '../ui/button'
@@ -23,11 +23,13 @@ export default function DataTab({ onBusyChange }: { onBusyChange?: (busy: boolea
   const [importConfig, setImportConfig] = useState(true)
   const [importTasks, setImportTasks] = useState(true)
   const [clearConfig, setClearConfig] = useState(true)
-  const [clearTasks, setClearTasks] = useState(true)
+  // 作品删了找不回来，要用户自己勾。
+  const [clearTasks, setClearTasks] = useState(false)
   const [isExportingData, setIsExportingData] = useState(false)
   const [isImportingData, setIsImportingData] = useState(false)
   const [isClearingData, setIsClearingData] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
+  const inCloud = worksLiveInCloud()
   const anyBusy = isExportingData || isImportingData || isClearingData || loggingOut
 
   useEffect(() => {
@@ -195,7 +197,7 @@ export default function DataTab({ onBusyChange }: { onBusyChange?: (busy: boolea
             checked={clearTasks}
             onChange={setClearTasks}
             disabled={anyBusy}
-            label={t('data.includeTasks')}
+            label={t(inCloud ? 'data.includeCloudWorks' : 'data.includeTasks')}
             tone="danger"
           />
         </div>
@@ -208,7 +210,8 @@ export default function DataTab({ onBusyChange }: { onBusyChange?: (busy: boolea
           onClick={() =>
             setConfirmDialog({
               title: t('data.clearSelected'),
-              message: t('data.clearMessage'),
+              tone: 'danger',
+              message: t(clearTasks && inCloud ? 'data.clearCloudMessage' : 'data.clearMessage'),
               action: async () => {
                 setIsClearingData(true)
                 try {

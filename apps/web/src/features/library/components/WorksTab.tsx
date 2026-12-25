@@ -98,6 +98,8 @@ export default function WorksTab({ search }: { search: string }) {
   const [mediaFilter, setMediaFilter] = useState<WorksMediaFilter>('all')
   const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
   const [selecting, setSelecting] = useState(false)
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
+  const choosing = useStore((s) => s.selectedTaskIds.length > 0) || selecting
   const query = search.trim().toLowerCase()
 
   const ordered = useMemo(() => [...tasks].sort((a, b) => b.createdAt - a.createdAt), [tasks])
@@ -197,17 +199,17 @@ export default function WorksTab({ search }: { search: string }) {
             {t('works.retry')}
           </Button>
         )}
-        {visible.length > 0 && !selecting && (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={() => setSelecting(true)}
-          >
-            {t('works.select')}
-          </Button>
-        )}
+        <div
+          ref={setToolbar}
+          data-testid="works-toolbar"
+          className="ml-auto flex items-center gap-2"
+        >
+          {visible.length > 0 && !choosing && (
+            <Button type="button" variant="outline" size="xs" onClick={() => setSelecting(true)}>
+              {t('works.select')}
+            </Button>
+          )}
+        </div>
       </div>
       {retentionNotice && <p className="mb-4 text-sm text-muted-foreground">{retentionNotice}</p>}
       {loading ? (
@@ -233,6 +235,7 @@ export default function WorksTab({ search }: { search: string }) {
         matching={matching}
         selecting={selecting}
         onExit={exitSelecting}
+        toolbar={toolbar}
       />
     </div>
   )

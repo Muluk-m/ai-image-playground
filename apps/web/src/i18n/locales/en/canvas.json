@@ -704,6 +704,10 @@
       "frames": "First & last frame",
       "reference": "Reference images"
     },
+    "costTier": {
+      "draft": "Draft",
+      "flagship": "Flagship"
+    },
     "empty": "No generation nodes are selected.",
     "cycle": "The references form a cycle. Adjust the connections first.",
     "busy": "A selected node is generating or uploading. Wait for it to finish.",

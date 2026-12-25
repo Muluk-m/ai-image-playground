@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'bun:test'
+import {
+  canvasOrigin,
+  connectCanvasNodes,
+  insertCanvasNode,
+  readCanvasDocument,
+} from '@image-playground/shared'
+import * as Y from 'yjs'
+import type { CliScope } from '../../../lib/cli/auth'
+import {
+  handleMcpJsonRpc,
+  MCP_PROTOCOL_VERSION,
+  type McpRuntimeDeps,
+} from '../../../lib/mcp/handler'
+
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
+
+function createDeps(scopes: readonly CliScope[] = ['images:read', 'images:write']): {
+  deps: McpRuntimeDeps
+  getDoc: () => Y.Doc
+} {
+  let doc = new Y.Doc()
+  const origin = canvasOrigin('user', 'mcp-test')
+  insertCanvasNode(
+    doc,
+    {
+      id: 't1',
+      type: 'text',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      data: { text: '开场脚本', fontSize: 16, fill: '#fff' },
+    },
+    origin,
+  )
+  insertCanvasNode(
+    doc,
+    {
+      id: 'v1',
+      type: 'image',
+      x: 400,
+      y: 0,
+      width: 360,
+      height: 240,
+      data: { meta: { nodeKind: 'video', nodeVideoMode: 'first', nodePrompt: '推镜头' } },
+    },
+    origin,
+  )
+  connectCanvasNodes(doc, { source: 't1', target: 'v1' }, origin)
+
+  const deps: McpRuntimeDeps = {
+    serverVersion: '0.4.0-test',
+    userId: 'user-1',
+    scopes: new Set(scopes),
+    listModels: async () => ({
+      image: [{ id: 'gpt-image-2.5-flare', costTier: 'draft' }],
+      video: [{ id: 'sora-2' }],
+    }),
+    listProjects: async () => [{ id: PROJECT_ID, name: 'Demo' }],
+    readCanvasDoc: async () => {
+      const clone = new Y.Doc()
+      Y.applyUpdate(clone, Y.encodeStateAsUpdate(doc))
+      return clone
+    },
+    mutateCanvasDoc: async (_projectId, _call, mutate) => {
+      mutate(doc, 'agent:mcp')
+      return { commandId: 'cmd-1' }
+    },
+    listSkills: async () => [
+      { name: 'storyboard-director', title: '分镜导演', description: '短剧分镜 SOP' },
+    ],
+    readSkillSop: async (skillName) =>
+      skillName === 'storyboard-director'
+        ? { found: true, text: '# 分镜导演 SOP' }
+        : { found: false, text: '' },
+  }
+
+  return { deps, getDoc: () => doc }
+}
+
+describe('MCP JSON-RPC handler', () => {
+  it('handles initialize, notifications/initialized, ping, tools/list, and resources', async () => {
+    const { deps } = createDeps()
+
+    const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, deps)
+    expect(Array.isArray(init) ? null : init?.result).toMatchObject({
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      serverInfo: { name: 'muvloom-mcp', version: '0.4.0-test' },
+    })
+
+    const notif = await handleMcpJsonRpc(
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      deps,
+    )
+    expect(notif).toBeNull()
+
+    const ping = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'ping' }, deps)
+    expect(Array.isArray(ping) ? null : ping?.result).toEqual({})
+
+    const tools = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, deps)
+    expect(
+      ((Array.isArray(tools) ? null : tools?.result) as { tools: unknown[] }).tools.length,
+    ).toBe(6)
+
+    const resources = await handleMcpJsonRpc(
+      { jsonrpc: '2.0', id: 4, method: 'resources/list' },
+      deps,
+    )
+    expect(
+      (
+        (Array.isArray(resources) ? null : resources?.result) as {
+          resources: Array<Record<string, unknown>>
+        }
+      ).resources,
+    ).toEqual([
+      {
+        uri: 'muvloom://skills/storyboard-director',
+        name: '分镜导演',
+        description: '短剧分镜 SOP',
+        mimeType: 'text/markdown',
+      },
+    ])
+
+    const readRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'resources/read',
+        params: { uri: 'muvloom://skills/storyboard-director' },
+      },
+      deps,
+    )
+    expect(
+      ((Array.isArray(readRes) ? null : readRes?.result) as { contents: Array<{ text: string }> })
+        .contents[0]?.text,
+    ).toBe('# 分镜导演 SOP')
+
+    const batch = await handleMcpJsonRpc(
+      [
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 'b1', method: 'ping' },
+      ],
+      deps,
+    )
+    expect(batch).toEqual([{ jsonrpc: '2.0', id: 'b1', result: {} }])
+
+    // 批处理内单项异常应被隔离为带原始 id 的安全错误，不影响其余请求继续执行
+    const failingDeps: McpRuntimeDeps = {
+      ...deps,
+      readCanvasDoc: async () => {
+        throw new Error('db connection dropped')
+      },
+    }
+    const partialBatch = await handleMcpJsonRpc(
+      [
+        { jsonrpc: '2.0', id: 'ok-1', method: 'ping' },
+        {
+          jsonrpc: '2.0',
+          id: 'fail-2',
+          method: 'tools/call',
+          params: { name: 'read_canvas', arguments: { projectId: PROJECT_ID } },
+        },
+        { jsonrpc: '2.0', id: 'ok-3', method: 'ping' },
+      ],
+      failingDeps,
+    )
+    expect(partialBatch).toEqual([
+      { jsonrpc: '2.0', id: 'ok-1', result: {} },
+      { jsonrpc: '2.0', id: 'fail-2', error: { code: -32603, message: 'Internal error' } },
+      { jsonrpc: '2.0', id: 'ok-3', result: {} },
+    ])
+  })
+
+  it('audits wiring, exports sanitized template, and atomically instantiates template into canvas', async () => {
+    const { deps, getDoc } = createDeps()
+
+    const audit = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: { name: 'audit_canvas_wiring', arguments: { projectId: PROJECT_ID } },
+      },
+      deps,
+    )
+    const auditPayload = JSON.parse(
+      ((Array.isArray(audit) ? null : audit?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
+    )
+    expect(auditPayload.ok).toBe(false)
+    expect(auditPayload.issues).toEqual([
+      { code: 'missing_first_frame', severity: 'error', nodeId: 'v1' },
+    ])
+
+    const exported = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'export_canvas_template',
+          arguments: { projectId: PROJECT_ID, templateId: 't-demo', name: 'Demo Template' },
+        },
+      },
+      deps,
+    )
+    const templatePkg = JSON.parse(
+      ((Array.isArray(exported) ? null : exported?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
+    )
+    expect(templatePkg.nodes).toHaveLength(2)
+
+    const inst = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: {
+          name: 'instantiate_canvas_template',
+          arguments: {
+            projectId: PROJECT_ID,
+            template: templatePkg,
+            offset: { x: 600, y: 0 },
+          },
+        },
+      },
+      deps,
+    )
+    const instPayload = JSON.parse(
+      ((Array.isArray(inst) ? null : inst?.result) as { content: Array<{ text: string }> })
+        .content[0]!.text,
+    )
+    expect(instPayload.saved).toBe(true)
+    expect(instPayload.nodeIds).toHaveLength(2)
+    expect(readCanvasDocument(getDoc()).nodes).toHaveLength(4)
+  })
+
+  it('enforces CLI scopes and rejects unauthorized writes or malformed requests', async () => {
+    const { deps } = createDeps(['images:read'])
+
+    const forbidden = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: {
+          name: 'instantiate_canvas_template',
+          arguments: { projectId: PROJECT_ID, template: {} },
+        },
+      },
+      deps,
+    )
+    expect(Array.isArray(forbidden) ? null : forbidden?.error).toEqual({
+      code: -32003,
+      message: 'missing_scope:images:write',
+    })
+
+    const invalid = await handleMcpJsonRpc({ method: 'ping' }, deps)
+    expect(Array.isArray(invalid) ? null : invalid?.error?.code).toBe(-32600)
+
+    const badNodeIds = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 22,
+        method: 'tools/call',
+        params: {
+          name: 'audit_canvas_wiring',
+          arguments: { projectId: PROJECT_ID, nodeIds: 'n1' },
+        },
+      },
+      deps,
+    )
+    expect(Array.isArray(badNodeIds) ? null : badNodeIds?.error?.code).toBe(-32602)
+
+    const badOffset = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 23,
+        method: 'tools/call',
+        params: {
+          name: 'instantiate_canvas_template',
+          arguments: { projectId: PROJECT_ID, template: {}, offset: { x: 100 } },
+        },
+      },
+      createDeps(['images:read', 'images:write']).deps,
+    )
+    expect(Array.isArray(badOffset) ? null : badOffset?.error?.code).toBe(-32602)
+
+    const unknownTool = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 21,
+        method: 'tools/call',
+        params: { name: 'nonexistent', arguments: {} },
+      },
+      deps,
+    )
+    expect(Array.isArray(unknownTool) ? null : unknownTool?.error?.code).toBe(-32601)
+  })
+})

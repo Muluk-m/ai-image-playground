@@ -11,11 +11,11 @@ import { getCachedGenerations } from '../../lib/db'
 import { awaitingQueuePhase } from '../../lib/generationProgress'
 import {
   cloudReuseSourceFromGeneration,
+  confirmPlatformFavorites,
   loadPlatformGenerations,
   mergeHistory,
   receivePlatformPage,
   refreshPlatformGeneration,
-  setPlatformFavorites,
   taskFromGeneration,
 } from '../../lib/platformGenerations'
 import { useStore } from '../../store'
@@ -280,19 +280,20 @@ it('收藏是本机标注，刷新缓存时留着', async () => {
   })
 })
 
-it('收藏以平台为准；旧版只存在本机的收藏补传前先留着', async () => {
+it('收藏以平台为准，还没确认的意图优先', async () => {
   await receivePlatformPage([{ ...summary, favorite: false }])
   const rows = () => useStore.getState().platformGenerations
-  const local = { ...taskFromGeneration(summary), remoteOnly: undefined }
-  const shown = (patch: Partial<typeof local>) =>
-    Boolean(mergeHistory([{ ...local, ...patch }], rows())[0]!.isFavorite)
+  const local = { ...taskFromGeneration(summary), remoteOnly: undefined, isFavorite: true }
+  const shown = (pending?: Record<string, boolean>) =>
+    Boolean(mergeHistory([local], rows(), pending)[0]!.isFavorite)
+  expect(shown()).toBe(false)
+  expect(shown({ [summary.id]: true })).toBe(true)
 
-  expect(shown({ isFavorite: true })).toBe(true)
-  expect(shown({ isFavorite: true, favoriteSynced: true })).toBe(false)
-
-  await setPlatformFavorites(new Map([[summary.id, { confirmed: true }]]))
-  expect(shown({ isFavorite: false })).toBe(true)
-  expect(mergeHistory([], rows())[0]).toMatchObject({ isFavorite: true })
+  await confirmPlatformFavorites(new Set([summary.id]), true)
+  expect(shown()).toBe(true)
+  // 确认之前发出的列表晚到，带着旧值。
+  await receivePlatformPage([{ ...summary, favorite: false }])
+  expect(shown()).toBe(true)
 })
 
 it('列表刷新不抹掉同一封面详情里的多张产出', async () => {

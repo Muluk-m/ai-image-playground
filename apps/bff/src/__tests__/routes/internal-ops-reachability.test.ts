@@ -18,6 +18,7 @@ process.env.PORT = '0'
 process.env.CORS_ALLOWED_ORIGINS = 'https://muvloom.online,https://image.nainma.online'
 process.env.AUTH_PUBLIC_ORIGIN = 'https://api.muvloom.online'
 process.env.AUTH_PUBLIC_ORIGINS = 'https://api.muvloom.online,https://api.nainma.online'
+process.env.PUBLIC_ASSET_BASE_URL = 'https://assets.muvloom.online'
 process.env.DATABASE_URL = databaseUrl
 process.env.OPERATOR_CONFIG_FILE = resolve(bffRoot, 'operator-config.example.json')
 process.env.INTERNAL_API_TOKEN = 'fixture-service-credential-alpha'
@@ -82,13 +83,14 @@ function call(path: string, method: 'PUT' | 'POST', body?: unknown, authorized =
 }
 
 describe('internal network reachability routes & scheduler', () => {
-  it('derives public API and frontend site targets from deployment config', () => {
+  it('derives public API, frontend, and public asset site targets from deployment config', () => {
     const sites = reachabilitySiteTargets()
     expect(sites.map((s) => `${s.host}${s.path}`)).toEqual([
       'api.muvloom.online/health',
       'api.nainma.online/health',
       'muvloom.online/',
       'image.nainma.online/',
+      'assets.muvloom.online/_health',
     ])
   })
 
@@ -169,7 +171,7 @@ describe('internal network reachability routes & scheduler', () => {
       if (row?.status !== 'running') {
         expect(row?.status).toBe('completed')
         expect(row?.alert_delivery).toBe('none')
-        expect(row?.results?.length).toBe(4)
+        expect(row?.results?.length).toBe(5)
         return
       }
       await Bun.sleep(25)

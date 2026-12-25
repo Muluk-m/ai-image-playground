@@ -223,6 +223,7 @@ async function loadKeyState(): Promise<Map<string, KeyStateRow>> {
 export interface WalkGeminiKeysResult {
   key: GeminiDirectKey
   reservationId: string | null
+  releaseSlot?: () => void
 }
 
 export async function walkGeminiDirectKeys(input: {
@@ -232,6 +233,10 @@ export async function walkGeminiDirectKeys(input: {
   reserve?: boolean
   allowCooldown?: boolean
   state?: ReadonlyMap<string, KeyStateRow>
+  /** 可选自定义候选顺序（例如按桶当前在途数升序、同载按 ordinal）。 */
+  orderKeys?: (keys: readonly GeminiDirectKey[]) => GeminiDirectKey[]
+  /** 可选同步占槽钩子：命中空位才继续预占预算；预算不足或读库失败时自动归还槽位。 */
+  tryAcquireSlot?: (key: GeminiDirectKey) => (() => void) | null
 }): Promise<WalkGeminiKeysResult | null> {
   const now = input.now ?? Date.now()
   let keys: GeminiDirectKey[]
@@ -251,11 +256,14 @@ export async function walkGeminiDirectKeys(input: {
     log.warn({ event: 'gemini.direct_key_state_read_failed', err }, 'gemini key state read failed')
     throw new GeminiDirectPoolReadError(err)
   }
-  for (const key of keys) {
+  const ordered = input.orderKeys ? input.orderKeys(keys) : keys
+  for (const key of ordered) {
     if (input.exclude?.has(key.fingerprint) || key.enabled === false) continue
     const row = state.get(key.fingerprint)
     if (row?.disabled_reason) continue
     if (!input.allowCooldown && row?.cooldown_until && row.cooldown_until > now) continue
+    const releaseSlot = input.tryAcquireSlot ? input.tryAcquireSlot(key) : undefined
+    if (input.tryAcquireSlot && !releaseSlot) continue
     const cap = geminiKeyBudgetCapMicroUsd(key.budgetUsd)
     try {
       if (input.reserve) {
@@ -266,13 +274,20 @@ export async function walkGeminiDirectKeys(input: {
           capMicroUsd: cap,
           now,
         })
-        if (!reservationId) continue
-        return { key, reservationId }
+        if (!reservationId) {
+          releaseSlot?.()
+          continue
+        }
+        return { key, reservationId, ...(releaseSlot ? { releaseSlot } : {}) }
       }
       const spent = await geminiKeySpent(key.fingerprint, key.ordinal === 1, now, true)
-      if (spent + input.estimateMicroUsd > cap) continue
-      return { key, reservationId: null }
+      if (spent + input.estimateMicroUsd > cap) {
+        releaseSlot?.()
+        continue
+      }
+      return { key, reservationId: null, ...(releaseSlot ? { releaseSlot } : {}) }
     } catch (err) {
+      releaseSlot?.()
       log.warn(
         { event: 'gemini.direct_budget_read_failed', err, fingerprint: key.label },
         'gemini direct budget read failed',
@@ -299,10 +314,19 @@ export async function reserveGeminiDirectKey(input: {
   exclude?: ReadonlySet<string>
   now?: number
   allowCooldown?: boolean
-}): Promise<{ key: GeminiDirectKey; reservationId: string } | null> {
+  orderKeys?: (keys: readonly GeminiDirectKey[]) => GeminiDirectKey[]
+  tryAcquireSlot?: (key: GeminiDirectKey) => (() => void) | null
+}): Promise<{ key: GeminiDirectKey; reservationId: string; releaseSlot?: () => void } | null> {
   const picked = await walkGeminiDirectKeys({ ...input, reserve: true })
-  if (!picked?.reservationId) return null
-  return { key: picked.key, reservationId: picked.reservationId }
+  if (!picked?.reservationId) {
+    picked?.releaseSlot?.()
+    return null
+  }
+  return {
+    key: picked.key,
+    reservationId: picked.reservationId,
+    ...(picked.releaseSlot ? { releaseSlot: picked.releaseSlot } : {}),
+  }
 }
 
 export async function releaseGeminiDirectKeyReservation(id: string): Promise<void> {

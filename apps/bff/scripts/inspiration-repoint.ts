@@ -1,24 +1,30 @@
 /**
- * Point inspiration items' cover/image at absolute URLs. publicAssetUrl() passes absolute
- * http(s) keys through unchanged.
+ * Point inspiration items' cover/image (and optional referenceImages) at absolute URLs.
+ * publicAssetUrl() passes absolute http(s) keys through unchanged.
  *
  *   bun run scripts/inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>]
- * map.json: { "<id>": { "cover": "<url>?w=320&q=85", "image": "<url>" }, ... }
- * (mirrors the old cms-r2 rows: cover = thumbnail URL with resize query, image = full URL)
+ * map.json:
+ *   {
+ *     "<id>": {
+ *       "cover": "<url>",
+ *       "image": "<url>",
+ *       "referenceImages"?: [{ "key": "<url>", "name": "<label>" }]
+ *     }
+ *   }
  *
  * The map is validated as a whole before anything is written: every URL must be https on an
- * allowed host (default cms-r2.deepclick.com, override with --hosts), without credentials or an
+ * allowed host (default assets.muvloom.online, override with --hosts), without credentials or an
  * explicit port (not even :443), and is stored in its normalized form; every id must exist; published items run
  * the same publish validation the admin edit runs (channels are loaded for it).
  * --apply then updates the whole batch in ONE transaction: it locks every id in the map (including
  * the ones already pointing at their target), aborts without writing if any column of any of them
- * changed since the check, writes only cover_key / image_key in a single UPDATE, records an `inspiration.update`
- * audit per changed item and refreshes the publication once. Either every item ends up at its
- * target or nothing is written. A re-run is a no-op.
+ * changed since the check, writes only cover_key / image_key (and reference_images when specified)
+ * in a single UPDATE, records an `inspiration.update` audit per changed item and refreshes the
+ * publication once. Either every item ends up at its target or nothing is written. A re-run is a no-op.
  */
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { InspirationWriteInput } from '@image-playground/shared'
+import type { InspirationReferenceInput, InspirationWriteInput } from '@image-playground/shared'
 import { asc, inArray, type SQL, sql } from 'drizzle-orm'
 import { config } from '../src/config'
 import { close, db, schema } from '../src/db/client'
@@ -30,16 +36,18 @@ import {
 } from '../src/lib/inspirations'
 import { parseArgs } from './inspiration-cli'
 
-const USAGE = 'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>]'
+const USAGE =
+  'inspiration-repoint.ts <map.json> [--apply] [--operator <id>] [--hosts <a,b>] [--allow-existing-invalid-model]'
 const { file, flags, options } = parseArgs(process.argv.slice(2), {
-  flags: ['--apply'],
+  flags: ['--apply', '--allow-existing-invalid-model'],
   options: ['--operator', '--hosts'],
   usage: USAGE,
 })
 const apply = flags.has('--apply')
+const allowExistingInvalidModel = flags.has('--allow-existing-invalid-model')
 const operatorId = options.get('--operator') ?? 'inspiration-repoint-script'
 const hosts = new Set(
-  (options.get('--hosts') ?? 'cms-r2.deepclick.com')
+  (options.get('--hosts') ?? 'assets.muvloom.online')
     .split(',')
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean),
@@ -48,7 +56,12 @@ const hosts = new Set(
 type Row = typeof schema.inspiration_items.$inferSelect
 /** Keeps one transaction's locks, CASE update and audit insert well within PostgreSQL limits. */
 const MAX_BATCH = 1000
-type Target = { cover: string; image: string }
+const MAX_REFERENCE_IMAGES = 8
+type Target = {
+  cover: string
+  image: string
+  referenceImages?: InspirationReferenceInput[]
+}
 
 /** Stable comparison of a whole row (Date and jsonb values included, key order ignored). */
 const fingerprint = (row: Row): string =>
@@ -82,8 +95,71 @@ function checkUrl(value: unknown): { href: string } | { error: string } {
     return { error: 'explicit port' }
   }
   if (!hosts.has(url.hostname)) return { error: `host ${url.hostname} not allowed` }
+  if (url.href.length > 2048) return { error: 'exceeds 2048 characters' }
   return { href: url.href }
 }
+
+function checkReferences(
+  id: string,
+  value: unknown,
+  problems: string[],
+): InspirationReferenceInput[] | undefined | null {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) {
+    problems.push(`${id}: referenceImages must be an array`)
+    return null
+  }
+  if (value.length > MAX_REFERENCE_IMAGES) {
+    problems.push(`${id}: referenceImages exceeds max ${MAX_REFERENCE_IMAGES}`)
+    return null
+  }
+  const normalized: InspirationReferenceInput[] = []
+  const seenKeys = new Set<string>()
+  let ok = true
+  for (let index = 0; index < value.length; index++) {
+    const item = value[index] as { key?: unknown; name?: unknown } | null
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      problems.push(`${id}: referenceImages[${index}] expected { key, name }`)
+      ok = false
+      continue
+    }
+    const key = checkUrl(item.key)
+    if ('error' in key) {
+      problems.push(`${id}: referenceImages[${index}].key ${key.error}`)
+      ok = false
+    } else if (seenKeys.has(key.href)) {
+      problems.push(`${id}: referenceImages[${index}].key duplicates an earlier reference`)
+      ok = false
+    } else {
+      seenKeys.add(key.href)
+    }
+    const rawName = item.name
+    const trimmedName = typeof rawName === 'string' ? rawName.trim() : ''
+    if (
+      typeof rawName !== 'string' ||
+      /[\u0000-\u001f\u007f]/.test(rawName) ||
+      !trimmedName ||
+      trimmedName.length > 256
+    ) {
+      problems.push(
+        `${id}: referenceImages[${index}].name must be a non-empty string of at most 256 characters`,
+      )
+      ok = false
+    }
+    if ('href' in key && trimmedName && trimmedName.length <= 256) {
+      normalized.push({ key: key.href, name: trimmedName })
+    }
+  }
+  return ok ? normalized : null
+}
+
+const sameReferences = (
+  current: InspirationReferenceInput[],
+  next?: InspirationReferenceInput[],
+): boolean =>
+  next === undefined ||
+  (current.length === next.length &&
+    current.every((ref, index) => ref.key === next[index]?.key && ref.name === next[index]?.name))
 
 const withUrls = (row: Row, url: Target): InspirationWriteInput => ({
   id: row.id,
@@ -99,7 +175,7 @@ const withUrls = (row: Row, url: Target): InspirationWriteInput => ({
   tags: row.tags,
   coverKey: url.cover,
   imageKey: url.image,
-  referenceImages: row.reference_images,
+  referenceImages: url.referenceImages ?? row.reference_images,
   skillName: row.skill_name,
   sourceUrl: row.source_url,
   author: row.author,
@@ -109,7 +185,7 @@ const withUrls = (row: Row, url: Target): InspirationWriteInput => ({
 try {
   const raw: unknown = JSON.parse(await Bun.file(resolve(process.cwd(), file)).text())
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error(`${file} must be an object of { "<id>": { cover, image } }`)
+    throw new Error(`${file} must be an object of { "<id>": { cover, image, referenceImages? } }`)
   }
   const channels = initChannels(config.channelsFile ?? undefined)
   for (const warning of channels.warnings) console.log(`  ! channels: ${warning}`)
@@ -121,17 +197,23 @@ try {
   }
   const targets = new Map<string, Target>()
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    const entry = value as { cover?: unknown; image?: unknown } | null
-    if (!entry || typeof entry !== 'object') {
-      problems.push(`${id}: expected { cover, image }`)
+    const entry = value as { cover?: unknown; image?: unknown; referenceImages?: unknown } | null
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`${id}: expected { cover, image, referenceImages? }`)
       continue
     }
     const cover = checkUrl(entry.cover)
     const image = checkUrl(entry.image)
+    const referenceImages = checkReferences(id, entry.referenceImages, problems)
     if ('error' in cover) problems.push(`${id}: cover ${cover.error}`)
     if ('error' in image) problems.push(`${id}: image ${image.error}`)
-    if ('href' in cover && 'href' in image)
-      targets.set(id, { cover: cover.href, image: image.href })
+    if ('href' in cover && 'href' in image && referenceImages !== null) {
+      targets.set(id, {
+        cover: cover.href,
+        image: image.href,
+        ...(referenceImages !== undefined ? { referenceImages } : {}),
+      })
+    }
   }
   const snapshot: Row[] = targets.size
     ? await db
@@ -148,7 +230,11 @@ try {
       problems.push(`${id}: missing`)
       continue
     }
-    if (row.cover_key === url.cover && row.image_key === url.image) {
+    if (
+      row.cover_key === url.cover &&
+      row.image_key === url.image &&
+      sameReferences(row.reference_images, url.referenceImages)
+    ) {
       unchanged++
       continue
     }
@@ -157,8 +243,14 @@ try {
         await validateForPublish(withUrls(row, url))
       } catch (error) {
         if (!(error instanceof InspirationOperationError)) throw error
-        problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
-        continue
+        if (allowExistingInvalidModel && error.code === 'invalid_model') {
+          console.log(
+            `  ~ ${id}: keeping existing retired model ${row.recommended_provider}/${row.recommended_model}`,
+          )
+        } else {
+          problems.push(`${id}: ${error.code} (published items are re-validated on update)`)
+          continue
+        }
       }
     }
     rows.push({ row, url })
@@ -167,8 +259,15 @@ try {
     `${apply ? 'APPLY' : 'DRY RUN'}: ${rows.length} to update, ${unchanged} already pointing, ` +
       `${problems.length} problems`,
   )
-  for (const { row, url } of rows)
-    console.log(`  ${row.id}\t${row.status}\t${row.cover_key} -> ${url.cover} | ${url.image}`)
+  for (const { row, url } of rows) {
+    const refNote =
+      url.referenceImages !== undefined
+        ? ` (refs: ${row.reference_images.length} -> ${url.referenceImages.length})`
+        : ''
+    console.log(
+      `  ${row.id}\t${row.status}\t${row.cover_key} -> ${url.cover} | ${url.image}${refNote}`,
+    )
+  }
   for (const p of problems) console.log(`  ! ${p}`)
   if (problems.length) process.exitCode = 1
   else if (!apply) console.log('Nothing written. Re-run with --apply to update.')
@@ -206,11 +305,23 @@ try {
           rows.map(({ row, url }) => sql`WHEN ${row.id} THEN ${pick(url)}`),
           sql` `,
         )} END`
+      const rowsWithReferences = rows.filter(({ url }) => url.referenceImages !== undefined)
       const updated = await tx
         .update(schema.inspiration_items)
         .set({
           cover_key: column((url) => url.cover),
           image_key: column((url) => url.image),
+          ...(rowsWithReferences.length > 0
+            ? {
+                reference_images: sql`CASE ${schema.inspiration_items.id} ${sql.join(
+                  rowsWithReferences.map(
+                    ({ row, url }) =>
+                      sql`WHEN ${row.id} THEN ${JSON.stringify(url.referenceImages)}::text::jsonb`,
+                  ),
+                  sql` `,
+                )} ELSE ${schema.inspiration_items.reference_images} END`,
+              }
+            : {}),
           updated_at: now,
           updated_by: operatorId,
         })
@@ -234,7 +345,13 @@ try {
           details: {
             bulk: true,
             script: 'inspiration-repoint',
-            from: { cover: row.cover_key, image: row.image_key },
+            from: {
+              cover: row.cover_key,
+              image: row.image_key,
+              ...(url.referenceImages !== undefined
+                ? { referenceImages: row.reference_images }
+                : {}),
+            },
             to: url,
           },
           created_at: now,

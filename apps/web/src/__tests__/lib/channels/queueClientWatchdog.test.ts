@@ -391,6 +391,34 @@ describe('队列轮询与取图的超时、兜底', () => {
       fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
     ).rejects.toThrow()
     expect(notFound.counts.image).toBe(1)
+    expect(stagePostHog()).toEqual([['image-exhausted', true]])
+    expect(reportClientError.mock.calls[0]?.[2]).toMatchObject({
+      stage: 'image-exhausted',
+      httpStatus: 404,
+      failureKind: 'http',
+    })
+
+    vi.restoreAllMocks()
+    reportClientError.mockReset()
+    const timeoutThenHttp = routeFetch({
+      image: (n) => (n === 1 ? hang() : json({ error: 'unavailable' }, 503)),
+    })
+    const failedAfterRetry = expect(
+      fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png'),
+    ).rejects.toThrow()
+    await vi.runAllTimersAsync()
+    await failedAfterRetry
+    expect(timeoutThenHttp.counts.image).toBe(2)
+    expect(stagePostHog()).toEqual([
+      ['image-timeout', false],
+      ['image-exhausted', true],
+    ])
+    expect(reportClientError.mock.calls[1]?.[2]).toMatchObject({
+      stage: 'image-exhausted',
+      attempt: 2,
+      httpStatus: 503,
+      failureKind: 'http',
+    })
 
     vi.restoreAllMocks()
     reportClientError.mockReset()
