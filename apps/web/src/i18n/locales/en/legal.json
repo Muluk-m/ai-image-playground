@@ -40,7 +40,7 @@
     },
     "cookies": {
       "title": "Cookies and local storage",
-      "body": "We use necessary cookies or similar technology to keep you signed in, and local storage for interface language, theme, and drafts that have not been synced. These are not cross-site advertising cookies.\n\nWe use PostHog to understand product usage and investigate problems, including page views, feature usage, performance, errors, and session replays. It stores an identifier in your browser and receives your user ID, username, and nickname. We do not intentionally send it your prompts, images, or email address, and session replays mask text, inputs, and images. This data is not used for advertising.\n\nClearing them in the browser can sign you out, reset language, or remove local works that were never uploaded."
+      "body": "We use necessary cookies or similar technology to keep you signed in, and local storage for interface language, theme, and drafts that have not been synced. These are not cross-site advertising cookies.\n\nWe use PostHog to understand product usage and investigate problems, including page views, feature usage, performance, errors, and session replays. It stores an identifier in your browser and receives user and device IDs, generation status and timing, credit usage, order IDs, amounts, and payment status. We do not intentionally send it your prompts, images, or email address. Session replays mask text, inputs, and images. This data is not used for advertising.\n\nClearing them in the browser can sign you out, reset language, or remove local works that were never uploaded."
     },
     "providers": {
       "title": "Third-party AI and processors",
