@@ -6,6 +6,7 @@ import {
   AUTH_SESSION_EXPIRED_EVENT,
   AuthRequestError,
   authenticatedBffFetch,
+  discardStartupUser,
   fetchCliConnections,
   fetchLoginOptions,
   fetchOAuthProviders,
@@ -126,6 +127,13 @@ describe('auth client', () => {
     answer(Response.json({ user: USER }))
     await expect(taken).resolves.toEqual(other)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards the startup lookup without handing it out', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    preloadCurrentUser()
+    discardStartupUser()
+    expect(takeStartupUser()).toBeNull()
   })
 
   it('logs in with JSON and an included credential cookie', async () => {

@@ -145,8 +145,13 @@ export function preloadCurrentUser(): void {
   startupUser = { user, at: Date.now(), mark: rememberedUserMark() }
 }
 
+/** 启动失败时丢弃预取结果，重试会重新查询。 */
+export function discardStartupUser(): void {
+  startupUser = null
+}
+
 /**
- * 只给一次：重试和会话轮换之后都要重新问；能力清单没加载成时由启动流程取走丢弃。
+ * 只给一次：重试和会话轮换之后都要重新问。
  * 放太久，或期间别的标签页换过账号，也返回 null 让调用方重新问，免得身份与 Cookie 对不上。
  */
 export function takeStartupUser(): Promise<AuthUserView> | null {
