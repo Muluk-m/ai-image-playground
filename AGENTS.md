@@ -104,7 +104,7 @@ CodeQL 只报告、不拦合并；落在本 PR 改动上的高危告警按严重
 - **合并不等于上线，何时发布由 Nain 决定。** 合并后在汇报里列出待发布的改动（`scripts/release-status.sh`）。Nain 说发布或回滚后，用 `scripts/release.sh --include <sha>`，它会自动去重和复用进行中的发布；不裸跑 `gh workflow run deploy.yml`，不绕过流水线。macmini2 手工发布只作应急。
 - **上线后要冒烟。** 核对线上版本，再实测改到的功能：接口用只读请求，界面在浏览器里看，关键流程用测试账号。结果写进 PR 评论；不过就开修复或回滚 PR，合并后再发布一次。
 - **交付不能停在本地。** 指定测试环境或明确暂不上生产时，推送后自动走 `scripts/test-sync.sh <工作分支>`，跟进 Deploy test，核对版本并实测。不把已推送或已触发当作完成；测试通过不代表获准上生产。
-- **推 `test` 只用 `scripts/test-sync.sh`**，不手工推、不在 `test` 上改代码。测试环境有独立的数据库和 R2 桶。
+- **推 `test` 只用 `scripts/test-sync.sh`**，不手工推、不在 `test` 上改代码。唯一例外是脚本报合并冲突（退出码 3）：从 `origin/test` 建 relay worktree 解决，过 Web checks 后快进推送。测试环境有独立的数据库和 R2 桶。
 - **前端发布只用 `scripts/pages-release.sh muvloom|test|admin`**，不直接调 `scripts/pages-deploy.sh`（漏掉分支参数会把未合并的代码发到生产）。企业域名与 muvloom 是同一个项目，共用后端，登录方式按 origin 决定；配置里的 `paid` 就是生产。
 - VPS 只接收镜像，不安装依赖、不编译。不得强停在途执行器。
 - 只有绕过流水线、手工改生产服务器或生产数据要 Nain 批准。
