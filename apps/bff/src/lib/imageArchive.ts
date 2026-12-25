@@ -113,14 +113,10 @@ export async function archiveInputImages(
   const sources = request.mask ? [...inputs, request.mask] : inputs
   if (sources.length === 0) return archived
 
-  const images = sources.map((source) => {
-    const decoded = decodeDataUrl(source)
-    return { bytes: decoded.bytes, mime: inputImageMime(decoded.bytes, decoded.mime) }
-  })
   if (options.durable) {
-    // 归档结果时会按同一上限校验输入；在这里拦下，别等花钱生成完才发现存不了。
+    // 归档结果时会按同一上限校验输入；在这里拦下，别等花钱生成完才发现存不了。只看长度，不解码。
     const limit = config.operator.quotas['sync:asset-image-bytes']
-    if (images.some((image) => image.bytes.length > limit))
+    if (sources.some((source) => dataUrlByteLength(source) > limit))
       throw new TypeError(`input image exceeds ${limit} bytes`)
   }
 
@@ -128,10 +124,13 @@ export async function archiveInputImages(
   // 标记先落盘再写图：之后无论在哪一步中断，写进去的图都找得回来。
   if (options.durable)
     await writeWithRetry(pendingInputsKey(taskId), new Uint8Array([1]), 'text/plain', store)
-  const refs = await mapInputImages(images, async (image, index): Promise<StoredImageRef> => {
+  // 解码放在受限的并发里：一单最多十几张，全部解开会同时占住内存。
+  const refs = await mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
+    const { bytes, mime: declared } = decodeDataUrl(source)
+    const mime = inputImageMime(bytes, declared)
     const object = `${taskId}/in/${index}`
-    await writeWithRetry(object, image.bytes, image.mime, store)
-    return { object, mime: image.mime, ...(options.durable ? { store: 'durable' as const } : {}) }
+    await writeWithRetry(object, bytes, mime, store)
+    return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
   })
   if (inputs.length) archived.input_images = refs.slice(0, inputs.length)
   if (request.mask) archived.mask = refs[inputs.length]!
@@ -464,6 +463,13 @@ async function writeWithRetry(
     `Object storage write failed for ${key} after ${STORAGE_WRITE_ATTEMPTS} attempts`,
     { cause: lastError },
   )
+}
+
+/** base64 正文解码后的字节数，不分配缓冲区。 */
+function dataUrlByteLength(value: string): number {
+  const length = value.length - (value.indexOf(',') + 1)
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  return Math.floor((length * 3) / 4) - padding
 }
 
 export function decodeDataUrl(value: string): { bytes: Uint8Array; mime: string } {
