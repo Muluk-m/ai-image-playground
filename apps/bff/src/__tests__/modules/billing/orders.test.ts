@@ -236,7 +236,8 @@ it('confirms a real receipt before a user claim and prevents duplicate fulfilmen
       return new Response(null)
     },
   })
-  const confirm = () => request('POST', `/internal/admin/private/billing/orders/${order.id}/confirm`, receipt)
+  const confirm = () =>
+    request('POST', `/internal/admin/private/billing/orders/${order.id}/confirm`, receipt)
   const results = await Promise.all([confirm(), confirm()]).finally(async () => {
     await analytics.flushAnalytics()
     config.operator = previous

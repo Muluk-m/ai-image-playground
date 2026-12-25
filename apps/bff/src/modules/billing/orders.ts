@@ -453,15 +453,15 @@ export async function confirmOrder(
     if (!completed) throw new Error('order_missing')
     return { row: completed, changed: true }
   })
-  const order = presentOrder(row)
   if (changed) {
-    captureOrderPaid(order)
     await notifyUserEvent(db, row.user_id, {
       type: 'billing_changed',
       reason: 'order_completed',
       orderId: row.id,
     })
   }
+  const order = await presentOrder(row)
+  if (changed) captureOrderPaid(order)
   return order
 }
 

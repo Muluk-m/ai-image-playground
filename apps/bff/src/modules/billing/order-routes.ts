@@ -2,10 +2,7 @@ import { Elysia, t } from 'elysia'
 import { capabilityUnavailable, isCapabilityEnabled } from '../../lib/capabilities'
 import { requireInternalService, requireUser } from '../../lib/user-auth'
 import { adminOperator, validateAdminOperator } from './admin-operator'
-import {
-  captureOrderCreated,
-  captureOrderPaymentClaimed,
-} from './order-analytics'
+import { captureOrderCreated, captureOrderPaymentClaimed } from './order-analytics'
 import {
   adminOrder,
   confirmOrder,

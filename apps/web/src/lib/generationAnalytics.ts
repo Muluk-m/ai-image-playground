@@ -150,14 +150,20 @@ export function generationResultRef<T extends HTMLImageElement | HTMLVideoElemen
   }
 }
 
-function observeGenerationResult(taskId: string, element: HTMLImageElement | HTMLVideoElement, surface: string, delivery: Delivery) {
+function observeGenerationResult(
+  taskId: string,
+  element: HTMLImageElement | HTMLVideoElement,
+  surface: string,
+  delivery: Delivery,
+) {
   let intersecting = false
   let active = true
   const video = element instanceof HTMLVideoElement
   const readyEvent = video ? 'loadeddata' : 'load'
   const visible = () => {
     if (
-      !active || !intersecting ||
+      !active ||
+      !intersecting ||
       document.visibilityState !== 'visible' ||
       !element.isConnected ||
       delivery.visible ||

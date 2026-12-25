@@ -4,8 +4,8 @@ import { setClientStorageScope } from '../../lib/authScope'
 import {
   generationIntent,
   generationRequest,
-  mediaFetchStarted,
   generationResultRef,
+  mediaFetchStarted,
   recordGenerationDelivery,
 } from '../../lib/generationAnalytics'
 import { trackEvent } from '../../lib/posthog'
@@ -112,30 +112,38 @@ it('links fan-out to one intent and counts only the first loaded result visible 
 
 it('loads an on-screen first frame without playback and disconnects detached media', () => {
   const disconnect = vi.fn()
-  let intersect: (entries: {isIntersecting:boolean; intersectionRatio:number}[])=>void = () => {throw new Error('missing observer')}
-  vi.stubGlobal('IntersectionObserver',class {
-    constructor(callback: typeof intersect){intersect = callback}
-    observe() {}
-    disconnect = disconnect
-  })
-  vi.spyOn(document,'visibilityState','get').mockReturnValue('visible')
-  const intent = generationIntent('video','model',1,1,0,false)
-  generationRequest(intent,'video-request')?.('video-task')
+  let intersect: (entries: { isIntersecting: boolean; intersectionRatio: number }[]) => void =
+    () => {
+      throw new Error('missing observer')
+    }
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: typeof intersect) {
+        intersect = callback
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const intent = generationIntent('video', 'model', 1, 1, 0, false)
+  generationRequest(intent, 'video-request')?.('video-task')
   recordGenerationDelivery('video-task')
   const video = document.createElement('video')
-  video.preload='metadata'
+  video.preload = 'metadata'
   document.body.append(video)
-  const attach = generationResultRef<HTMLVideoElement>('video-task','library')
-  if(typeof attach !== 'function') throw new Error('missing video ref')
+  const attach = generationResultRef<HTMLVideoElement>('video-task', 'library')
+  if (typeof attach !== 'function') throw new Error('missing video ref')
   const detach = attach(video)
-  const entry = [{isIntersecting:true,intersectionRatio:1}]
+  const entry = [{ isIntersecting: true, intersectionRatio: 1 }]
   expect(video.preload).toBe('metadata')
   intersect(entry)
   expect(video.preload).toBe('auto')
   detach?.()
   expect(disconnect).toHaveBeenCalledTimes(1)
   vi.mocked(trackEvent).mockClear()
-  Object.defineProperty(video,'readyState',{value:2})
+  Object.defineProperty(video, 'readyState', { value: 2 })
   video.dispatchEvent(new Event('loadeddata'))
   document.dispatchEvent(new Event('visibilitychange'))
   intersect(entry)
@@ -143,7 +151,10 @@ it('loads an on-screen first frame without playback and disconnects detached med
   attach(video)
   intersect(entry)
   expect(video.paused).toBe(true)
-  expect(trackEvent).toHaveBeenCalledWith({event:'generation_result_visible', properties:expect.objectContaining({task_id:'video-task'})})
+  expect(trackEvent).toHaveBeenCalledWith({
+    event: 'generation_result_visible',
+    properties: expect.objectContaining({ task_id: 'video-task' }),
+  })
 })
 it('distinguishes exhausted downloads from submission failures and drops work after an account switch', () => {
   setClientStorageScope('old')
