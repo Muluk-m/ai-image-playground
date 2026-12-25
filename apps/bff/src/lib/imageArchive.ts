@@ -7,7 +7,9 @@ import type {
   VideoRequest,
 } from '@image-playground/shared'
 import { MaskedOutputError } from '../modules/agent/contracts'
+import { isCapabilityEnabled } from './capabilities'
 import { durableMediaStore } from './durableMediaStore'
+import { log } from './logger'
 import { type ObjectStore, objectStore, readObjectWithinLimit } from './objectStore'
 import { isAbortError } from './queueProvider'
 import { SafeFetchError } from './safeFetch'
@@ -63,35 +65,84 @@ export function isStoredImageRef(value: unknown): value is StoredImageRef {
   return typeof ref.object === 'string' && ref.object.length > 0 && typeof ref.mime === 'string'
 }
 
+/** 同一条任务的几张输入同时读写的上限：省掉逐张往返，又不让一条多图任务占满带宽和内存。 */
+const INPUT_IMAGE_CONCURRENCY = 3
+
+/** 按原顺序交回；有一张失败就抛出，但等在途的都收尾，调用方随后的前缀清理才删得干净。 */
+async function mapInputImages<T, R>(
+  items: readonly T[],
+  work: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  const failures: unknown[] = []
+  let next = 0
+  const lane = async () => {
+    while (next < items.length && failures.length === 0) {
+      const index = next++
+      try {
+        results[index] = await work(items[index]!, index)
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(INPUT_IMAGE_CONCURRENCY, items.length) }, lane))
+  if (failures.length > 0) throw failures[0]
+  return results
+}
+
+/**
+ * 提交时把输入原件写进对象存储，请求里换成引用。
+ * `durable`：直接写进长期存储，执行器就不必在调模型之前再复制一遍。
+ */
 export async function archiveInputImages(
   taskId: string,
   request: SubmitRequest,
+  options: { durable?: boolean } = {},
 ): Promise<PersistedSubmitRequest> {
   const archived = { ...request } as PersistedSubmitRequest
-  let index = 0
+  const inputs = request.input_images ?? []
+  const sources = request.mask ? [...inputs, request.mask] : inputs
+  if (sources.length === 0) return archived
 
-  if (request.input_images?.length) {
-    const refs: StoredImageRef[] = []
-    for (const input of request.input_images) {
-      const decoded = decodeDataUrl(input)
-      const mime = inputImageMime(decoded.bytes, decoded.mime)
-      const ref = { object: `${taskId}/in/${index}`, mime }
-      await writeWithRetry(ref.object, decoded.bytes, mime)
-      refs.push(ref)
-      index++
-    }
-    archived.input_images = refs
-  }
-
-  if (request.mask) {
-    const decoded = decodeDataUrl(request.mask)
+  const store = options.durable ? durableMediaStore() : objectStore()
+  const refs = await mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
+    const decoded = decodeDataUrl(source)
     const mime = inputImageMime(decoded.bytes, decoded.mime)
-    const ref = { object: `${taskId}/in/${index}`, mime }
-    await writeWithRetry(ref.object, decoded.bytes, mime)
-    archived.mask = ref
-  }
-
+    const object = `${taskId}/in/${index}`
+    await writeWithRetry(object, decoded.bytes, mime, store)
+    return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
+  })
+  if (inputs.length) archived.input_images = refs.slice(0, inputs.length)
+  if (request.mask) archived.mask = refs[inputs.length]!
   return archived
+}
+
+/** 与执行器的 cloudArchive 同一口径：登录用户的输入最终都要进长期存储，提交时一次写到位。 */
+export function archiveTaskInputs(
+  taskId: string,
+  request: SubmitRequest,
+  userId: string | null | undefined,
+): Promise<PersistedSubmitRequest> {
+  return archiveInputImages(taskId, request, {
+    durable: Boolean(userId && isCapabilityEnabled('accounts:sync')),
+  })
+}
+
+/** 没有任务行引用这个前缀了。普通前缀删不掉有 bucket lifecycle 兜底；长期存储没有，删不掉就记一条。 */
+export async function discardArchivedInputs(taskId: string): Promise<void> {
+  const stores = isCapabilityEnabled('accounts:sync')
+    ? [objectStore, durableMediaStore]
+    : [objectStore]
+  const results = await Promise.allSettled(
+    stores.map(async (store) => store().deletePrefix(`${taskId}/in/`)),
+  )
+  for (const result of results)
+    if (result.status === 'rejected')
+      log.warn(
+        { event: 'task.input_discard_failed', taskId, err: String(result.reason) },
+        'abandoned task inputs left in object storage',
+      )
 }
 
 export async function hydrateInputImages(
@@ -111,22 +162,15 @@ export async function hydrateInputImages(
     ...upstreamRequest
   } = request as PersistedSubmitRequest
   const hydrated = { ...upstreamRequest } as HydratedSubmitRequest
-  if (request.input_images) {
-    const inputs: string[] = []
-    for (const input of request.input_images) {
-      inputs.push(
-        isStoredImageRef(input)
-          ? await hydrateObjectRef(input, options.maxBytes, options.onObjectRead)
-          : input,
-      )
-    }
-    hydrated.input_images = inputs
-  }
-  if (request.mask) {
-    hydrated.mask = isStoredImageRef(request.mask)
-      ? await hydrateObjectRef(request.mask, options.maxBytes, options.onObjectRead)
-      : request.mask
-  }
+  const inputs = request.input_images ?? []
+  const sources = request.mask ? [...inputs, request.mask] : inputs
+  const images = await mapInputImages(sources, async (source) =>
+    isStoredImageRef(source)
+      ? hydrateObjectRef(source, options.maxBytes, options.onObjectRead)
+      : source,
+  )
+  if (request.input_images) hydrated.input_images = images.slice(0, inputs.length)
+  if (request.mask) hydrated.mask = images[inputs.length]!
   const video = request.video as PersistedVideoRequest | undefined
   const source = video?.source_video
   if (video && source) {

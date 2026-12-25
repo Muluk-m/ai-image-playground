@@ -242,12 +242,14 @@ it('升级前的带参考图任务也校验原参数并保留永久重试回执'
 
 it('旧任务参考图不可读时保留原任务，不把重试变成新生成', async () => {
   const { objectStore } = await import('../../lib/objectStore')
+  const { durableMediaStore } = await import('../../lib/durableMediaStore')
   const legacyInput = { ...input, input_images: ['data:image/png;base64,aGVsbG8='] }
   const original = await (
     await request('/v1/queue/openai-compat/gpt-image-2/submit', deviceA, legacyInput)
   ).json()
   await db.delete(schema.generation_commands)
   await objectStore().deletePrefix(`${original.request_id}/`)
+  await durableMediaStore().deletePrefix(`${original.request_id}/`)
   const retried = await request('/v1/queue/openai-compat/gpt-image-2/submit', deviceB, legacyInput)
   expect(retried.status).toBe(503)
   expect(await db.select({ id: schema.tasks.id }).from(schema.tasks)).toEqual([
