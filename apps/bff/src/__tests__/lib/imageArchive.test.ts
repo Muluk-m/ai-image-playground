@@ -12,6 +12,7 @@ const {
   ObjectStorageError,
   SourceImageFetchError,
 } = await import('../../lib/imageArchive')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { isRetryableError } = await import('../../lib/retry')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { InMemoryObjectStore } = await import('../helpers/inMemoryObjectStore')
@@ -71,6 +72,47 @@ describe('archiveInputImages', () => {
       input_images: [{ object: 'task-jpeg/in/0', mime: 'image/png' }],
     })
     expect(old.input_images?.[0]).toBe(`data:image/jpeg;base64,${JPEG_8X8_BASE64}`)
+  })
+
+  it('writes durable inputs once, in order, and reads them back from durable storage', async () => {
+    const durable = Object.assign(new InMemoryObjectStore(), {
+      sign: (key: string) => `https://storage.example.test/${key}`,
+    })
+    setDurableMediaStoreForTesting(durable)
+    try {
+      const images = await Promise.all(
+        ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#000000'].map(async (background) => {
+          const png = await sharp({ create: { width: 2, height: 2, channels: 4, background } })
+            .png()
+            .toBuffer()
+          return `data:image/png;base64,${png.toString('base64')}`
+        }),
+      )
+      const request = await archiveInputImages(
+        'task-durable',
+        { prompt: 'edit', input_images: images.slice(0, 4), mask: images[4]! },
+        { durable: true },
+      )
+      expect(request.input_images).toEqual(
+        [0, 1, 2, 3].map((index) => ({
+          object: `task-durable/in/${index}`,
+          mime: 'image/png',
+          store: 'durable',
+        })),
+      )
+      expect(request.mask).toEqual({
+        object: 'task-durable/in/4',
+        mime: 'image/png',
+        store: 'durable',
+      })
+      expect(store.objects.size).toBe(0)
+
+      const hydrated = await hydrateInputImages(request)
+      expect(hydrated.input_images).toEqual(images.slice(0, 4))
+      expect(hydrated.mask).toBe(images[4])
+    } finally {
+      setDurableMediaStoreForTesting()
+    }
   })
 })
 

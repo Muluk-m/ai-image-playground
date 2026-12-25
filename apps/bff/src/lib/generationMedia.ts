@@ -324,7 +324,10 @@ export async function durableGenerationInputs(
   }
 }
 
-function preserveGenerationInputs(request: PersistedSubmitRequest) {
+async function preserveGenerationInputs(request: PersistedSubmitRequest) {
+  // 新提交的输入一开始就写在长期存储里；这里只剩旧任务要搬，不为它去排全局的传输名额。
+  const refs = [...(request.input_images ?? []), ...(request.mask ? [request.mask] : [])]
+  if (refs.every((ref) => ref.store === 'durable')) return request
   return withMediaTransfer(async () => {
     const preserve = async (ref: NonNullable<PersistedSubmitRequest['mask']>) => {
       if (ref.store === 'durable') return ref
