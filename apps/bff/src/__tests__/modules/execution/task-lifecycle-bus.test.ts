@@ -82,7 +82,7 @@ describe('TaskLifecycleBus registration', () => {
       'agent-wake',
       'agent-job-settlement',
       'task-settled-event',
-      'product-analytics',
+      'generation-analytics',
     ])
   })
 

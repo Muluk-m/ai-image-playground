@@ -191,8 +191,9 @@ async function notifyTaskSettled(targets: Array<{ userId: string; taskId: string
     await notifyUserEvent(db, userId, { type: 'task_settled', taskId })
 }
 
-const productAnalyticsListener: TaskLifecycleListener = {
-  id: 'product-analytics',
+/** 产品分析：终态提交后记 generation_completed / failed / cancelled，不阻塞也不抛错。 */
+const generationAnalyticsListener: TaskLifecycleListener = {
+  id: 'generation-analytics',
   stage: 'after-settlement',
   async afterTaskFinished(event) {
     try {
@@ -220,7 +221,7 @@ const DEFAULT_TASK_LIFECYCLE_LISTENERS: readonly TaskLifecycleListener[] = [
   agentWakeListener,
   agentJobSettlementListener,
   taskSettledEventListener,
-  productAnalyticsListener,
+  generationAnalyticsListener,
 ]
 
 /**
