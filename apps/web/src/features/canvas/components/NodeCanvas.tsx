@@ -484,8 +484,9 @@ function Picture({
     <NodePicture
       displayedTask={() => {
         if (!canvas || !fileId) return
-        const result = canvasMainResult(canvas.doc,nodeId)
-        if (result?.source.type === 'queue' && result.display?.fileId === fileId) return result.source.taskId
+        const result = canvasMainResult(canvas.doc, nodeId)
+        if (result?.source.type === 'queue' && result.display?.fileId === fileId)
+          return result.source.taskId
       }}
       source={record}
       identity={upload.meta?.contentIdentity ?? fileId}

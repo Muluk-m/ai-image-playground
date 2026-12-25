@@ -14,7 +14,12 @@ import { getPublicChannels } from './channels/publicChannels'
 import type { ClientProfile } from './channels/types'
 import { isClientCapabilityEnabled } from './clientCapabilities'
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
-import { type GenerationIntent, generationIntent, generationRequest, recordGenerationDelivery } from './generationAnalytics'
+import {
+  type GenerationIntent,
+  generationIntent,
+  generationRequest,
+  recordGenerationDelivery,
+} from './generationAnalytics'
 import type { CallApiResult } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
 import {
@@ -363,48 +368,53 @@ function runUnit<H>(
   }
   const send = () => {
     let taskId: string | undefined
-    return superviseGeneration(handle, report, async () => {
-      let finish: ((taskId?: string) => void) | undefined
-      try {
-        // 要发的东西可能得现取（续跑时输入图只存了 id，位图在 IndexedDB 里）：取不到也是
-        // 本次提交失败，与请求失败同一条标错和结算通知路径。
-        const unit = typeof source === 'function' ? await source() : source
-        // 落盘失败也是本次提交失败：必须走同一条标错和结算通知路径，不能留一条永久 running 的任务。
-        await report.persisted?.(handle)
-        finish = generationRequest(intent, unit.clientRequestId)
-        return await callImageApi({
-          settings,
-          outputRetention: unit.outputRetention,
-          stageAuthorization: unit.stageAuthorization,
-          prompt: unit.prompt,
-          params: unit.params,
-          // 云媒体里的图按身份交给 BFF，由服务端读字节、按同一口径压缩；带遮罩时要像素对齐，
-          // 软遮罩降级也得在本机画标注图，所以仍取原图。
-          inputImageDataUrls: await Promise.all(
-            unit.inputImageDataUrls.map((source) =>
-              !unit.maskDataUrl && mediaIdentity(source)
-                ? source
-                : resolveMediaSource(source, 'original', true),
+    return superviseGeneration(
+      handle,
+      report,
+      async () => {
+        let finish: ((taskId?: string) => void) | undefined
+        try {
+          // 要发的东西可能得现取（续跑时输入图只存了 id，位图在 IndexedDB 里）：取不到也是
+          // 本次提交失败，与请求失败同一条标错和结算通知路径。
+          const unit = typeof source === 'function' ? await source() : source
+          // 落盘失败也是本次提交失败：必须走同一条标错和结算通知路径，不能留一条永久 running 的任务。
+          await report.persisted?.(handle)
+          finish = generationRequest(intent, unit.clientRequestId)
+          return await callImageApi({
+            settings,
+            outputRetention: unit.outputRetention,
+            stageAuthorization: unit.stageAuthorization,
+            prompt: unit.prompt,
+            params: unit.params,
+            // 云媒体里的图按身份交给 BFF，由服务端读字节、按同一口径压缩；带遮罩时要像素对齐，
+            // 软遮罩降级也得在本机画标注图，所以仍取原图。
+            inputImageDataUrls: await Promise.all(
+              unit.inputImageDataUrls.map((source) =>
+                !unit.maskDataUrl && mediaIdentity(source)
+                  ? source
+                  : resolveMediaSource(source, 'original', true),
+              ),
             ),
-          ),
-          ...(unit.maskDataUrl ? { maskDataUrl: unit.maskDataUrl } : {}),
-          clientRequestId: unit.clientRequestId,
-          onQueueSubmitted: (requestId) => {
-            taskId = requestId
-            finish?.(requestId)
-            report.accepted(handle, { kind: 'queue', requestId })
-            notifyPrivateSubmissionAccepted()
-            acknowledge()
-          },
-          onQueueStatus: (phase) => report.progress(handle, phase),
-        })
-      } finally {
-        finish?.()
-        // 受理回调里已经决议过则这是空操作。提交失败、测试替身或不叫 onQueueSubmitted 的
-        // 路径也要在这里解锁，不能让按钮一直转圈。
-        acknowledge()
-      }
-    }, () => taskId)
+            ...(unit.maskDataUrl ? { maskDataUrl: unit.maskDataUrl } : {}),
+            clientRequestId: unit.clientRequestId,
+            onQueueSubmitted: (requestId) => {
+              taskId = requestId
+              finish?.(requestId)
+              report.accepted(handle, { kind: 'queue', requestId })
+              notifyPrivateSubmissionAccepted()
+              acknowledge()
+            },
+            onQueueStatus: (phase) => report.progress(handle, phase),
+          })
+        } finally {
+          finish?.()
+          // 受理回调里已经决议过则这是空操作。提交失败、测试替身或不叫 onQueueSubmitted 的
+          // 路径也要在这里解锁，不能让按钮一直转圈。
+          acknowledge()
+        }
+      },
+      () => taskId,
+    )
   }
   return { send, acknowledged, acknowledge }
 }
@@ -432,7 +442,7 @@ export async function superviseGeneration<H, R>(
     if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus
     else if (received) failure.deliveryStatus = 'retryable'
     else notifyPrivateSubmissionError(err)
-    if (received) recordGenerationDelivery(acceptedTask?.(),true)
+    if (received) recordGenerationDelivery(acceptedTask?.(), true)
     report.failed(handle, failure)
   } finally {
     // 预扣此刻已经结算（成功扣费、失败退回），顶栏余额与提交门禁跟着刷新。

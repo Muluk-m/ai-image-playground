@@ -91,7 +91,10 @@ export function mediaFetchStarted(taskId: string) {
     const end = performance.now()
     const properties = { task_id: taskId, fetch_ms: Math.round(end - start) }
     if (count === undefined) {
-      trackEvent({ event: 'generation_delivery_failed', properties:{...properties,stage:'fetch'} })
+      trackEvent({
+        event: 'generation_delivery_failed',
+        properties: { ...properties, stage: 'fetch' },
+      })
     } else {
       delivery.fetched = end
       trackEvent({
@@ -107,10 +110,20 @@ export function recordGenerationDelivery(taskId: string | undefined, failed = fa
   const delivery = deliveries.get(taskId)
   if (!delivery?.intent.current()) return
   if (failed) {
-    trackEvent({event:'generation_delivery_failed', properties:{task_id:taskId,stage:'persist'}})
+    trackEvent({
+      event: 'generation_delivery_failed',
+      properties: { task_id: taskId, stage: 'persist' },
+    })
     return
   }
-  trackEvent({event:'generation_delivered',properties:{task_id:taskId,surface:delivery.intent.surface,wait_ms:Math.round(performance.now()-delivery.accepted)}})
+  trackEvent({
+    event: 'generation_delivered',
+    properties: {
+      task_id: taskId,
+      surface: delivery.intent.surface,
+      wait_ms: Math.round(performance.now() - delivery.accepted),
+    },
+  })
 }
 
 /** A loaded image below the fold or in a background tab is not yet visible. */

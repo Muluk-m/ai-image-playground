@@ -238,7 +238,8 @@ export async function downloadTaskVideo(task: TaskRecord): Promise<boolean> {
     const ext =
       blob.type === 'video/webm' ? 'webm' : blob.type === 'video/quicktime' ? 'mov' : 'mp4'
     downloadBlob(blob, `muvloom-${task.bffRequestId ?? task.id}.${ext}`)
-    if(current()) trackEvent({event:'output_downloaded',properties:{count:1,failed_count:0}})
+    if (current())
+      trackEvent({ event: 'output_downloaded', properties: { count: 1, failed_count: 0 } })
     if (current() && task.bffRequestId)
       trackEvent({
         event: 'work_downloaded',

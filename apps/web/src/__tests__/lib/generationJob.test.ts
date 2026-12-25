@@ -22,7 +22,11 @@ vi.mock('../../lib/privateOverlay', async (importOriginal) => {
 })
 
 const track = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/posthog', () => ({ trackEvent: track, productAnalyticsEnabled:()=>true, capturePostHogException:vi.fn() }))
+vi.mock('../../lib/posthog', () => ({
+  trackEvent: track,
+  productAnalyticsEnabled: () => true,
+  capturePostHogException: vi.fn(),
+}))
 
 import { setSignedIn, subscribeLoginPrompt } from '../../auth/loginPrompt'
 import { UserFacingError } from '../../i18n'
@@ -239,7 +243,7 @@ describe('产品事件', () => {
         profile: getActiveApiProfile(settings),
         params: { ...DEFAULT_PARAMS, n: 1 },
         variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
-        surface:'canvas',
+        surface: 'canvas',
       },
       recordingSink().sink,
     )
@@ -249,9 +253,23 @@ describe('产品事件', () => {
     stubQueueFlow()
     start(settings)
 
-    await vi.waitFor(() => expect(track).toHaveBeenCalledWith({event:'generation_delivered',properties:expect.objectContaining({task_id:'rid-1',surface:'canvas'})}))
-    expect(track.mock.calls.map(([item])=>item.event)).toEqual(['composer_submitted','generation_requested','generation_accepted','generation_media_fetched','generation_delivered'])
-    expect(track).toHaveBeenCalledWith({event:'generation_accepted',properties:expect.objectContaining({task_id:'rid-1',surface:'canvas'})})
+    await vi.waitFor(() =>
+      expect(track).toHaveBeenCalledWith({
+        event: 'generation_delivered',
+        properties: expect.objectContaining({ task_id: 'rid-1', surface: 'canvas' }),
+      }),
+    )
+    expect(track.mock.calls.map(([item]) => item.event)).toEqual([
+      'composer_submitted',
+      'generation_requested',
+      'generation_accepted',
+      'generation_media_fetched',
+      'generation_delivered',
+    ])
+    expect(track).toHaveBeenCalledWith({
+      event: 'generation_accepted',
+      properties: expect.objectContaining({ task_id: 'rid-1', surface: 'canvas' }),
+    })
     expect(JSON.stringify(track.mock.calls)).not.toContain('提示词')
   })
 
@@ -260,7 +278,13 @@ describe('产品事件', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
     start(settings)
 
-    await vi.waitFor(() => expect(track.mock.calls.map(([item])=>item.event)).toEqual(['composer_submitted','generation_requested','generation_unacknowledged']))
+    await vi.waitFor(() =>
+      expect(track.mock.calls.map(([item]) => item.event)).toEqual([
+        'composer_submitted',
+        'generation_requested',
+        'generation_unacknowledged',
+      ]),
+    )
   })
 })
 

@@ -131,7 +131,8 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
 }
 
 function maskRecordedAttribute(name: string, value: string): string {
-  if (/^(aria-label|aria-description|title|alt|placeholder|value|data-prompt)$/.test(name)) return '*'.repeat(value.length)
+  if (/^(aria-label|aria-description|title|alt|placeholder|value|data-prompt)$/.test(name))
+    return '*'.repeat(value.length)
   if (name === 'style') return value.replace(/url\([^)]*\)/gi, 'none')
   return value
 }

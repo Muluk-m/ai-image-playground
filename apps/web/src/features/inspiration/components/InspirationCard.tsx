@@ -233,10 +233,13 @@ function InspirationCardCover({ item, onMeasured, onRetry }: CoverProps) {
           rememberRatio(item.id, image.naturalWidth, image.naturalHeight)
           onMeasured?.(image.naturalWidth, image.naturalHeight)
           if (fallbackAttempted)
-            trackEvent({event:'inspiration_cover_fallback',properties:{
-              item_id: item.id,
-              outcome: 'recovered',
-            }})
+            trackEvent({
+              event: 'inspiration_cover_fallback',
+              properties: {
+                item_id: item.id,
+                outcome: 'recovered',
+              },
+            })
         }}
         onError={(event) => {
           const image = event.currentTarget
@@ -248,7 +251,10 @@ function InspirationCardCover({ item, onMeasured, onRetry }: CoverProps) {
             }
           }
           setSrc(null)
-          trackEvent({event:'inspiration_cover_fallback',properties:{ item_id: item.id, outcome: 'failed' }})
+          trackEvent({
+            event: 'inspiration_cover_fallback',
+            properties: { item_id: item.id, outcome: 'failed' },
+          })
           reportClientError('error', new Error('inspiration_cover_failed'), {
             operation: 'inspiration.cover',
             itemId: item.id,

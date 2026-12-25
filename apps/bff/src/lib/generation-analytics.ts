@@ -155,13 +155,34 @@ export function captureGenerationsCancelled(event: TasksCancelledEvent): void {
   if (!analyticsEnabled()) return
   for (const task of event.tasks) {
     if (!task.userId || (task.taskKind && task.taskKind !== 'queue')) continue
-    const envelope = {distinctId:task.userId,timestamp:event.completedAt,dedupeKey:task.taskId}
-    const properties = {
-      task_id: task.taskId, is_agent:Boolean(task.agentConversationId),model:task.model,
-      media_type:task.model ? mediaType(task.model):undefined,
-      upstream_invocation_count:task.upstreamInvocationCount,
-      duration_ms:task.submittedAt && event.completedAt >= task.submittedAt ? event.completedAt-task.submittedAt:undefined,
+    const envelope = {
+      distinctId: task.userId,
+      timestamp: event.completedAt,
+      dedupeKey: task.taskId,
     }
-    captureServerEvent(event.failedAs ? {...envelope,event:'generation_failed', properties:{...properties,error_type:event.failedAs}} : {...envelope,event:'generation_cancelled',properties:{...properties,cancel_reason:'user'}})
+    const properties = {
+      task_id: task.taskId,
+      is_agent: Boolean(task.agentConversationId),
+      model: task.model,
+      media_type: task.model ? mediaType(task.model) : undefined,
+      upstream_invocation_count: task.upstreamInvocationCount,
+      duration_ms:
+        task.submittedAt && event.completedAt >= task.submittedAt
+          ? event.completedAt - task.submittedAt
+          : undefined,
+    }
+    captureServerEvent(
+      event.failedAs
+        ? {
+            ...envelope,
+            event: 'generation_failed',
+            properties: { ...properties, error_type: event.failedAs },
+          }
+        : {
+            ...envelope,
+            event: 'generation_cancelled',
+            properties: { ...properties, cancel_reason: 'user' },
+          },
+    )
   }
 }

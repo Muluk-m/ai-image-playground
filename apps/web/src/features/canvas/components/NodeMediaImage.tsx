@@ -109,7 +109,9 @@ export function NodePicture({
       <img
         src={url}
         key={identity}
-        onLoad={event=>observeGenerationResult(displayedTask?.(),event.currentTarget,'node_canvas')}
+        onLoad={(event) =>
+          observeGenerationResult(displayedTask?.(), event.currentTarget, 'node_canvas')
+        }
         alt=""
         draggable={false}
         className="studio-node-media"

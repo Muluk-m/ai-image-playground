@@ -57,11 +57,11 @@ describe('deploy config catalog', () => {
     expect(descriptor('test').name).toBe('test')
   })
 
-  it('routes production worker outcomes to the same project as BFF and isolates test traffic',()=>{
-    const prod=descriptor('prod')
-    const test=descriptor('test')
-    const active=renderDeployment(prod, fakeSecrets(prod)).rendered.env
-    const isolated=renderDeployment(test, fakeSecrets(test)).rendered.env
+  it('routes production worker outcomes to the same project as BFF and isolates test traffic', () => {
+    const prod = descriptor('prod')
+    const test = descriptor('test')
+    const active = renderDeployment(prod, fakeSecrets(prod)).rendered.env
+    const isolated = renderDeployment(test, fakeSecrets(test)).rendered.env
     expect(active.worker?.POSTHOG_API_KEY).toBeTruthy()
     expect(active.worker?.POSTHOG_API_KEY === active.bff?.POSTHOG_API_KEY).toBe(true)
     expect(active.worker?.POSTHOG_ENVIRONMENT).toBe('prod')

@@ -64,9 +64,9 @@ describe('posthog integration', () => {
 
   it('buffers product events until the SDK loads, then sends them directly', async () => {
     initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'test' })
-    trackEvent({event:"output_reused",properties:{action:"edit"}})
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     await vi.waitFor(() => expect(mockPostHog.capture).toHaveBeenCalledTimes(1))
-    trackEvent({event:'output_downloaded',properties:{count:2,failed_count:0}})
+    trackEvent({ event: 'output_downloaded', properties: { count: 2, failed_count: 0 } })
     expect(mockPostHog.capture.mock.calls).toEqual([
       ['output_reused', { action: 'edit' }],
       ['output_downloaded', { count: 2, failed_count: 0 }],
@@ -74,9 +74,9 @@ describe('posthog integration', () => {
   })
 
   it('drops product events when PostHog is not configured', async () => {
-    trackEvent({event:'output_reused',properties:{action:'edit'}})
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     initPostHog(null)
-    trackEvent({event:'output_reused',properties:{action:'edit'}})
+    trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     await flushMicrotasks()
     expect(mockPostHog.capture).not.toHaveBeenCalled()
   })

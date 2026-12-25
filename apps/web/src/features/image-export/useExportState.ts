@@ -276,7 +276,10 @@ export function useExportState({
       controller.signal.throwIfAborted()
       await downloadImages(files, `${name}.zip`, controller.signal)
       if (current()) {
-        trackEvent({event:'output_downloaded',properties:{count:files.length,failed_count:0}})
+        trackEvent({
+          event: 'output_downloaded',
+          properties: { count: files.length, failed_count: 0 },
+        })
         const downloaded = new Map<string, { media_type: string; output_count: number }>()
         for (const source of inputs) {
           if (!source.taskId) continue
