@@ -164,6 +164,33 @@ const agentJobSettlementListener: TaskLifecycleListener = {
   },
 }
 
+/** 前端收到后立刻查状态，不必等满轮询退避；通知丢了也有轮询兜底。 */
+const taskSettledEventListener: TaskLifecycleListener = {
+  id: 'task-settled-event',
+  stage: 'after-settlement',
+  async afterTaskFinished(event) {
+    if (event.taskKind !== 'queue' || !event.userId) return
+    await notifyTaskSettled([{ userId: event.userId, taskId: event.taskId }])
+  },
+  async afterTasksCancelled(event) {
+    await notifyTaskSettled(
+      event.tasks.flatMap(({ taskKind, userId, taskId }) =>
+        taskKind === 'queue' && userId ? [{ userId, taskId }] : [],
+      ),
+    )
+  },
+}
+
+async function notifyTaskSettled(targets: Array<{ userId: string; taskId: string }>) {
+  if (targets.length === 0) return
+  const [{ db }, { notifyUserEvent }] = await Promise.all([
+    import('../db/client'),
+    import('../lib/user-events'),
+  ])
+  for (const { userId, taskId } of targets)
+    await notifyUserEvent(db, userId, { type: 'task_settled', taskId })
+}
+
 const productAnalyticsListener: TaskLifecycleListener = {
   id: 'product-analytics',
   stage: 'after-settlement',
@@ -202,6 +229,7 @@ const DEFAULT_TASK_LIFECYCLE_LISTENERS: readonly TaskLifecycleListener[] = [
   modelAvailabilityListener,
   agentWakeListener,
   agentJobSettlementListener,
+  taskSettledEventListener,
   productAnalyticsListener,
 ]
 
