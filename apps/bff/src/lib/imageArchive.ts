@@ -6,6 +6,7 @@ import type {
   SubmitRequest,
   VideoRequest,
 } from '@image-playground/shared'
+import { config } from '../config'
 import { MaskedOutputError } from '../modules/agent/contracts'
 import { isCapabilityEnabled } from './capabilities'
 import { durableMediaStore } from './durableMediaStore'
@@ -96,6 +97,7 @@ async function mapInputImages<T, R>(
  * `purgeAbandonedTaskInputs` 靠它找回提交失败、清理失败或进程中断留下的图片。
  */
 export const PENDING_INPUTS_ROOT = 'pending-inputs/'
+const pendingInputsKey = (taskId: string) => `${PENDING_INPUTS_ROOT}${taskId}`
 
 /**
  * 提交时把输入原件写进对象存储，请求里换成引用。
@@ -111,21 +113,26 @@ export async function archiveInputImages(
   const sources = request.mask ? [...inputs, request.mask] : inputs
   if (sources.length === 0) return archived
 
-  const store = options.durable ? durableMediaStore() : objectStore()
-  const marked = options.durable
-    ? writeWithRetry(`${PENDING_INPUTS_ROOT}${taskId}`, new Uint8Array([1]), 'text/plain', store)
-    : Promise.resolve()
-  const written = mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
+  const images = sources.map((source) => {
     const decoded = decodeDataUrl(source)
-    const mime = inputImageMime(decoded.bytes, decoded.mime)
-    const object = `${taskId}/in/${index}`
-    await writeWithRetry(object, decoded.bytes, mime, store)
-    return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
+    return { bytes: decoded.bytes, mime: inputImageMime(decoded.bytes, decoded.mime) }
   })
-  // 两边都落定再抛，调用方随后的前缀清理才删得干净。
-  await Promise.allSettled([marked, written])
-  await marked
-  const refs = await written
+  if (options.durable) {
+    // 归档结果时会按同一上限校验输入；在这里拦下，别等花钱生成完才发现存不了。
+    const limit = config.operator.quotas['sync:asset-image-bytes']
+    if (images.some((image) => image.bytes.length > limit))
+      throw new TypeError(`input image exceeds ${limit} bytes`)
+  }
+
+  const store = options.durable ? durableMediaStore() : objectStore()
+  // 标记先落盘再写图：之后无论在哪一步中断，写进去的图都找得回来。
+  if (options.durable)
+    await writeWithRetry(pendingInputsKey(taskId), new Uint8Array([1]), 'text/plain', store)
+  const refs = await mapInputImages(images, async (image, index): Promise<StoredImageRef> => {
+    const object = `${taskId}/in/${index}`
+    await writeWithRetry(object, image.bytes, image.mime, store)
+    return { object, mime: image.mime, ...(options.durable ? { store: 'durable' as const } : {}) }
+  })
   if (inputs.length) archived.input_images = refs.slice(0, inputs.length)
   if (request.mask) archived.mask = refs[inputs.length]!
   return archived
@@ -144,12 +151,15 @@ export function archiveTaskInputs(
 
 /** 没有任务行引用这个前缀了。删不掉时普通前缀有 bucket lifecycle 兜底，长期存储由标记驱动的定时清理重试。 */
 export async function discardArchivedInputs(taskId: string): Promise<void> {
-  const stores = isCapabilityEnabled('accounts:sync')
-    ? [objectStore, durableMediaStore]
-    : [objectStore]
-  const results = await Promise.allSettled(
-    stores.map(async (store) => store().deletePrefix(`${taskId}/in/`)),
-  )
+  const prefix = `${taskId}/in/`
+  const cleanups = [async () => objectStore().deletePrefix(prefix)]
+  if (isCapabilityEnabled('accounts:sync'))
+    cleanups.push(async () => {
+      const store = durableMediaStore()
+      await store.deletePrefix(prefix)
+      await store.deleteObject(pendingInputsKey(taskId))
+    })
+  const results = await Promise.allSettled(cleanups.map((cleanup) => cleanup()))
   for (const result of results)
     if (result.status === 'rejected')
       log.warn(

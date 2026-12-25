@@ -8,10 +8,13 @@ process.env.PORT ||= '0'
 const {
   archiveInputImages,
   archiveOutputImages,
+  discardArchivedInputs,
   hydrateInputImages,
   ObjectStorageError,
   SourceImageFetchError,
 } = await import('../../lib/imageArchive')
+const { config } = await import('../../config')
+const { durableGenerationInputs } = await import('../../lib/generationMedia')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { isRetryableError } = await import('../../lib/retry')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
@@ -114,6 +117,91 @@ describe('archiveInputImages', () => {
     } finally {
       setDurableMediaStoreForTesting()
     }
+  })
+})
+
+describe('durable input lifecycle', () => {
+  const image = `data:image/jpeg;base64,${JPEG_8X8_BASE64}`
+  let durable: InstanceType<typeof InMemoryObjectStore>
+  let syncEnabled: boolean | undefined
+  let imageLimit: number | undefined
+  const operator = config.operator as unknown as {
+    capabilities: Record<string, boolean>
+    quotas: Record<string, number>
+  }
+
+  beforeEach(() => {
+    durable = new InMemoryObjectStore()
+    setDurableMediaStoreForTesting(Object.assign(durable, { sign: (key: string) => key }))
+    syncEnabled = operator.capabilities['accounts:sync']
+    imageLimit = operator.quotas['sync:asset-image-bytes']
+    operator.capabilities['accounts:sync'] = true
+  })
+
+  afterEach(() => {
+    operator.capabilities['accounts:sync'] = syncEnabled ?? false
+    operator.quotas['sync:asset-image-bytes'] = imageLimit ?? 0
+    setDurableMediaStoreForTesting()
+  })
+
+  it('writes the recovery marker before any image', async () => {
+    await archiveInputImages('t', { prompt: 'p', input_images: [image, image] }, { durable: true })
+    expect(durable.events[0]).toBe('write:pending-inputs/t')
+  })
+
+  it('stores nothing when the marker cannot be written', async () => {
+    durable.writeFailuresRemaining = Number.POSITIVE_INFINITY
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(ObjectStorageError)
+    expect(durable.events.some((event) => event.startsWith('write:t/'))).toBe(false)
+  })
+
+  it('refuses an oversized input before storing or generating anything', async () => {
+    operator.quotas['sync:asset-image-bytes'] = 10
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(durable.events).toEqual([])
+  })
+
+  it('waits for in-flight writes before reporting a failed one', async () => {
+    const write = durable.write.bind(durable)
+    let slowLanded = false
+    durable.write = async (key, bytes, type) => {
+      if (key === 't/in/0') throw new Error('storage down')
+      if (key === 't/in/1') {
+        await Bun.sleep(500)
+        slowLanded = true
+      }
+      return write(key, bytes, type)
+    }
+    await expect(
+      archiveInputImages('t', { prompt: 'p', input_images: [image, image] }, { durable: true }),
+    ).rejects.toBeInstanceOf(ObjectStorageError)
+    expect(slowLanded).toBe(true)
+  })
+
+  it('clears both stores and keeps the marker when durable deletion fails', async () => {
+    await store.write('t/in/0', new Uint8Array(1), 'image/png')
+    await archiveInputImages('t', { prompt: 'p', input_images: [image] }, { durable: true })
+    durable.deleteFailuresRemaining = 1
+    await discardArchivedInputs('t')
+    expect(store.objects.size).toBe(0)
+    expect(durable.objects.has('pending-inputs/t')).toBe(true)
+    await discardArchivedInputs('t')
+    expect(durable.objects.size).toBe(0)
+  })
+
+  it('does not touch storage again for inputs that are already durable', async () => {
+    const request = await archiveInputImages(
+      't',
+      { prompt: 'p', input_images: [image] },
+      { durable: true },
+    )
+    durable.events.length = 0
+    expect(await durableGenerationInputs(request)).toBe(request)
+    expect([...durable.events, ...store.events]).toEqual([])
   })
 })
 
