@@ -18,7 +18,6 @@ import {
 import { validateMaskMatchesImage } from '../lib/canvasImage'
 import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
-import { reloadQueueImages } from '../lib/channels/queueClient'
 import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
 import { deleteImage, getAllImageIds, getAllTasks, getImage, putTask, storeImage } from '../lib/db'
@@ -34,9 +33,9 @@ import {
 import {
   type GenerationReport,
   type GenerationSink,
+  redeliverGeneration,
   resumeGeneration,
   startGeneration,
-  superviseGeneration,
 } from '../lib/generationJob'
 import { markHistoryReady } from '../lib/historyReady'
 import { IMAGE_FETCH_CORS_HINT } from '../lib/imageApiShared'
@@ -629,6 +628,7 @@ export function requestPromptOf(task: TaskRecord, inputCount: number): string {
 
 export function workbenchReport(): GenerationReport<WorkbenchJob> {
   return {
+    surface: 'workbench',
     persisted: (job) => job.stored.then(() => undefined),
 
     accepted(job, reference) {
@@ -644,7 +644,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         // 输入图已持久化到 IndexedDB，内存里这份可以放了（后续按需从 DB 加载）。
         for (const imgId of job.inputImageIds) deleteCachedImage(imgId)
         const task = useStore.getState().tasks.find((t) => t.id === job.taskId)
-        if (!task || task.status !== 'running') return
+        if (!task || task.status !== 'running') return false
 
         const { outputIds, transparentOriginalImageIds } = await storeGeneratedImages(
           result.images,
@@ -664,7 +664,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
 
         // 写图那段里用户可能已经把这条任务删了 / 中止了：再确认一次才写终局。
         const latest = useStore.getState().tasks.find((t) => t.id === job.taskId)
-        if (!latest || !generationActivityMachineAllows(latest, 'succeed')) return
+        if (!latest || !generationActivityMachineAllows(latest, 'succeed')) return false
         updateTaskInStore(job.taskId, {
           ...(result.degradeNotice ? { degradeNotice: result.degradeNotice } : {}),
           outputImages: outputIds,
@@ -974,8 +974,7 @@ async function resumeStoredTask(task: TaskRecord): Promise<void> {
     }
 
     if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId) {
-      const requestId = task.bffRequestId
-      await superviseGeneration(job, report, () => reloadQueueImages(requestId))
+      await redeliverGeneration(job, report, task.bffRequestId)
       return
     }
     if (task.bffRequestId) {

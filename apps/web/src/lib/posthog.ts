@@ -1,4 +1,8 @@
-import type { ClientPostHogConfig } from '@image-playground/shared'
+import type {
+  ClientPostHogConfig,
+  ClientProductEvent,
+  ClientProductEvents,
+} from '@image-playground/shared'
 import type { CaptureResult, PostHog } from 'posthog-js'
 import { BUILD_META_NAME } from '../boot/constants'
 import { getDeviceId } from './deviceId'
@@ -17,6 +21,7 @@ export interface PostHogUserIdentity {
 type PendingResetMode = false | 'always' | 'if_identified'
 
 const MAX_PENDING_EXCEPTIONS = 20
+const MAX_PENDING_EVENTS = 50
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const SENSITIVE_QUERY_KEYS = new Set([
   'reset_token',
@@ -43,6 +48,7 @@ let identifiedUserId: string | null = null
 let pendingUser: PostHogUserIdentity | null = null
 let pendingReset: PendingResetMode = false
 const pendingExceptions: PendingException[] = []
+const pendingEvents: { name: string; properties: Record<string, unknown> }[] = []
 
 function shouldSkipPostHog(): boolean {
   if (typeof window === 'undefined') return true
@@ -104,6 +110,14 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
   return event
 }
 
+/** 遮文字管不到属性：提示词会出现在 aria-label、title 里，图片地址会出现在内联样式里。 */
+function maskRecordedAttribute(name: string, value: string): string {
+  if (/^(aria-label|aria-description|title|alt|placeholder|value|data-prompt)$/.test(name))
+    return '*'.repeat(value.length)
+  if (name === 'style') return value.replace(/url\([^)]*\)/gi, 'none')
+  return value
+}
+
 function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
   if (identifiedUserId === user.id) return
   identifiedUserId = user.id
@@ -135,6 +149,14 @@ function applyException(instance: PostHog, item: PendingException): void {
   }
 }
 
+function applyEvent(instance: PostHog, name: string, properties: Record<string, unknown>): void {
+  try {
+    instance.capture(name, properties)
+  } catch {
+    // 观测库异常不能影响业务流程。
+  }
+}
+
 /**
  * 在 `/api/capabilities` 返回后按需懒加载 PostHog SDK。
  * 未配置、本机开发或自动化冒烟环境直接关闭并丢弃启动期缓冲，零额外网络与包体积开销。
@@ -146,6 +168,7 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     pendingUser = null
     pendingReset = false
     pendingExceptions.length = 0
+    pendingEvents.length = 0
     return
   }
   initStarted = true
@@ -170,6 +193,9 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
           maskAllInputs: true,
           // 回放默认遮罩全部渲染文本，防止提示词详情、历史记录与 Agent 对话正文进入第三方。
           maskTextSelector: '*',
+          // 参考图、作品和画布是用户内容，只留占位框。
+          blockSelector: 'img, picture, video, canvas, image',
+          maskAttributeFn: maskRecordedAttribute,
         },
       })
       const superProps: Record<string, string> = {
@@ -195,12 +221,15 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         const queued = pendingExceptions.splice(0)
         for (const item of queued) applyException(posthog, item)
       }
+      for (const { name, properties } of pendingEvents.splice(0))
+        applyEvent(posthog, name, properties)
     })
     .catch(() => {
       disabled = true
       pendingUser = null
       pendingReset = false
       pendingExceptions.length = 0
+      pendingEvents.length = 0
     })
 }
 
@@ -216,6 +245,17 @@ export function capturePostHogException(
   if (pendingExceptions.length < MAX_PENDING_EXCEPTIONS) {
     pendingExceptions.push({ error, properties })
   }
+}
+
+/** 上报一条产品事件。事件名与属性只能取自 `@image-playground/shared` 的事件表。 */
+export function trackProductEvent<E extends ClientProductEvent>(
+  name: E,
+  properties: ClientProductEvents[E],
+): void {
+  if (disabled) return
+  if (client) applyEvent(client, name, { ...properties })
+  else if (pendingEvents.length < MAX_PENDING_EVENTS)
+    pendingEvents.push({ name, properties: { ...properties } })
 }
 
 export function identifyPostHogUser(user: PostHogUserIdentity): void {
@@ -250,4 +290,5 @@ export function _resetPostHogForTesting(): void {
   pendingUser = null
   pendingReset = false
   pendingExceptions.length = 0
+  pendingEvents.length = 0
 }

@@ -15,6 +15,7 @@ import {
   progressStartedAt,
   typicalDurationMs,
 } from '../lib/generationProgress'
+import { noteGenerationVisible } from '../lib/generationVisibility'
 import { image26DegradeNoticeKey } from '../lib/gptQuote'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, getParamDisplay, measuredSizeOf } from '../lib/paramDisplay'
@@ -424,6 +425,7 @@ export default function TaskCard({
                   className="saveable-image animate-media-reveal w-full h-full object-cover"
                   loading="lazy"
                   alt=""
+                  onLoad={(event) => noteGenerationVisible(task.bffRequestId, event.currentTarget)}
                   onMouseEnter={() => {
                     if (motionFormat !== 'gif' || !task.outputImages[0]) return
                     void loadImageOriginal(task.outputImages[0]).then((url) => {

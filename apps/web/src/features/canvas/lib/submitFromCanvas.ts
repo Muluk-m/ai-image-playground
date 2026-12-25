@@ -1,8 +1,7 @@
 import { i18next } from '../../../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../../../lib/apiProfiles'
-import { reloadQueueImages } from '../../../lib/channels/queueClient'
 import { activityFromCanvas, applyGenerationActivity } from '../../../lib/generationActivity'
-import { startGeneration, superviseGeneration } from '../../../lib/generationJob'
+import { redeliverGeneration, startGeneration } from '../../../lib/generationJob'
 import { confirmNewGeneration } from '../../../lib/generationRetryConfirmation'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
 import { storedImageDeliveryStatus } from '../../../lib/taskError'
@@ -283,10 +282,10 @@ export function retryCanvasTask(editor: CanvasEditor, placeholder: PlaceholderVi
       return
     const activity = applyGenerationActivity(activityFromCanvas(current), 'retry')
     editor.updatePlaceholder(current.id, { status: 'loading', message: '', meta: { activity } })
-    void superviseGeneration(
+    void redeliverGeneration(
       resumedCanvasJob(current, meta.params ?? snapshotParams()),
       canvasGenerationSink(editor),
-      () => reloadQueueImages(requestId),
+      requestId,
     )
     return
   }

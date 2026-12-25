@@ -7,6 +7,7 @@ const mockPostHog = vi.hoisted(() => ({
   identify: vi.fn(),
   reset: vi.fn(),
   captureException: vi.fn(),
+  capture: vi.fn(),
   _isIdentified: vi.fn(() => false),
 }))
 
@@ -26,6 +27,7 @@ import {
   initPostHog,
   resetPostHogUser,
   sanitizePostHogEvent,
+  trackProductEvent,
 } from '../../lib/posthog'
 
 function setHostAndAgent(hostname: string, userAgent: string, search = ''): void {
@@ -58,6 +60,25 @@ describe('posthog integration', () => {
   afterEach(() => {
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: originalUserAgent })
+  })
+
+  it('buffers product events until the SDK loads, then sends them directly', async () => {
+    trackProductEvent('output_reused', { action: 'edit' })
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com', environment: 'test' })
+    await vi.waitFor(() => expect(mockPostHog.capture).toHaveBeenCalledTimes(1))
+    trackProductEvent('output_downloaded', { count: 2, failed_count: 0 })
+    expect(mockPostHog.capture.mock.calls).toEqual([
+      ['output_reused', { action: 'edit' }],
+      ['output_downloaded', { count: 2, failed_count: 0 }],
+    ])
+  })
+
+  it('drops product events when PostHog is not configured', async () => {
+    trackProductEvent('output_reused', { action: 'edit' })
+    initPostHog(null)
+    trackProductEvent('output_reused', { action: 'edit' })
+    await flushMicrotasks()
+    expect(mockPostHog.capture).not.toHaveBeenCalled()
   })
 
   it('skips initialization on localhost and drops buffered exceptions', async () => {
@@ -102,9 +123,16 @@ describe('posthog integration', () => {
         session_recording: expect.objectContaining({
           maskAllInputs: true,
           maskTextSelector: '*',
+          blockSelector: 'img, picture, video, canvas, image',
         }),
       }),
     )
+    const { maskAttributeFn } = mockPostHog.init.mock.calls[0]![1].session_recording
+    expect(maskAttributeFn('aria-label', '一只猫')).toBe('***')
+    expect(maskAttributeFn('style', 'color: red; background: url("blob:x")')).toBe(
+      'color: red; background: none',
+    )
+    expect(maskAttributeFn('class', 'card')).toBe('card')
     expect(mockPostHog.register).toHaveBeenCalledWith(
       expect.objectContaining({ environment: 'prod', device_id: expect.any(String) }),
     )

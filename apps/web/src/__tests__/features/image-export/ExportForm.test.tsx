@@ -9,6 +9,8 @@ vi.mock('../../../i18n', () => {
   const t = (key: string) => key
   return { useTranslation: () => ({ t }) }
 })
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../../../lib/posthog', () => ({ trackProductEvent: track }))
 vi.mock('../../../features/toolbox/lib/deliver', () => ({ downloadImages: vi.fn() }))
 vi.mock('../../../features/image-export/export', async (importActual) => ({
   ...(await importActual<typeof import('../../../features/image-export/export')>()),
@@ -48,6 +50,21 @@ function exportButton() {
     (button) => button.textContent === 'export.action',
   )!
 }
+describe('下载事件', () => {
+  const second = { ...sources[0]!, id: 'two' }
+  const broken = { ...second, load: () => Promise.reject(new Error('gone')) }
+  it.each([
+    ['单图', sources, { count: 1, failed_count: 0 }],
+    ['批量', [...sources, second], { count: 2, failed_count: 0 }],
+    ['原图取不到', [...sources, broken], { count: 0, failed_count: 2 }],
+  ])('%s：导出走完按原件数报一次', async (_name, input, expected) => {
+    track.mockClear()
+    await act(async () => root.render(<ExportForm sources={input} />))
+    expect(track).not.toHaveBeenCalled()
+    await act(async () => exportButton().click())
+    expect(track.mock.calls).toEqual([['output_downloaded', expected]])
+  })
+})
 describe('image resize editing', () => {
   it('shows the settings disabled and asks for images before anything is added', async () => {
     await act(async () => root.render(<ExportForm sources={[]} />))

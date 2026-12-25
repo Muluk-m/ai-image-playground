@@ -25,6 +25,7 @@ export interface TaskFinishedEvent {
   readonly userId: string | null
   readonly model: string
   readonly status: TerminalTaskStatus
+  readonly submittedAt?: number
   readonly completedAt: number
   readonly errorType?: TaskErrorType
   readonly upstreamStatus?: number | null
@@ -41,6 +42,8 @@ export interface CancelledTaskRecord {
   readonly agentConversationId?: string | null
   readonly agentTurnId?: string | null
   readonly userId: string | null
+  readonly model?: string
+  readonly submittedAt?: number
   readonly meteringMode: 'credits' | 'none'
   readonly upstreamInvocationCount: number
 }

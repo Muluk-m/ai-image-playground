@@ -146,6 +146,7 @@ function nodeGenerationSink(
 ): GenerationSink<NodeJobHandle, NodeJobContext> {
   let selectFirst = true
   return {
+    surface: 'canvas',
     open(unit): NodeJobHandle {
       adoptNodeResult(doc, primaryId)
       for (const job of canvasNodeJobs(doc, primaryId))
@@ -255,6 +256,7 @@ function nodeGenerationSink(
         }
       }
       finishCanvasNodeJob(doc, handle.jobId, generationOrigin)
+      return results.some(Boolean)
     },
     failed(handle, failure) {
       noteNodeJobFailure(handle.jobId, failure.error)

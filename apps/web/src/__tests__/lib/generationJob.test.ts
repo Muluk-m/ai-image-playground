@@ -21,6 +21,9 @@ vi.mock('../../lib/privateOverlay', async (importOriginal) => {
   }
 })
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/posthog', () => ({ trackProductEvent: track }))
+
 import { setSignedIn, subscribeLoginPrompt } from '../../auth/loginPrompt'
 import { UserFacingError } from '../../i18n'
 import { DEFAULT_SETTINGS, getActiveApiProfile, normalizeSettings } from '../../lib/apiProfiles'
@@ -32,6 +35,7 @@ import {
   type GenerationReference,
   type GenerationSink,
   type GenerationUnit,
+  redeliverGeneration,
   resumeGeneration,
   startGeneration,
 } from '../../lib/generationJob'
@@ -120,6 +124,7 @@ function recordingSink() {
 beforeEach(async () => {
   await bootstrapClientCapabilities(false, '')
   setSignedIn(true)
+  track.mockClear()
   overlay.accepted.mockClear()
   overlay.errored.mockClear()
   overlay.settled.mockClear()
@@ -226,6 +231,61 @@ describe('扇出规则只有一份', () => {
   })
 })
 
+describe('产品事件', () => {
+  const start = (
+    settings: AppSettings,
+    overrides: Partial<ReturnType<typeof recordingSink>['sink']> = {},
+  ) =>
+    startGeneration(
+      {
+        settings,
+        profile: getActiveApiProfile(settings),
+        params: { ...DEFAULT_PARAMS, n: 1 },
+        variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
+      },
+      { ...recordingSink().sink, surface: 'canvas', ...overrides },
+    )
+
+  it('受理与到手各报一次，用同一个任务号关联，且不带提示词', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    stubQueueFlow()
+    start(settings)
+
+    await vi.waitFor(() => expect(track).toHaveBeenCalledTimes(2))
+    expect(track.mock.calls).toEqual([
+      [
+        'generation_submitted',
+        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', model: 'gpt-image-2' }),
+      ],
+      [
+        'generation_delivered',
+        expect.objectContaining({ task_id: 'rid-1', surface: 'canvas', resumed: false }),
+      ],
+    ])
+    expect(JSON.stringify(track.mock.calls)).not.toContain('提示词')
+  })
+
+  it('产物没有落下（任务已删或已取消）时不算到手', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    stubQueueFlow()
+    const delivered = vi.fn(async () => false)
+    start(settings, { delivered })
+
+    await vi.waitFor(() => expect(overlay.settled).toHaveBeenCalled())
+    expect(delivered).toHaveBeenCalled()
+    expect(track.mock.calls.map(([name]) => name)).toEqual(['generation_submitted'])
+  })
+
+  it('没受理就失败只报提交失败', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+    start(settings)
+
+    await vi.waitFor(() => expect(track).toHaveBeenCalled())
+    expect(track.mock.calls.map(([name]) => name)).toEqual(['generation_submit_failed'])
+  })
+})
+
 describe('受理与结算通知', () => {
   it('submit 被受理：队列号交给宿主落盘，顶栏跟着知道有一次预扣', async () => {
     const settings = builtinSettings(channelWith(['generate']))
@@ -279,6 +339,16 @@ describe('受理与结算通知', () => {
     expect(delivered).toEqual([])
     expect(overlay.errored).not.toHaveBeenCalled()
     expect(overlay.settled).toHaveBeenCalledTimes(1)
+
+    // 首次没取回来，重取成功：先报失败，再补一条到手，两条同一个任务号。
+    vi.restoreAllMocks()
+    stubQueueFlow()
+    await redeliverGeneration(0, sink, 'rid-multi')
+    expect(delivered).toHaveLength(1)
+    expect(track.mock.calls.slice(-2)).toEqual([
+      ['generation_delivery_failed', expect.objectContaining({ task_id: 'rid-multi' })],
+      ['generation_delivered', { task_id: 'rid-multi', surface: 'workbench', resumed: true }],
+    ])
   })
 
   it('任务行落盘失败：不发请求，标错并发出结算通知', async () => {
