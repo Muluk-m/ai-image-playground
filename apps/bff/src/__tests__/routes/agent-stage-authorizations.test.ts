@@ -1483,8 +1483,10 @@ it('only accepts dispatch shaping the selected model would actually get', async 
 it('discards archived inputs when stage consumption fails after preparation', async () => {
   const { InMemoryObjectStore } = await import('../helpers/inMemoryObjectStore')
   const { setObjectStoreForTesting } = await import('../../lib/objectStore')
+  const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
   const store = new InMemoryObjectStore()
   setObjectStoreForTesting(store)
+  setDurableMediaStoreForTesting(Object.assign(store, { sign: (key: string) => key }))
   try {
     const proposal = await fixture()
     const { executionToken } = await (
@@ -1526,6 +1528,7 @@ it('discards archived inputs when stage consumption fails after preparation', as
     expect(created).toHaveLength(0)
   } finally {
     setObjectStoreForTesting()
+    setDurableMediaStoreForTesting()
   }
 })
 
@@ -1882,9 +1885,11 @@ it('does not reuse an expired active first-frame authorization', async () => {
 it('submits an authorized image and a fractional reference video through confirm, preflight and consume', async () => {
   const { InMemoryObjectStore } = await import('../helpers/inMemoryObjectStore')
   const { setObjectStoreForTesting } = await import('../../lib/objectStore')
+  const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
   const { getChannels, _setChannelsForTesting } = await import('../../lib/channels')
   const store = new InMemoryObjectStore()
   setObjectStoreForTesting(store)
+  setDurableMediaStoreForTesting(Object.assign(store, { sign: (key: string) => key }))
   const savedChannels = getChannels()
   const now = Date.now()
   const sharedMedia = crypto.randomUUID()
@@ -2192,6 +2197,7 @@ it('submits an authorized image and a fractional reference video through confirm
   } finally {
     _setChannelsForTesting(savedChannels)
     setObjectStoreForTesting()
+    setDurableMediaStoreForTesting()
   }
 })
 

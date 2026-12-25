@@ -42,6 +42,7 @@ const { workerSettles } = await import('../helpers/taskWorker')
 const { agentRoutes } = await import('../../routes/agent')
 const { db, schema, close } = await import('../../db/client')
 const { _setChannelsForTesting } = await import('../../lib/channels')
+const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 const { createAgentConversation } = await import('../../modules/agent')
@@ -49,6 +50,7 @@ const { setAgentFetchForTesting } = await import('../../lib/agent/model')
 await silenceChatUpstream()
 const storage = new InMemoryObjectStore()
 setObjectStoreForTesting(storage)
+setDurableMediaStoreForTesting(Object.assign(storage, { sign: (key: string) => key }))
 _setChannelsForTesting([
   {
     ...TEST_IMAGE_CHANNEL,
@@ -926,6 +928,7 @@ it('replays and edits an older draft after it leaves the bounded candidate list'
 })
 afterAll(async () => {
   setObjectStoreForTesting()
+  setDurableMediaStoreForTesting()
   await close()
   await rm(temp, { recursive: true, force: true })
 })
