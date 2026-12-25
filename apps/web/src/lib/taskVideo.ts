@@ -4,6 +4,7 @@ import { authenticatedBffFetch } from './authClient'
 import { queueOutputUrl } from './channels/queueClient'
 import { mediaIdentity } from './cloudMedia'
 import { downloadBlob } from './downloadImages'
+import { trackProductEvent } from './posthog'
 import { bffBaseUrl } from './runtimeConfig'
 
 /** 判定一条作品记录是否为视频任务。 */
@@ -235,6 +236,7 @@ export async function downloadTaskVideo(task: TaskRecord): Promise<boolean> {
     const ext =
       blob.type === 'video/webm' ? 'webm' : blob.type === 'video/quicktime' ? 'mov' : 'mp4'
     downloadBlob(blob, `muvloom-${task.bffRequestId ?? task.id}.${ext}`)
+    trackProductEvent('output_downloaded', { count: 1, failed_count: 0 })
     return true
   } catch {
     return false

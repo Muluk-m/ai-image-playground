@@ -16,30 +16,34 @@ export function captureProductEvent<E extends ServerProductEvent>(
 ): void {
   const { apiKey, apiHost, environment } = config.analytics.posthog
   if (!apiKey || !userId) return
-  void fetch(`${apiHost}/i/v0/e/`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      api_key: apiKey,
-      event,
-      distinct_id: userId,
-      timestamp: new Date().toISOString(),
-      properties: {
-        ...properties,
-        ...(environment ? { environment } : {}),
-        app_release: appVersion().slice(0, 12),
-        // 服务端 IP 不是用户位置。
-        $geoip_disable: true,
-      },
-    }),
-    signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
-  }).then(
-    async (response) => {
-      await response.body?.cancel()
-      if (!response.ok) warn(event, `http_${response.status}`)
+  void send(event, `${apiHost}/i/v0/e/`, {
+    api_key: apiKey,
+    event,
+    distinct_id: userId,
+    timestamp: new Date().toISOString(),
+    properties: {
+      ...properties,
+      ...(environment ? { environment } : {}),
+      app_release: appVersion().slice(0, 12),
+      // 服务端 IP 不是用户位置。
+      $geoip_disable: true,
     },
-    (error: unknown) => warn(event, error instanceof Error ? error.name : 'unknown'),
-  )
+  })
+}
+
+async function send(event: string, url: string, body: object): Promise<void> {
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(CAPTURE_TIMEOUT_MS),
+    })
+    if (!response.ok) warn(event, `http_${response.status}`)
+    await response.body?.cancel()
+  } catch (error) {
+    warn(event, error instanceof Error ? error.name : 'unknown')
+  }
 }
 
 function warn(productEvent: string, reason: string): void {

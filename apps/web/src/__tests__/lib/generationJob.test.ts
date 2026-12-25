@@ -38,7 +38,6 @@ import {
   resumeGeneration,
   startGeneration,
 } from '../../lib/generationJob'
-import { noteGenerationVisible } from '../../lib/generationVisibility'
 import { type AppSettings, DEFAULT_PARAMS } from '../../types'
 import { allCapabilitiesOff } from '../fixtures/capabilities'
 
@@ -232,7 +231,10 @@ describe('扇出规则只有一份', () => {
 })
 
 describe('产品事件', () => {
-  const start = (settings: AppSettings) =>
+  const start = (
+    settings: AppSettings,
+    overrides: Partial<ReturnType<typeof recordingSink>['sink']> = {},
+  ) =>
     startGeneration(
       {
         settings,
@@ -240,7 +242,7 @@ describe('产品事件', () => {
         params: { ...DEFAULT_PARAMS, n: 1 },
         variants: [{ prompt: '不能进事件的提示词', inputImageDataUrls: [], context: 'a' }],
       },
-      { ...recordingSink().sink, surface: 'canvas' },
+      { ...recordingSink().sink, surface: 'canvas', ...overrides },
     )
 
   it('受理与到手各报一次，用同一个任务号关联，且不带提示词', async () => {
@@ -260,10 +262,17 @@ describe('产品事件', () => {
       ],
     ])
     expect(JSON.stringify(track.mock.calls)).not.toContain('提示词')
+  })
 
-    noteGenerationVisible('rid-1')
-    noteGenerationVisible('rid-1')
-    expect(track.mock.calls.filter(([name]) => name === 'generation_visible')).toHaveLength(1)
+  it('产物没有落下（任务已删或已取消）时不算到手', async () => {
+    const settings = builtinSettings(channelWith(['generate', 'n']))
+    stubQueueFlow()
+    const delivered = vi.fn(async () => false)
+    start(settings, { delivered })
+
+    await vi.waitFor(() => expect(overlay.settled).toHaveBeenCalled())
+    expect(delivered).toHaveBeenCalled()
+    expect(track.mock.calls.map(([name]) => name)).toEqual(['generation_submitted'])
   })
 
   it('没受理就失败只报提交失败', async () => {

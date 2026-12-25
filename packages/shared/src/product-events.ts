@@ -42,8 +42,11 @@ export interface ClientProductEvents {
     resumed: boolean
     wait_ms?: number
   }
-  /** 第一张产物真正画到屏幕上。`total_ms`：从发起到此刻，本链路的核心指标；页面在后台时不报。 */
-  generation_visible: { task_id: string; surface: ProductSurface; total_ms: number }
+  /**
+   * 工作台里第一张产物真正画到屏幕上。`total_ms`：从发起到此刻，本链路的核心指标。
+   * 页面在后台或图片不在视口里时不报；画布没有单一的「看见」时刻，用 `generation_delivered`。
+   */
+  generation_visible: { task_id: string; total_ms: number }
   /** 服务端已出图，但浏览器没取回来或没存下。 */
   generation_delivery_failed: {
     task_id: string
@@ -51,7 +54,9 @@ export interface ClientProductEvents {
     resumed: boolean
     delivery_status: string
   }
+  /** 作品导出或视频下载走完，按原件计数；用户取消的不报。 */
   output_downloaded: { count: number; failed_count: number }
+  /** 已经放进编辑器、输入框或画布；中途失败的不报。 */
   output_reused: { action: 'edit' | 'reuse_config' | 'canvas' }
   /** 灵感封面的缩略图加载失败后，换原图的结局。 */
   inspiration_cover_fallback: { item_id: string; outcome: 'recovered' | 'failed' }

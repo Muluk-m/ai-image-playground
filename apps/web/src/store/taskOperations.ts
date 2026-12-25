@@ -333,7 +333,6 @@ async function retryLocalTask(task: TaskRecord) {
  * 不给回执用户看到的就是「点了没反应」。
  */
 export async function reuseConfig(task: TaskRecord) {
-  trackProductEvent('output_reused', { action: 'reuse_config' })
   if (task.remoteOnly) {
     const current = accountScope()
     try {
@@ -361,10 +360,15 @@ export async function reuseConfig(task: TaskRecord) {
       useStore.getState().showToast(msg, 'error')
       return
     }
-    useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
+    configReused()
     return
   }
   return reuseLocalConfig(task)
+}
+
+function configReused() {
+  trackProductEvent('output_reused', { action: 'reuse_config' })
+  useStore.getState().showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
 }
 
 async function reuseLocalConfig(task: TaskRecord) {
@@ -394,7 +398,7 @@ async function reuseLocalConfig(task: TaskRecord) {
     clearMaskDraft()
     replaceInputImages(imgs, { prompt: task.prompt })
     useStore.getState().setAppMode('image')
-    showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
+    configReused()
     return
   }
 
@@ -428,7 +432,7 @@ async function reuseLocalConfig(task: TaskRecord) {
   // 复用出来的提示词与参数落在生图入口的输入框里，作品入口没有它，不切过去就只剩一句 toast。
   useStore.getState().setAppMode('image')
 
-  showToast(i18next.t('toast.configReused', { ns: 'store' }), 'success')
+  configReused()
 }
 
 /**
@@ -543,7 +547,6 @@ export async function addCompletedCanvasTask(args: {
  * 不覆盖已经被移动过的那张，也不会和同步送达的产物撞成两个。
  */
 export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
-  trackProductEvent('output_reused', { action: 'canvas' })
   if (task.remoteOnly) return placeRemoteOutputOnCanvas(task, imageId)
   if (isVideoTask(task)) return placeLocalVideoOnCanvas(task)
   const { queueCanvasImages, setAppMode, showToast } = useStore.getState()
@@ -568,6 +571,7 @@ export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
   }
   queueCanvasImages([dataUrl])
   setAppMode('canvas')
+  trackProductEvent('output_reused', { action: 'canvas' })
 }
 
 async function placeLocalVideoOnCanvas(task: TaskRecord) {
@@ -620,6 +624,7 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
     if (!isCurrent()) return
     workspace.sink.focus([artifactId])
     setAppMode('canvas')
+    trackProductEvent('output_reused', { action: 'canvas' })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
@@ -652,7 +657,12 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
     return
   }
   try {
-    await placeCloudGeneration(detail as GenerationDetail, output, new AbortController().signal)
+    const placed = await placeCloudGeneration(
+      detail as GenerationDetail,
+      output,
+      new AbortController().signal,
+    )
+    if (placed) trackProductEvent('output_reused', { action: 'canvas' })
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(

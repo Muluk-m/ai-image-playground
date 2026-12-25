@@ -37,4 +37,19 @@ describe('captureProductEvent', () => {
     expect(() => captureProductEvent('u1', 'order_completed', { order_id: 'o1' })).not.toThrow()
     await Bun.sleep(0)
   })
+
+  it('响应体中途断开也不逸出未处理的拒绝', async () => {
+    process.env.POSTHOG_API_KEY = 'phc_test'
+    const broken = new Response('{}')
+    const cancel = spyOn(broken.body!, 'cancel').mockRejectedValue(new Error('reset'))
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    fetchSpy.mockResolvedValue(broken)
+    captureProductEvent('u1', 'order_completed', { order_id: 'o1' })
+    await Bun.sleep(10)
+    process.off('unhandledRejection', onUnhandled)
+    expect(cancel).toHaveBeenCalled()
+    expect(unhandled).toEqual([])
+  })
 })

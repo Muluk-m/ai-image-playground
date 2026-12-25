@@ -145,8 +145,8 @@ export interface GenerationResumption {
  * 等输出元信息 → 抽封面帧），产物不是 `CallApiResult`，但通知与错误码映射要与图片同一套。
  */
 export interface GenerationOutcomeReport<H, R> {
-  /** 出片。宿主落盘失败单独归为交付失败。 */
-  delivered(handle: H, result: R): void | Promise<void>
+  /** 出片。宿主落盘失败单独归为交付失败；任务已删或已取消、产物没有落下时返回 false。 */
+  delivered(handle: H, result: R): void | boolean | Promise<void | boolean>
   failed(handle: H, failure: GenerationFailure): void
 }
 
@@ -395,8 +395,8 @@ function runUnit<H>(
           report.accepted(handle, { kind: 'queue', requestId })
           journey.taskId = requestId
           journey.acceptedAt = performance.now()
-          if (journey.startedAt !== undefined)
-            awaitGenerationVisible(requestId, journey.surface, journey.startedAt)
+          if (journey.surface === 'workbench' && journey.startedAt !== undefined)
+            awaitGenerationVisible(requestId, journey.startedAt)
           trackProductEvent('generation_submitted', {
             task_id: requestId,
             surface: journey.surface,
@@ -472,8 +472,8 @@ export async function superviseGeneration<H, R>(
   try {
     const result = await call()
     received = true
-    await report.delivered(handle, result)
-    if (journey) trackOutcome(journey)
+    const landed = await report.delivered(handle, result)
+    if (journey && landed !== false) trackOutcome(journey)
   } catch (err) {
     const failure = generationFailure(err)
     if (err instanceof ImageDeliveryError) failure.deliveryStatus = err.deliveryStatus

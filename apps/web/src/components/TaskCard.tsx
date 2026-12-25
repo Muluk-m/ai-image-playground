@@ -425,7 +425,7 @@ export default function TaskCard({
                   className="saveable-image animate-media-reveal w-full h-full object-cover"
                   loading="lazy"
                   alt=""
-                  onLoad={() => noteGenerationVisible(task.bffRequestId)}
+                  onLoad={(event) => noteGenerationVisible(task.bffRequestId, event.currentTarget)}
                   onMouseEnter={() => {
                     if (motionFormat !== 'gif' || !task.outputImages[0]) return
                     void loadImageOriginal(task.outputImages[0]).then((url) => {

@@ -1,31 +1,33 @@
-import type { ProductSurface } from '@image-playground/shared'
 import { trackProductEvent } from './posthog'
 
 const MAX_WAITING = 50
-const waiting = new Map<string, { surface: ProductSurface; startedAt: number }>()
+const waiting = new Map<string, number>()
 
-/** 受理后登记：等这条任务的第一张产物画出来。只记本次打开里发起的，刷新后起点已丢。 */
-export function awaitGenerationVisible(
-  taskId: string,
-  surface: ProductSurface,
-  startedAt: number,
-): void {
-  waiting.set(taskId, { surface, startedAt })
+/** 工作台受理后登记：等这条任务的第一张产物画出来。只记本次打开里发起的，刷新后起点已丢。 */
+export function awaitGenerationVisible(taskId: string, startedAt: number): void {
+  waiting.set(taskId, startedAt)
   if (waiting.size > MAX_WAITING) {
     const oldest = waiting.keys().next()
     if (!oldest.done) waiting.delete(oldest.value)
   }
 }
 
-/** 产物图片加载完成时调用；一条任务只报一次。页面在后台时用户并没看到，丢弃不报。 */
-export function noteGenerationVisible(taskId: string | undefined): void {
-  const entry = taskId ? waiting.get(taskId) : undefined
-  if (!taskId || !entry) return
+/**
+ * 产物图片加载完成时调用；一条任务只报一次。页面在后台，或图片不在视口里（懒加载会提前取），
+ * 说明用户当时没在看：直接丢弃，不等他回来或滚到，那段时间不是链路的耗时。
+ */
+export function noteGenerationVisible(taskId: string | undefined, image: Element): void {
+  const startedAt = taskId ? waiting.get(taskId) : undefined
+  if (!taskId || startedAt === undefined) return
   waiting.delete(taskId)
-  if (typeof document !== 'undefined' && document.hidden) return
+  if (document.hidden || !inViewport(image)) return
   trackProductEvent('generation_visible', {
     task_id: taskId,
-    surface: entry.surface,
-    total_ms: Math.round(performance.now() - entry.startedAt),
+    total_ms: Math.round(performance.now() - startedAt),
   })
+}
+
+function inViewport(element: Element): boolean {
+  const { top, bottom, left, right } = element.getBoundingClientRect()
+  return bottom > 0 && right > 0 && top < window.innerHeight && left < window.innerWidth
 }

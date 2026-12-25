@@ -645,7 +645,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         // 输入图已持久化到 IndexedDB，内存里这份可以放了（后续按需从 DB 加载）。
         for (const imgId of job.inputImageIds) deleteCachedImage(imgId)
         const task = useStore.getState().tasks.find((t) => t.id === job.taskId)
-        if (!task || task.status !== 'running') return
+        if (!task || task.status !== 'running') return false
 
         const { outputIds, transparentOriginalImageIds } = await storeGeneratedImages(
           result.images,
@@ -665,7 +665,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
 
         // 写图那段里用户可能已经把这条任务删了 / 中止了：再确认一次才写终局。
         const latest = useStore.getState().tasks.find((t) => t.id === job.taskId)
-        if (!latest || !generationActivityMachineAllows(latest, 'succeed')) return
+        if (!latest || !generationActivityMachineAllows(latest, 'succeed')) return false
         updateTaskInStore(job.taskId, {
           ...(result.degradeNotice ? { degradeNotice: result.degradeNotice } : {}),
           outputImages: outputIds,

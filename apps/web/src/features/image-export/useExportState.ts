@@ -22,10 +22,13 @@ export function useExportState({
   sources,
   name = 'images',
   onBusyChange,
+  onSettled,
 }: {
   sources: readonly ExportSource[]
   name?: string
   onBusyChange?: (busy: boolean) => void
+  /** 导出走完（取消的不算）：`count` 是原件数，不是文件数。 */
+  onSettled?: (outcome: { ok: boolean; count: number }) => void
 }) {
   const [settings, setSettings] = useState<ExportSettings>(() => ({
     mode: 'original',
@@ -272,7 +275,10 @@ export function useExportState({
       const files = await prepareExports(inputs, settings, controller.signal, reportProgress)
       controller.signal.throwIfAborted()
       await downloadImages(files, `${name}.zip`, controller.signal)
-      if (!controller.signal.aborted && abort.current === controller) setDone(files.length)
+      if (!controller.signal.aborted && abort.current === controller) {
+        setDone(files.length)
+        onSettled?.({ ok: true, count: total })
+      }
     } catch (err) {
       if (!controller.signal.aborted && abort.current === controller) {
         setError(
@@ -280,6 +286,7 @@ export function useExportState({
             ? { key: 'export.limit', width: err.width, height: err.height }
             : { key: 'export.failed' },
         )
+        onSettled?.({ ok: false, count: total })
       }
     } finally {
       if (abort.current === controller) {
