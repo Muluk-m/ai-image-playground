@@ -1,6 +1,7 @@
 import { fetchDownloadBlob } from './downloadRequest'
 import { reportDeliveryFailure } from './errorReporting'
 import { loadImageOriginal } from './imageSource'
+import { trackProductEvent } from './posthog'
 
 export interface DownloadResult {
   success: number
@@ -61,5 +62,7 @@ export async function downloadImagesByIds(
       failed++
     }
   }
+  if (ids.length > 0)
+    trackProductEvent('output_downloaded', { count: success, failed_count: failed })
   return { success, failed }
 }
