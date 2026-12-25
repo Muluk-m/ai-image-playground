@@ -110,6 +110,14 @@ export function sanitizePostHogEvent(event: CaptureResult | null): CaptureResult
   return event
 }
 
+/** 遮文字管不到属性：提示词会出现在 aria-label、title 里，图片地址会出现在内联样式里。 */
+function maskRecordedAttribute(name: string, value: string): string {
+  if (/^(aria-label|aria-description|title|alt|placeholder|value|data-prompt)$/.test(name))
+    return '*'.repeat(value.length)
+  if (name === 'style') return value.replace(/url\([^)]*\)/gi, 'none')
+  return value
+}
+
 function applyIdentify(instance: PostHog, user: PostHogUserIdentity): void {
   if (identifiedUserId === user.id) return
   identifiedUserId = user.id
@@ -185,6 +193,9 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
           maskAllInputs: true,
           // 回放默认遮罩全部渲染文本，防止提示词详情、历史记录与 Agent 对话正文进入第三方。
           maskTextSelector: '*',
+          // 参考图、作品和画布是用户内容，只留占位框。
+          blockSelector: 'img, picture, video, canvas, image',
+          maskAttributeFn: maskRecordedAttribute,
         },
       })
       const superProps: Record<string, string> = {
