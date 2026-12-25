@@ -4,15 +4,14 @@ BFF 内部约定。仓库级约定见根 `AGENTS.md`。
 
 ## BFF 定位
 
-BFF 的公开核心只做四件事：
+BFF 的核心职责：
 
 1. **任务队列代理** — 绕浏览器 / Edge / CF Pages 这类平台的 100s idle timeout（Gemini 3 Pro Image 单张能跑 30-300s）。前端发 `submit / status / fetch` 三段 < 1s 快请求，BFF 内部跑长 fetch 调上游。
 2. **Secret 守门人** — 上游 API key 只在 BFF 进程 env 里，浏览器永远拿不到；这是「内置 channel」能让没 key 的用户也能用的前提。
 3. **持久化 + 幂等** — PostgreSQL 存 task，浏览器刷新 / 关 tab 后用 `client_request_id` 幂等恢复，不重复扣额度。
 4. **托管前端静态产物** — `apps/web/dist` 由 BFF serve（`STATIC_DIR` env），跟 BFF 同源省 CORS preflight。
 
-计费等商业能力已按 [ADR 0034](../../docs/adr/0034-modular-monolith-and-single-repo.md) 并入主仓并通过 `operator-config` 能力开关按需启用（默认关闭）；启用时仍必须遵守 BFF
-是唯一写入者、提交与预扣同事务、worker 结算或退回的纪律。
+账号、计费和 Agent 也在这里，由 `operator-config` 能力开关启用。计费的纪律：BFF 是唯一写入者，提交与预扣同事务，由 worker 结算或退回。
 
 **BFF 不做**：通用协议翻译。`upstream.ts` 只允许已验证的 channel 兼容性适配（端点 / body 形状选择，以及上游不支持多图数量时的 `n` fan-out + 结果合并）；不要把它扩成任意 OpenAI / Gemini 字段转换代理。浏览器不直连上游，生成一律走这里的平台渠道；用户不配置密钥或自定义端点。
 
@@ -26,7 +25,10 @@ BFF 的公开核心只做四件事：
 - BFF 启动时 `initChannels()` 解析 channels.json + 解析 `process.env[secretRef]`；缺 secret 只 warn 不 fatal。
   声明了 `requiresSecret: true` 的 channel 例外：缺 key 时整条丢弃、不进发现清单（直连上游没 key
   就只是个必然失败的模型，如 `veo-video`）
-- `maxConcurrency`（可选，1–64 的整数，只允许 gemini-queue）：本进程内同时发往该 channel 的上游请求上限，一单多张拆出来的每条都算；超出的排队，任务超时照常计。`models[].maxConcurrency` 同样取值，写了就按「渠道/模型」单独排队、压过渠道级。Vertex 直连实测（2026-10-22）限流按模型各算各的、每个模型连着只放过 2–3 条，所以 `vertex-images` 的各模型各配 2；接入多密钥池后，仅对明确可区分的独立 GCP 项目（密钥显式配置不同 `projectId` 或与 `VERTEX_BASE_URL` 默认项目不同；项目身份未知的密钥保守共用默认桶）分别隔离并发槽位，选钥优先挑在途数最少的空闲桶，调度器 `taskConcurrencyScope` 同步按活跃独立桶数放大模型上限；持续超速时上游仍会 429，Vertex 请求有备钥先秒切、无备钥再在请求内按 30/60/120 秒退避重发（`upstream/vertex.ts`），用完再交给回落模型或任务级失败。计数在进程内：generateContent 只由 worker 发（BFF 的任务核查只轮询、不发新请求），compose 只有一个 worker 副本，所以等同全局；发版交接时新旧 worker 短暂重叠，多出的 429 走现有重试。扩成多个 worker 副本前要先换成跨进程租约。
+- `maxConcurrency`（可选，1–64 的整数，只允许 gemini-queue）：本进程内同时发往该 channel 的上游请求上限，一单多张拆出来的每条都算，超出的排队，任务超时照常计。`models[].maxConcurrency` 取值相同，写了就按「渠道/模型」单独排队，压过渠道级。
+  - Vertex 按模型各自限流，所以 `vertex-images` 的各模型分别配置。多密钥时，只有能确认属于不同 GCP 项目的密钥才各占一个并发桶，项目未知的共用默认桶；选钥优先挑在途最少的空闲桶，`taskConcurrencyScope` 按活跃桶数放大模型上限。
+  - 429 时有备钥先换钥，没有再在请求内按 30/60/120 秒退避（`upstream/vertex.ts`），用完才交给回落模型或任务级失败。
+  - 计数在 worker 进程内，靠「只有一个 worker 副本」等同全局。扩成多副本前要先换成跨进程租约。
 - `models[].imageSizes`（可选，非空、不重复，取值 `512` / `1K` / `2K` / `4K`）：该模型真实支持的 Gemini 分辨率档。前端只展示这些档；BFF 发 Vertex 前把不支持的档降到最近的支持档（`nearestImageSize`），不报错。
 - `GET /api/channels` 暴露 sanitized channel 列表（不含 `baseUrl` / `auth` / `allowedPaths` / `maxConcurrency` / `models[].maxConcurrency`）给前端 boot 时拉
 - UI 必须保持完全隐藏 baseUrl / apiKey；模型可下拉切换

@@ -4,7 +4,6 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 
 - [部署手册](../deploy/image-release.md)：生产 workflow、Pages、镜像、排空与回滚
 - [测试环境手册](../deploy/test-environment.md)：`test` 分支、独立数据库与 R2
-- [单仓与退役说明](private-overlay.md)：原双仓 overlay 收口为单仓后的能力开关与迁移背景
 - [智能体上线手册](../deploy/agent-rollout.md)：改 `app.env` / `operator-config.json`、单价、冒烟
 - [生产只读排查](prod-readonly.md)：Sentry、日志、配置名，以及禁止的写操作
 
@@ -29,7 +28,7 @@ Agent 从 PR 到上线的完整链路，以及每一步谁能拍板。命令与�
 ## 一、PR 与合并前检查
 
 1. 从最新 `origin/main` 拉工作分支，不在 `main`、`test` 上直接改。提交与 PR 标题按 AGENTS.md「提交规范」（Conventional Commits，描述用中文）。
-2. 按 AGENTS.md「完成任务的硬性检查清单」跑格式化、lint、typecheck 与测试；重任务交给云端或 CI。
+2. 按 AGENTS.md「提交前检查」跑格式化、lint、typecheck 与测试；重任务交给云端或 CI。
 3. 开 PR，按 [PR 模板](../../.github/pull_request_template.md) 填写。改到关键流程要附证据（AGENTS.md「关键流程证据」）；涉及成本要在「成本与影响」写清改了什么、对成本的影响（AGENTS.md「成本与影响说明」）。
 4. 合并前三项缺一不可：
    - **CI 全绿**：`Web checks` 等 PR 上的检查都通过。main ruleset 要求经 PR squash 合并且 `Web checks` 为必需检查（2026-11-22 起）。`PR rules` 不是必需检查，红了要补齐或在 PR 里说明理由交 Nain 决定。
@@ -92,7 +91,7 @@ workflow 本身的机制：
 
 ### 计费与企业能力发布
 
-双仓私有 overlay 机制已收口为单仓（见 [private-overlay.md](private-overlay.md)），计费与飞书身份模块随主仓一同通过 PR 审核、CI 门禁，随下一次生产发布上线，按 `operator-config.json` 的能力开关启用（`billing:credits` 等），不再维护独立的私有仓同步或 `overlay-bump.yml`。
+计费与飞书身份模块随主仓一起发布，由 `operator-config.json` 的能力开关启用（`billing:credits` 等）。
 
 ## 四、上线核对
 

@@ -178,9 +178,8 @@ channel kind `openai-queue` / `gemini-queue` 在前端层用，到 BFF URL 就�
 在 `POST /api/sync` 里会被单独拒绝（`rejected` 里给 `asset_image_missing`），同批其它
 记录照常接受。同一个 `imageId` 重复上传直接成功且只计一次字节。
 
-根目录 `private/` 是被忽略的可选 overlay。公开工作树默认没有该目录，BFF 经唯一的
-`apps/bff/src/lib/private-overlay.ts` 接缝加载它；目录缺席时返回可运行的空插件。
-Biome 禁止其它公开代码静态或动态引用 `private/`。
+计费模块在 `src/modules/billing/`，由 `src/bootstrap/billing.ts` 注册到 `src/lib/private-overlay.ts` 接缝
+（沿用旧名，不再有独立的私有仓库），是否启用由 `operator-config` 的 `billing:credits` 决定。
 
 ## 环境变量
 

@@ -8,11 +8,20 @@ Agent 查生产问题时能做什么、不能做什么。默认只读：先拿�
 
 `/health` 与各站 `version.json` 的 `curl`，命令见发布手册「上线核对」。
 
-### 服务端日志
+### 日志与链路
 
-首选 Admin「运维 → 服务端日志」（`/logs`），能按服务、级别、请求 ID、任务 ID、用户筛选，保留近 7 天，用法见[服务端日志系统](../deploy/server-logs.md)。Admin 数据库角色是 SELECT-only。
+首选 `scripts/obs.ts`，经只读代理查 OpenObserve（[ADR 0033](../adr/0033-observability-on-opentelemetry.md)），默认查生产，`--env test` 查测试：
 
-Admin 里查不到的（采集容器自己的输出、PostgreSQL、采集故障期间），用 remote-access skill 在 VPS 上读 `docker logs`（本地 Docker 只缓存 3 × 10 MB）：
+```sh
+bun scripts/obs.ts task <task-id>                          # 一条任务的日志和每次执行的链路
+bun scripts/obs.ts trace <trace-id>                        # 一条链路的 span 树
+bun scripts/obs.ts logs --level error --since 2h --grep x  # 按条件筛日志
+bun scripts/obs.ts sql "<SQL>" --type traces               # 聚合耗时、错误率
+```
+
+地址与令牌的配置见脚本开头的说明。不方便用命令行时看 Admin「运维 → 服务端日志」（`/logs`），用法见[服务端日志系统](../deploy/server-logs.md)。浏览器异常和性能指标在 PostHog，也经 `client-errors` 进服务端日志。
+
+以上都查不到的（采集容器自己的输出、PostgreSQL、采集故障期间），用 remote-access skill 在 VPS 上读 `docker logs`（本地 Docker 只缓存 3 × 10 MB）：
 
 ```sh
 R=~/.claude/skills/remote-access/scripts/remote.py
@@ -39,14 +48,6 @@ python3 $R exec tx-vps -- sh -lc \
 ```
 
 不要 `cat`、`grep` 出整行，也不要在容器里跑 `env` / `printenv` 看值。
-
-### Sentry
-
-Sentry MCP 已连接，可用的只读工具：`find_organizations`、`find_projects`、`search_issues`、`search_errors`、`search_logs`、`search_traces`、`search_replays`、`get_sentry_resource`、`find_dropped_events` 等。
-
-注意：本仓库目前没有接入 Sentry SDK，组织里也没有 Muvloom 的项目，所以这里查不到本产品的错误。产品的服务端异常和浏览器异常都在 Admin `/logs` 里（浏览器异常经 `client-errors` 上报）。以后接入 Sentry 时再补上项目名。
-
-Sentry 里的写操作和花钱的操作不能自己做：`update_issue`（改状态、指派）要 Nain 批准；`analyze_issue_with_seer` 会跑付费 AI 分析，只在 Nain 明确要求时用。
 
 ## 禁止的写操作（没有 Nain 批准一律不做）
 
