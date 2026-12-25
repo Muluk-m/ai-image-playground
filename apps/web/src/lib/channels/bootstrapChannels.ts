@@ -11,8 +11,10 @@ import { fetchDiscoveredChannels } from './discoverChannels'
 const DISCOVERY_TIMEOUT_MS = 15000
 const RETRY_BASE_MS = 1000
 const RETRY_MAX_MS = 15000
-/** 运营停用/恢复模型后，后端最多 30 秒内照新单价表回答；页面隔这么久才再问一次。 */
+/** 运营停用/恢复模型后，后端最多 30 秒内照新单价表回答；两次查询至少隔这么久。 */
 export const CHANNEL_REFRESH_INTERVAL_MS = 30_000
+/** 一直停在前台时的查询间隔。停用的模型提交时服务端会拒，这里只求清单别一直旧着。 */
+export const CHANNEL_POLL_INTERVAL_MS = 2 * 60_000
 
 let latestRequestId = 0
 let retryAttempt = 0
@@ -231,14 +233,14 @@ export function refreshChannels(now = Date.now()): Promise<void> {
 }
 
 /**
- * 标签页回到前台时刷新一次清单；一直开在前台时每 {@link CHANNEL_REFRESH_INTERVAL_MS} 再问一次。
+ * 标签页回到前台时刷新一次清单；一直开在前台时每 {@link CHANNEL_POLL_INTERVAL_MS} 再问一次。
  * 返回卸载函数。
  */
 export function refreshChannelsWhenVisible(target: Window = window): () => void {
   const refresh = () => {
     if (target.document.visibilityState !== 'hidden') void refreshChannels()
   }
-  const timer = globalThis.setInterval(refresh, CHANNEL_REFRESH_INTERVAL_MS)
+  const timer = globalThis.setInterval(refresh, CHANNEL_POLL_INTERVAL_MS)
   target.addEventListener('focus', refresh)
   target.document.addEventListener('visibilitychange', refresh)
   return () => {

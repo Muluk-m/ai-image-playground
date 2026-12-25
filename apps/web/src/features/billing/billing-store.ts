@@ -199,8 +199,10 @@ function subscriptionSignature(account: AccountSnapshot | null): string {
 function ensureBillingRealtimeSync(): void {
   if (realtimeWired) return
   realtimeWired = true
-  // 服务端推送账单/会员变更或 SSE 断线重连后，立即刷新账户并失效 4K/高画质权限缓存。
-  subscribeUserEvent('billing_changed', () => {
+  // 服务端推送账单/会员变更或 SSE 断线重连后刷新账户。每次出图都会推扣费变动，它不影响会员权限，
+  // 不为它重查 4K/高画质；会员真变了，下面两条路都会失效权限缓存：事件原因、账户里的套餐变化。
+  subscribeUserEvent('billing_changed', ({ reason }) => {
+    if (reason !== 'credits_changed') invalidateGptPremiumCache()
     void refreshBillingAfterSettlement()
   })
   subscribeUserEventReconnect(() => {
@@ -259,6 +261,9 @@ export function loadBilling(): Promise<void> {
     })
   return pendingLoad
 }
+
+/** 一次扣费会同时从推送和提交流程两边触发刷新，等这么久合成一次请求。 */
+const REFRESH_COALESCE_MS = 300
 let pendingSettlementRefresh: Promise<void> | null = null
 let settlementFetchStarted = false
 let settlementRefreshQueued = false
@@ -272,9 +277,8 @@ export function refreshBillingAfterSettlement(): Promise<void> {
     do {
       settlementRefreshQueued = false
       settlementFetchStarted = false
-      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, REFRESH_COALESCE_MS))
       settlementFetchStarted = true
-      invalidateGptPremiumCache()
       const inFlight = pendingLoad
       if (inFlight) await inFlight
       await loadBilling()
@@ -544,7 +548,7 @@ export function getSubmissionGuard(input: PrivateSubmissionInput): PrivateSubmis
 }
 
 export function onSubmissionAccepted(): void {
-  void loadBilling()
+  void refreshBillingAfterSettlement()
 }
 
 export function onSubmissionError(error: unknown): void {

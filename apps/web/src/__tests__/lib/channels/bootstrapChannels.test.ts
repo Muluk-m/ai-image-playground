@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   bootstrapChannels,
+  CHANNEL_POLL_INTERVAL_MS,
   CHANNEL_REFRESH_INTERVAL_MS,
   preloadChannels,
   refreshChannels,
@@ -246,7 +247,7 @@ it('keeps refreshing on an interval while the tab stays in the foreground', asyn
   })
   const stop = refreshChannelsWhenVisible(page as unknown as Window)
   try {
-    await vi.advanceTimersByTimeAsync(CHANNEL_REFRESH_INTERVAL_MS - 1_000)
+    await vi.advanceTimersByTimeAsync(CHANNEL_POLL_INTERVAL_MS - 1_000)
     expect(fetchSpy).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(fetchSpy).toHaveBeenCalledTimes(2)
@@ -254,6 +255,6 @@ it('keeps refreshing on an interval while the tab stays in the foreground', asyn
   } finally {
     stop()
   }
-  await vi.advanceTimersByTimeAsync(CHANNEL_REFRESH_INTERVAL_MS * 2)
+  await vi.advanceTimersByTimeAsync(CHANNEL_POLL_INTERVAL_MS * 2)
   expect(fetchSpy).toHaveBeenCalledTimes(2)
 })
