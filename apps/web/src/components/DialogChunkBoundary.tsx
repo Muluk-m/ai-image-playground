@@ -4,7 +4,13 @@ import { isChunkFailure } from '../lib/chunkLoad'
 import { useStore } from '../store'
 import RouteChunkBoundary from './RouteChunkBoundary'
 
-export default function DialogChunkBoundary({ children, close }: { children: ReactNode; close: () => void }) {
+export default function DialogChunkBoundary({
+  children,
+  close,
+}: {
+  children: ReactNode
+  close: () => void
+}) {
   const { t } = useTranslation('shell')
   return (
     <RouteChunkBoundary

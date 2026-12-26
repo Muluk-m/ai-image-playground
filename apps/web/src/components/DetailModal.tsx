@@ -16,9 +16,9 @@ import {
   copyTextToClipboard,
   getClipboardFailureMessage,
 } from '../lib/clipboard'
+import { mediaIdentity, resolveMediaBlob } from '../lib/cloudMedia'
 import { activityFromRecord, showsGenerationTimer } from '../lib/generationActivity'
 import { generationResultRef } from '../lib/generationAnalytics'
-import { mediaIdentity, resolveMediaBlob } from '../lib/cloudMedia'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'

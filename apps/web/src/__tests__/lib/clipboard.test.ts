@@ -11,9 +11,12 @@ it('starts clipboard write before the original has finished loading', async () =
     await items[0]!.data['image/png']
   })
   vi.stubGlobal('navigator', { clipboard: { write } })
-  vi.stubGlobal('ClipboardItem', class {
-    constructor(readonly data: Record<string, Promise<Blob>>) {}
-  })
+  vi.stubGlobal(
+    'ClipboardItem',
+    class {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    },
+  )
   try {
     const copied = copyDeferredImage(() => original)
     expect(write).toHaveBeenCalledTimes(1)
