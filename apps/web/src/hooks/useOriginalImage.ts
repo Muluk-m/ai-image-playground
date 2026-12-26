@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { mediaIdentity, resolveMediaBlob } from '../lib/cloudMedia'
-import { loadImageOriginal } from '../lib/imageSource'
+import { loadLocalOriginal } from '../lib/imageSource'
 
 interface Original {
   id: string
@@ -21,13 +21,16 @@ export function useOriginalImage(id: string | null, attempt = 0) {
     let url: string | undefined
     async function load(ref: string) {
       try {
-        const blob = mediaIdentity(ref)
+        const source = mediaIdentity(ref)
           ? await resolveMediaBlob(ref, 'original', true, controller.signal)
-          : undefined
-        const local = blob ? null : await loadImageOriginal(ref)
+          : await loadLocalOriginal(ref)
         if (controller.signal.aborted) return
-        if (blob) url = URL.createObjectURL(blob)
-        setImage({ id: ref, attempt, src: url ?? local ?? '', blob })
+        if (typeof source === 'string') {
+          setImage({id: ref, attempt, src: source})
+          return
+        }
+        if (source) url = URL.createObjectURL(source)
+        setImage({ id: ref, attempt, src: url ?? '', blob:source })
       } catch {
         if (!controller.signal.aborted) setImage({ id: ref, attempt, src: '' })
       }

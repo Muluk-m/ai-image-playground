@@ -45,7 +45,14 @@ export interface CallApiOptions {
   clientRequestId?: string
 }
 
+export interface DownloadedImage {
+  readonly bytes: Uint8Array<ArrayBuffer>
+  readonly mime: string
+}
+
 export interface CallApiResult {
+  /** 工作台可直接保存下载字节，画布按需读取 images。 */
+  downloadedImages?: readonly DownloadedImage[]
   /** base64 data URL 列表 */
   images: string[]
   /** API 返回的实际生效参数 */

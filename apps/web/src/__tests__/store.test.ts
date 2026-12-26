@@ -37,6 +37,8 @@ vi.mock('../lib/db', () => {
       tasks.clear()
     },
     getImage: async (id: string) => images.get(id),
+    getImageRow: async (id: string) => images.get(id),
+    hasImage: async (id: string) => images.has(id),
     getImageThumbnail: async (id: string) => thumbnails.get(id),
     getStoredFreshImageThumbnail: async (id: string) => thumbnails.get(id),
     getAllImageIds: async () => [...images.keys()],

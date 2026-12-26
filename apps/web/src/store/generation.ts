@@ -20,7 +20,7 @@ import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
 import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
-import { deleteImage, getAllImageIds, getAllTasks, getImage, putTask, storeImage } from '../lib/db'
+import { deleteImage, getAllImageIds, getAllTasks, getImage, hasImage, putTask, storeImage } from '../lib/db'
 import {
   activityFromRecord,
   applyGenerationActivity,
@@ -365,12 +365,11 @@ export async function submitPrepared(
     return []
   }
 
-  // 持久化输入图片到 IndexedDB（此前只在内存缓存中）
-  for (const img of input.inputImages) {
-    await storeImage(img.dataUrl)
-  }
-  for (const img of sharedImages) {
-    await storeImage(img.dataUrl)
+  // 从已生成结果复用的原图已落盘。不要按 data URL 再算一份不同的 id。
+  for (const group of [input.inputImages, sharedImages]) {
+    for (const img of group) {
+      if (!(await hasImage(img.id))) await storeImage(img.dataUrl)
+    }
   }
   const maskDataUrl = input.mask ? await ensureImageCached(input.mask.imageId) : undefined
   if (input.mask && !maskDataUrl) {
@@ -647,7 +646,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         if (!task || task.status !== 'running') return
 
         const { outputIds, transparentOriginalImageIds } = await storeGeneratedImages(
-          result.images,
+          result.downloadedImages ?? result.images,
           task,
         )
         const actualParamsList = result.actualParamsList
