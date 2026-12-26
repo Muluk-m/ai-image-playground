@@ -21,19 +21,21 @@ export const staleEntryRelease: Scenario = {
   async run({ stack, newSession }) {
     const session = await newSession('staleentry')
     const probe = await openStalePage(stack, session.context)
+    const workbench = probe.page.getByRole('textbox', { name: '描述你的创意' })
     await eventually(
       'the workbench to open after one reload',
       async () =>
         probe.navigations() === 1 &&
-        (await probe.page.getByRole('textbox', { name: '描述你的创意' }).count()) > 0 &&
+        (await workbench.isVisible()) &&
         (await probe.page.getByText('页面暂时无法打开').count()) === 0 &&
         (await probe.page.locator('#boot[data-state="error"]').count()) === 0,
       { timeoutMs: 40_000 },
     ).catch((error) => probe.fail(error))
     assert.ok(probe.intercepted() > 0, 'the App chunk request was held across the release')
-    // 稳定后不再刷新。
+    // 保留观察窗口：短暂出现后白屏或再次刷新都应失败。
     await new Promise((resolve) => setTimeout(resolve, 3_000))
     assert.equal(probe.navigations(), 1, 'exactly one reload')
+    assert.ok(await workbench.isVisible(), 'the workbench is still visible')
   },
 }
 
@@ -43,15 +45,16 @@ export const staleEntryBudgetSpent: Scenario = {
     const session = await newSession('stalebudget')
     const build = await currentBuild(stack.origin, session.context)
     const probe = await openStalePage(stack, session.context, build)
+    const failure = probe.page.getByText('页面暂时无法打开')
     await eventually(
       'the load-failed card in place of the workbench',
-      async () =>
-        probe.intercepted() > 0 && (await probe.page.getByText('页面暂时无法打开').count()) > 0,
+      async () => probe.intercepted() > 0 && (await failure.isVisible()),
       { timeoutMs: 45_000 },
     ).catch((error) => probe.fail(error))
     // 额度用完：没有再自动刷新。
     await new Promise((resolve) => setTimeout(resolve, 3_000))
     assert.equal(probe.navigations(), 0, 'no automatic reload once the budget is spent')
+    assert.ok(await failure.isVisible(), 'the load-failed card is still visible')
   },
 }
 
