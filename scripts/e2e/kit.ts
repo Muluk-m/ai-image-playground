@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -135,6 +136,41 @@ export function generateButton(page: Page) {
 /** 一条任务出图后卡片里的结果图。 */
 export function resultImages(page: Page) {
   return page.locator('img[data-image-id]')
+}
+
+/** 本机缓存能先画出卡片。暂扣首个列表请求，确保先看到加载态，再等平台记录合并完成。 */
+export async function reloadWithGenerationHistory(
+  page: Page,
+  ready: { waitFor(options: { state: 'visible'; timeout: number }): Promise<void> },
+) {
+  const list = /\/api\/generations(\?|$)/
+  const loading = page.getByRole('status').filter({ hasText: '正在加载…' })
+  const gate = Promise.withResolvers<void>()
+  const hold = async (route: { fallback(): Promise<void> }) => {
+    await gate.promise
+    await route.fallback()
+  }
+  await page.route(list, hold)
+
+  const deadline = Date.now() + 30_000
+  const remaining = () => Math.max(1, deadline - Date.now())
+  try {
+    await page.reload({ timeout: remaining() })
+    await loading.waitFor({ state: 'visible', timeout: remaining() })
+    const listed = page.waitForResponse(
+      (response: any) =>
+        response.request().method() === 'GET' && list.test(response.url()) && response.ok(),
+      { timeout: remaining() },
+    )
+    gate.resolve()
+    await listed
+    await loading.waitFor({ state: 'hidden', timeout: remaining() })
+    assert.equal(await page.getByRole('alert').filter({ hasText: '暂时无法加载记录' }).count(), 0)
+    await ready.waitFor({ state: 'visible', timeout: remaining() })
+  } finally {
+    gate.resolve()
+    await page.unroute(list, hold)
+  }
 }
 
 /**

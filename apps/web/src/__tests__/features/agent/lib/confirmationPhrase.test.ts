@@ -5,17 +5,22 @@ import {
   shouldSubmitPendingDraftsFromChat,
 } from '../../../../features/agent/lib/confirmationPhrase'
 
-it('treats a short confirmation, including the repeated-batch phrase, as confirmation', () => {
+function expectConfirmationWithPendingDraft(phrase: string, expected: boolean) {
+  expect(isShortConfirmation(phrase), phrase).toBe(expected)
+  expect(shouldHoldConfirmation(phrase, 1), phrase).toBe(expected)
+  expect(shouldSubmitPendingDraftsFromChat(phrase, [{ kind: 'draft' }]), phrase).toBe(expected)
+}
+
+it('recognizes short confirmations for pending cards and chat draft submission', () => {
   for (const phrase of ['确认', '可以', '确认生成', '执行', '确认，执行生成', '  可以。']) {
-    expect(isShortConfirmation(phrase), phrase).toBe(true)
+    expectConfirmationWithPendingDraft(phrase, true)
   }
 })
 
-it('does not treat a short new request, or a long sentence, as confirmation', () => {
-  expect(isShortConfirmation('可以再来一版')).toBe(false)
-  expect(isShortConfirmation('确认，但是把尺寸改成 16:9')).toBe(false)
-  expect(isShortConfirmation('')).toBe(false)
-  expect(isShortConfirmation('   ')).toBe(false)
+it('neither holds the send nor submits pending drafts for new requests or blank text', () => {
+  for (const phrase of ['可以再来一版', '确认，但是把尺寸改成 16:9', '', '   ']) {
+    expectConfirmationWithPendingDraft(phrase, false)
+  }
 })
 
 it('holds the send only when a confirmation phrase meets pending cards', () => {

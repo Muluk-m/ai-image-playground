@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { generateButton, type Page, type Scenario, typePrompt, uniquePrompt } from '../kit.ts'
+import {
+  generateButton,
+  type Page,
+  reloadWithGenerationHistory,
+  type Scenario,
+  typePrompt,
+  uniquePrompt,
+} from '../kit.ts'
 
 /**
  * 同一个浏览器切换账号：B 看不到 A 的作品，A 切回来作品还在。本地缓存按账号隔离。
@@ -26,20 +33,7 @@ export const accountIsolation: Scenario = {
       await post(page, '/api/auth/register', { username: usernameB, password: passwordB }),
       201,
     )
-    const listed = page.waitForResponse(
-      (response: any) =>
-        response.request().method() === 'GET' &&
-        /\/api\/generations(\?|$)/.test(response.url()) &&
-        response.ok(),
-      { timeout: 30_000 },
-    )
-    await page.reload()
-    await page
-      .getByRole('textbox', { name: '描述你的创意' })
-      .waitFor({ state: 'visible', timeout: 30_000 })
-    // 云端列表拉回来、渲染稳定之后，A 的作品都不该在。
-    await listed
-    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await reloadWithGenerationHistory(page, page.getByRole('textbox', { name: '描述你的创意' }))
     assert.equal(await card(promptA).count(), 0, "B does not see A's work")
 
     await generate(page, promptB)
@@ -51,9 +45,7 @@ export const accountIsolation: Scenario = {
       await post(page, '/api/auth/login', { username: a.username, password: a.password }),
       200,
     )
-    await page.reload()
-    await card(promptA).first().waitFor({ state: 'visible', timeout: 30_000 })
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    await reloadWithGenerationHistory(page, card(promptA).first())
     assert.equal(await card(promptB).count(), 0, "A does not see B's work")
   },
 }
