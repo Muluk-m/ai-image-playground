@@ -3,16 +3,12 @@ import { useAuth } from './auth/AuthContext'
 import { resumePendingSubmission } from './auth/resumePendingSubmission'
 import { signalBootReady, workspaceTimings } from './boot/ready'
 import ConfirmDialog from './components/ConfirmDialog'
-import DetailModal from './components/DetailModal'
 import GenerationHistory from './components/GenerationHistory'
 import Header from './components/Header'
 import ImageContextMenu from './components/ImageContextMenu'
 import InputBar from './components/InputBar'
-import Lightbox from './components/Lightbox'
-import MaskEditorModal from './components/MaskEditorModal'
 import PwaInstallPrompt from './components/PwaInstallPrompt'
 import RouteChunkBoundary, { RouteLoading } from './components/RouteChunkBoundary'
-import SettingsModal from './components/SettingsModal'
 import Sidebar from './components/Sidebar'
 import TaskBulkActions from './components/TaskBulkActions'
 import Toast from './components/Toast'
@@ -20,13 +16,12 @@ import UpdateBanner from './components/UpdateBanner'
 import AgentJobDoneNotice from './features/agent/components/AgentJobDoneNotice'
 import SkillStarterGuide from './features/agent/components/SkillStarterGuide'
 import { AnnouncementHost } from './features/announcements/AnnouncementHost'
-import ImageExportDialog from './features/image-export/ImageExportDialog'
+import { useImageExportStore } from './features/image-export/store'
 import HomeInspirationSection from './features/inspiration/components/HomeInspirationSection'
 import InspirationChips from './features/inspiration/components/InspirationChips'
 import { initHashRoute } from './features/inspiration/lib/hashRoute'
 import LegalPage from './features/legal/LegalPage'
-import SaveAssetDialog from './features/library/components/SaveAssetDialog'
-import SaveTemplateDialog from './features/library/components/SaveTemplateDialog'
+import { useLibraryStore } from './features/library/store'
 import { i18next, useTranslation } from './i18n'
 import {
   canvasOwnsMainPane,
@@ -46,6 +41,67 @@ import { startSyncEngine } from './lib/sync/engine'
 import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
 import { startUserEvents } from './lib/userEvents'
 import { initStore, useStore } from './store'
+
+const DetailModal = lazyWithReload(() => import('./components/DetailModal'))
+const Lightbox = lazyWithReload(() => import('./components/Lightbox'))
+const ImageExportDialog = lazyWithReload(() => import('./features/image-export/ImageExportDialog'))
+const SettingsModal = lazyWithReload(() => import('./components/SettingsModal'))
+const SaveAssetDialog = lazyWithReload(
+  () => import('./features/library/components/SaveAssetDialog'),
+)
+const SaveTemplateDialog = lazyWithReload(
+  () => import('./features/library/components/SaveTemplateDialog'),
+)
+const MaskEditorModal = lazyWithReload(() => import('./components/MaskEditorModal'))
+
+function WorkspaceDialogs() {
+  const showDetailModal = useStore((s) => Boolean(s.detailTaskId))
+  const showLightbox = useStore((s) => Boolean(s.lightboxImageId))
+  const showImageExportDialog = useImageExportStore((s) => Boolean(s.request))
+  const showSettingsModal = useStore((s) => s.showSettings)
+  const showSaveAssetDialog = useLibraryStore((s) => s.pendingAssetNames.length > 0)
+  const showSaveTemplateDialog = useLibraryStore((s) => Boolean(s.namingTemplate))
+  const showMaskEditorModal = useStore((s) => Boolean(s.maskEditorImageId))
+  return (
+    <>
+      {showDetailModal && (
+        <Suspense fallback={null}>
+          <DetailModal />
+        </Suspense>
+      )}
+      {showLightbox && (
+        <Suspense fallback={null}>
+          <Lightbox />
+        </Suspense>
+      )}
+      {showImageExportDialog && (
+        <Suspense fallback={null}>
+          <ImageExportDialog />
+        </Suspense>
+      )}
+      {showSettingsModal && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
+      {showSaveAssetDialog && (
+        <Suspense fallback={null}>
+          <SaveAssetDialog />
+        </Suspense>
+      )}
+      {showSaveTemplateDialog && (
+        <Suspense fallback={null}>
+          <SaveTemplateDialog />
+        </Suspense>
+      )}
+      {showMaskEditorModal && (
+        <Suspense fallback={null}>
+          <MaskEditorModal />
+        </Suspense>
+      )}
+    </>
+  )
+}
 
 const ChangelogPage = lazyWithReload(() => import('./features/announcements/ChangelogPage'))
 const CanvasMode = lazyWithReload(() => import('./features/canvas/components/CanvasMode'))
@@ -268,20 +324,13 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
           </div>
         )}
       </div>
-      <DetailModal />
-      <Lightbox />
-      <ImageExportDialog />
-      <SettingsModal />
-
-      <SaveAssetDialog />
-      <SaveTemplateDialog />
+      <WorkspaceDialogs />
       <ConfirmDialog />
       <Toast />
       <AgentJobDoneNotice />
       <PwaInstallPrompt />
       <UpdateBanner />
       <AnnouncementHost />
-      <MaskEditorModal />
       <ImageContextMenu />
     </>
   )

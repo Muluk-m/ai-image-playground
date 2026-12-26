@@ -15,17 +15,18 @@ export function useImagePreviewState(ref: string | undefined): {
   preview: ImagePreview | null
   loading: boolean
 } {
-  const [preview, setPreview] = useState<ImagePreview | null>(null)
+  const [image, setImage] = useState<{ ref: string; preview: ImagePreview }>()
+  const preview = image && image.ref === ref ? image.preview : null
   const [settledRef, setSettledRef] = useState<string>()
 
   useEffect(() => {
-    setPreview(null)
+    setImage(undefined)
     setSettledRef(undefined)
     if (!ref) return
 
     const controller = new AbortController()
     const apply = (next: ImagePreview) => {
-      if (!controller.signal.aborted) setPreview(next)
+      if (!controller.signal.aborted) setImage({ ref, preview: next })
     }
     const unsubscribe = isMediaRef(ref)
       ? undefined
