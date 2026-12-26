@@ -32,6 +32,7 @@ vi.mock('../../lib/clientCapabilities', () => ({
     if (state.failed) throw new Error('offline')
   },
   isClientCapabilityEnabled: () => state.login,
+  getClientPostHogConfig: () => undefined,
 }))
 vi.mock('../../lib/authClient', () => ({
   AuthRequestError: class extends Error {},
