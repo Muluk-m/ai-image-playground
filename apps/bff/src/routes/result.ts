@@ -129,7 +129,9 @@ export const resultRoutes = new Elysia()
           await (input.store === 'durable' ? durableMediaStore() : objectStore()).read(input.data),
           { headers },
         )
-      } catch {
+      } catch (error) {
+        if (isMissingStoredImage(input.mime, error))
+          return status(404, { error: 'image_not_found' })
         return status(502, { error: 'object_storage_error' })
       }
     },

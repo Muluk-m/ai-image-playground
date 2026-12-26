@@ -14,6 +14,7 @@ import {
 } from '@image-playground/shared'
 import { trace } from '@opentelemetry/api'
 import { Elysia, t } from 'elysia'
+import { isCapabilityEnabled } from '../lib/capabilities'
 import { isModelDisabled, resolveModelMedia } from '../lib/channels'
 import { resolveImageBytesRef } from '../lib/extractImages'
 import {
@@ -23,7 +24,12 @@ import {
   validationMessage,
 } from '../lib/http'
 import { log } from '../lib/logger'
-import { MEDIA_INPUT_PATTERN, MediaInputError, resolveMediaInputs } from '../lib/mediaInputs'
+import {
+  MEDIA_INPUT_PATTERN,
+  MediaInputError,
+  type ResolvedSubmissionMediaInputs,
+  resolveSubmissionMediaInputs,
+} from '../lib/mediaInputs'
 import { asQueueProvider } from '../lib/queueProvider'
 import { submissionRefusalResponse } from '../lib/submissionRefusal'
 import { requireUser } from '../lib/user-auth'
@@ -276,17 +282,27 @@ export const submitRoutes = new Elysia()
               ...(inputMediaIds ?? []).map((id) => `aip-media:${id.toLowerCase()}`),
             ]
           : rest.input_images
-      let inputImages: string[] | undefined
+      let resolvedMedia: ResolvedSubmissionMediaInputs
       try {
-        inputImages = await resolveMediaInputs(authUser?.id ?? null, combinedRawInputs, {
-          masked: Boolean(rest.mask),
-          exactIndices: exactInputIndices?.length ? new Set(exactInputIndices) : undefined,
-          signal: request.signal,
-        })
+        resolvedMedia = await resolveSubmissionMediaInputs(
+          authUser?.id ?? null,
+          combinedRawInputs,
+          {
+            masked: Boolean(rest.mask),
+            exactIndices: exactInputIndices?.length ? new Set(exactInputIndices) : undefined,
+            signal: request.signal,
+            allowZeroCopy: isCapabilityEnabled('accounts:sync'),
+            candidate: rest.output_retention === 'candidate',
+          },
+        )
       } catch (error) {
         if (error instanceof MediaInputError)
           return status(400, { error: 'invalid_input_image', message: error.message })
         return status(503, { error: 'object_storage_error', message: '读取输入图片失败' })
+      }
+      const { inputImages, preArchived } = resolvedMedia
+      if (preArchived?.size) {
+        trace.getActiveSpan()?.setAttribute('submission.zero_copy_inputs', preArchived.size)
       }
       // 登录用户没带命令 id 时由服务端补一个：近期重复检测靠命令回执，不带 id 的连点也要挡得住。
       const commandRequest =
@@ -298,6 +314,7 @@ export const submitRoutes = new Elysia()
         provider: queueProvider,
         model,
         request: inputImages ? { ...commandRequest, input_images: inputImages } : commandRequest,
+        ...(preArchived?.size ? { preArchivedInputs: preArchived } : {}),
         ...(persistedVideo ? { video: persistedVideo } : {}),
         ...(media === 'image' ? { promptShaping: { originalPrompt: commandRequest.prompt } } : {}),
         userId: authUser?.id ?? null,
