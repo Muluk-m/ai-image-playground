@@ -7,6 +7,11 @@ export function rememberStorageUser(id: string | null): void {
   safeLocalStorage.setItem(LAST_USER_KEY, JSON.stringify(id))
 }
 
+/** 各标签页登录、退出都会改写它；前后不一致说明期间换过账号。 */
+export function rememberedUserMark(): string | null {
+  return safeLocalStorage.getItem(LAST_USER_KEY)
+}
+
 /** 上次成功登录留下的本地命名空间。匿名确认写成 JSON null，不算已登录。 */
 export function hasRememberedSignedInUser(): boolean {
   const remembered = safeLocalStorage.getItem(LAST_USER_KEY)

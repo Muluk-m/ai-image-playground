@@ -555,7 +555,8 @@ body:has(.studio-project-pill) .app-floating-mark { display: none; }
   animation: studio-home-breathe 9s ease-in-out infinite;
 }
 .studio-home-backdrop__grain {
-  background-image: url('/textures/home-grain.svg');
+  /* 内联：单独请求会晚到，这层装饰就成了页面的最大内容绘制（LCP）。 */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23g)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
   background-size: 180px 180px;
   opacity: .07;
 }

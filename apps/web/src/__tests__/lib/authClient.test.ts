@@ -6,6 +6,7 @@ import {
   AUTH_SESSION_EXPIRED_EVENT,
   AuthRequestError,
   authenticatedBffFetch,
+  discardStartupUser,
   fetchCliConnections,
   fetchLoginOptions,
   fetchOAuthProviders,
@@ -14,13 +15,16 @@ import {
   logoutUser,
   oauthLinkUrl,
   oauthStartUrl,
+  preloadCurrentUser,
   refreshWebSession,
   registerUser,
   requestPasswordReset,
   revokeCliConnection,
   shouldProbeSession,
+  takeStartupUser,
 } from '../../lib/authClient'
 import { bootstrapClientCapabilities } from '../../lib/clientCapabilities'
+import { rememberStorageUser } from '../../lib/localRecovery'
 import { _setRuntimeConfigForTesting } from '../../lib/runtimeConfig'
 import { _resetTraceContextForTesting, recentFailedTraceId } from '../../lib/traceContext'
 import { allCapabilitiesOff } from '../fixtures/capabilities'
@@ -59,6 +63,77 @@ describe('auth client', () => {
     vi.restoreAllMocks()
     _setRuntimeConfigForTesting(BAKED_DEFAULTS)
     await bootstrapClientCapabilities(false, '')
+  })
+
+  it('hands the startup user lookup over once and keeps a failure contained', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ user: USER })),
+    )
+    preloadCurrentUser()
+    await expect(takeStartupUser()).resolves.toEqual(USER)
+    expect(takeStartupUser()).toBeNull()
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'unauthorized' }, { status: 401 })),
+    )
+    preloadCurrentUser()
+    await expect(takeStartupUser()).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('drops the startup user once another tab switched accounts or it went stale', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ user: USER })),
+    )
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    })
+    rememberStorageUser(USER.id)
+    preloadCurrentUser()
+    rememberStorageUser('someone-else')
+    expect(takeStartupUser()).toBeNull()
+
+    preloadCurrentUser()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001)
+    expect(takeStartupUser()).toBeNull()
+  })
+
+  it('asks again when another tab switches accounts while the startup lookup is in flight', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    })
+    const other = { ...USER, id: 'someone-else' }
+    let answer: (response: Response) => void = () => {}
+    const first = new Promise<Response>((resolve) => {
+      answer = resolve
+    })
+    const fetchMock = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce(Response.json({ user: other }))
+    vi.stubGlobal('fetch', fetchMock)
+    rememberStorageUser(USER.id)
+    preloadCurrentUser()
+    const taken = takeStartupUser()
+    rememberStorageUser(other.id)
+    answer(Response.json({ user: USER }))
+    await expect(taken).resolves.toEqual(other)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('discards the startup lookup without handing it out', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    preloadCurrentUser()
+    discardStartupUser()
+    expect(takeStartupUser()).toBeNull()
   })
 
   it('logs in with JSON and an included credential cookie', async () => {

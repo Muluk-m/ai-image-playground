@@ -17,6 +17,7 @@ import {
   refreshWebSession,
   sessionRotationDue,
   shouldProbeSession,
+  takeStartupUser,
 } from '../lib/authClient'
 import { setClientStorageScope, setRecoveryBackend } from '../lib/authScope'
 import { bootstrapChannels } from '../lib/channels/bootstrapChannels'
@@ -143,7 +144,7 @@ export function AuthGate() {
         // 没有页面上的提示 cookie、记住的用户，也不是 OAuth 刚回来时，不请求 /api/auth/me。
         const probeSession = shouldProbeSession()
         const readCurrentUser = () =>
-          getCurrentUser(AbortSignal.timeout(15000)).catch((err) => {
+          (takeStartupUser() ?? getCurrentUser(AbortSignal.timeout(15000))).catch((err) => {
             if (err instanceof AuthRequestError && err.status === 401) return null
             throw err
           })
