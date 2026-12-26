@@ -306,18 +306,14 @@ export function warmDirectSubmitMedia(
     return
   }
 
-  // 在压缩前逐张申请后台配额，避免在槽位已满时仍做昂贵的图片解码与 Canvas 编码。
-  const admitted: string[] = []
-  for (const url of unique) {
-    if (!acquireBackgroundSlot(generation)) break
-    admitted.push(url)
-  }
-  if (!admitted.length) return
+  // 在每次压缩前申请 1 个后台配额；若压缩后无需上传（过小/已缓存）立即释放并继续检查后续图片，
+  // 若槽位已满则直接停止，既不漏掉小图之后的待传大图，也不在满载时做无用压缩。
+  if (!acquireBackgroundSlot(generation)) return
 
   void (async () => {
-    let remainingSlots = admitted.length
+    let holdingSlot = true
     try {
-      for (const rawUrl of admitted) {
+      for (const rawUrl of unique) {
         if (
           generation !== cacheGeneration ||
           !sameAccount() ||
@@ -325,19 +321,23 @@ export function warmDirectSubmitMedia(
         ) {
           break
         }
+        if (!holdingSlot) {
+          if (!acquireBackgroundSlot(generation)) break
+          holdingSlot = true
+        }
         const [preparedUrl] = await compressInputImageDataUrls([rawUrl])
-        remainingSlots -= 1
-        if (!preparedUrl || !startPreparedWithSlot(preparedUrl)) {
+        if (preparedUrl && startPreparedWithSlot(preparedUrl)) {
+          // 槽位所有权已移交给 in-flight 上传条目。
+          holdingSlot = false
+        } else {
           releaseBackgroundSlot(generation)
+          holdingSlot = false
         }
       }
     } catch {
       // 后台预热失败一律静默忽略。
     } finally {
-      while (remainingSlots > 0) {
-        remainingSlots -= 1
-        releaseBackgroundSlot(generation)
-      }
+      if (holdingSlot) releaseBackgroundSlot(generation)
     }
   })()
 }
