@@ -15,17 +15,24 @@ export const staleTabRelease: Scenario = {
     // 注册接口有频率限制：同一个账号开多个标签页。
     const session = await newSession('stale')
     const entries = [
-      { label: 'explore', entry: '探索' },
-      { label: 'library', entry: '资产' },
-      { label: 'tools', entry: '工具箱' },
-      { label: 'changelog', path: '/changelog' },
-      { label: 'connect', path: '/connect' },
+      { label: 'explore', entry: '探索', path: '/explore' },
+      { label: 'library', entry: '资产', path: '/assets' },
+      { label: 'tools', entry: '工具箱', path: '/tools' },
+      { label: 'changelog', title: '更新记录', path: '/changelog' },
+      { label: 'connect', title: '接入智能体', path: '/connect' },
     ]
     const tabs = []
     for (const [index, item] of entries.entries()) {
       const page = index === 0 ? session.page : await session.context.newPage()
       if (index > 0) await page.goto(`${stack.origin}/image`)
-      tabs.push({ ...item, page })
+      // 侧栏属于外壳，目标分片未挂载时也可能已经高亮。资产页的页头是一组页签。
+      const target = page
+        .getByRole('main')
+        .getByRole(item.label === 'library' ? 'group' : 'heading', {
+          name: item.entry ?? item.title,
+          exact: true,
+        })
+      tabs.push({ ...item, page, target })
     }
     const navigations = new Map<string, number>()
     for (const { label, entry, page } of tabs) {
@@ -43,7 +50,7 @@ export const staleTabRelease: Scenario = {
     assert.ok(renamed.length > 10, 'the release swapped the hashed assets')
 
     // 目标页的分片在旧标签页里还没加载过，它们的地址已经 404。
-    for (const { label, entry, path, page } of tabs) {
+    for (const { label, entry, path, page, target } of tabs) {
       if (entry) await entryButton(page, entry).click()
       else await openPath(page, path)
       // 最终停在目标页，而不是加载失败的卡片。
@@ -55,6 +62,7 @@ export const staleTabRelease: Scenario = {
           eventually(
             `the ${label} page to open`,
             async () => {
+              if (new URL(page.url()).pathname !== path || !(await target.isVisible())) return false
               const failed =
                 (await page.getByText('页面暂时无法打开').count()) +
                 (await page.getByText('无法打开工作台').count())
@@ -72,11 +80,14 @@ export const staleTabRelease: Scenario = {
       assert.equal(navigations.get(label), 1, `the ${label} tab reloaded exactly once`)
     }
 
-    // 稳定后不会继续刷新。
+    // 保留观察窗口，最后再验证页面没有消失或跳走。
     await new Promise((resolve) => setTimeout(resolve, 4_000))
-    for (const { label, page } of tabs) {
+    for (const { label, page, path, target } of tabs) {
       assert.equal(navigations.get(label), 1, `the ${label} tab did not reload again`)
-      assert.equal(new URL(page.url()).searchParams.has('__aip_reload'), false)
+      const url = new URL(page.url())
+      assert.equal(url.searchParams.has('__aip_reload'), false)
+      assert.equal(url.pathname, path)
+      assert.ok(await target.isVisible(), `the ${label} page is still visible`)
     }
   },
 }
@@ -91,7 +102,7 @@ function ready(page: Page, entry?: string) {
 }
 
 /** 站内换页：和应用自己的 navigate 一样，改地址后通知 popstate 监听者。 */
-async function openPath(page: Page, path: string | undefined) {
+async function openPath(page: Page, path: string) {
   await page.evaluate((target: string) => {
     window.history.pushState(null, '', target)
     window.dispatchEvent(new PopStateEvent('popstate'))
