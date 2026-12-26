@@ -6,7 +6,7 @@ import {
   discardArchivedInputs,
   ObjectStorageError,
 } from '../../lib/imageArchive'
-import { commandHash } from './submission-idempotency'
+import { commandIdentityHashes } from './submission-idempotency'
 import {
   alignImageTier,
   alignStageSubmission,
@@ -28,6 +28,7 @@ import {
 export interface PreparedQueueTask {
   readonly taskId: string
   readonly requestHash: string
+  readonly legacyRequestHashes: readonly string[]
   readonly requestPayload: PersistedSubmitRequest
   readonly alignment: ImageTierAlignment
   readonly hasOwnedArchivedInputs: boolean
@@ -47,7 +48,7 @@ export async function prepareQueueTask(input: CreateQueueTaskInput) {
 export async function prepareAlignedQueueTask(
   alignment: ImageTierAlignment,
   identity?: CreateQueueTaskInput,
-  knownRequestHash?: string,
+  knownIdentityHashes?: { readonly hash: string; readonly legacyHashes: readonly string[] },
 ) {
   const { input } = alignment
   if (input.request.mask && !input.video) {
@@ -126,11 +127,14 @@ export async function prepareAlignedQueueTask(
     Boolean(requestPayload.mask) ||
     Boolean(requestPayload.input_images?.some((ref) => ref.object.startsWith(`${id}/in/`)))
 
+  const resolvedHashes = knownIdentityHashes ?? commandIdentityHashes(identity ?? input)
+
   return {
     kind: 'prepared' as const,
     prepared: {
       taskId: id,
-      requestHash: knownRequestHash ?? commandHash(identity ?? input),
+      requestHash: resolvedHashes.hash,
+      legacyRequestHashes: resolvedHashes.legacyHashes,
       requestPayload,
       alignment,
       hasOwnedArchivedInputs,

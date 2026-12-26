@@ -187,10 +187,10 @@ async function submitQueueTask(
     throw new TypeError('reconciliation_requires_image_task')
   assertRequiredSubmissionPlugins(input)
   const commandId = input.request.client_request_id
-  // 预先准备的哈希在准备时就按降级前的请求钉死。提交时不能按现在的会员身份重算，
+  // 预先准备的哈希（含兼容旧哈希）在准备时就按降级前的请求钉死。提交时不能按现在的会员身份重算，
   // 否则会员中途变化会把同一条准备好的提交判成另一个请求。
   const identityHashes = prepared
-    ? { hash: prepared.requestHash, legacyHashes: [] as string[] }
+    ? { hash: prepared.requestHash, legacyHashes: prepared.legacyRequestHashes }
     : commandIdentityHashes(identityAligned!.input)
   const { hash, legacyHashes } = identityHashes
   const resolveLegacyPreArchivedMismatch = async (
@@ -228,7 +228,7 @@ async function submitQueueTask(
   }
   const preparation = prepared
     ? { kind: 'prepared' as const, prepared }
-    : await prepareAlignedQueueTask(aligned, identityAligned!.input, hash)
+    : await prepareAlignedQueueTask(aligned, identityAligned!.input, identityHashes)
   if (preparation.kind !== 'prepared') return preparation
   const { taskId: id, requestPayload, requestHash, hasOwnedArchivedInputs } = preparation.prepared
   // 同一份冻结的对齐结果算出来的，不相等只能是 module 内部的 bug。

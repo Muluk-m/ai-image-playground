@@ -27,7 +27,7 @@ const { hydrateInputImages } = await import('../../lib/imageArchive')
 const { setObjectStoreForTesting } = await import('../../lib/objectStore')
 const { setDurableMediaStoreForTesting } = await import('../../lib/durableMediaStore')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
-const { createQueueTask } = await import('../../modules/execution')
+const { createQueueTask, submitPrepared } = await import('../../modules/execution')
 
 let storage: InMemoryObjectStore
 let durable: InMemoryObjectStore
@@ -297,6 +297,29 @@ describe('BFF zero-copy reference image submission (ADR 0037 Wave 2)', () => {
     })
     expect(replay.status).toBe(200)
     expect(replay.json.request_id).toBe(legacyTaskId)
+
+    // submitPrepared (e.g. submitAgentGeneration) must also freeze & replay legacy raw data-URL hashes.
+    const preparedReplay = await submitPrepared(
+      [
+        {
+          entry: 'web-direct',
+          provider: 'openai-compat',
+          model: 'gpt-image-2',
+          userId,
+          request: {
+            prompt: 'legacy-receipt-prompt',
+            client_request_id: commandId,
+            device_id: 'zero-copy-device-0001',
+            input_images: [largeDataUrl],
+          },
+        },
+      ],
+      async (_tx, submit) => submit(0),
+    )
+    expect(preparedReplay).toEqual({
+      kind: 'committed',
+      value: { kind: 'created', taskId: legacyTaskId, submittedAt: now },
+    })
   })
 
   it('archives only compressed non-exact inputs in mixed requests while zero-copying exact inputs', async () => {
