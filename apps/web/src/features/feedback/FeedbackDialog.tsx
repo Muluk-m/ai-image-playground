@@ -7,10 +7,10 @@ import {
   isFeedbackAttachmentMimeType,
 } from '@image-playground/shared'
 import {
-  Suspense,
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
+  Suspense,
   useEffect,
   useRef,
   useState,
