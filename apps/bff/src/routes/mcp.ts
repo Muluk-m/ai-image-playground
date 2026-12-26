@@ -14,11 +14,20 @@ import { accessCanvasDocument, CanvasSyncError, executeCanvasCommand } from '../
 
 const MCP_MAX_BODY_BYTES = 512 * 1024
 
-async function readJsonBody(request: Request): Promise<unknown | null> {
-  const contentLength = Number(request.headers.get('content-length'))
-  if (Number.isFinite(contentLength) && contentLength > MCP_MAX_BODY_BYTES) return null
+type ReadJsonBodyResult =
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly reason: 'too_large' | 'parse_error' }
+
+async function readJsonBody(request: Request): Promise<ReadJsonBodyResult> {
+  const contentLengthHeader = request.headers.get('content-length')
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader)
+    if (Number.isFinite(contentLength) && contentLength > MCP_MAX_BODY_BYTES) {
+      return { ok: false, reason: 'too_large' }
+    }
+  }
   const reader = request.body?.getReader()
-  if (!reader) return null
+  if (!reader) return { ok: false, reason: 'parse_error' }
   const decoder = new TextDecoder()
   let bytes = 0
   let text = ''
@@ -29,13 +38,17 @@ async function readJsonBody(request: Request): Promise<unknown | null> {
       bytes += chunk.value.byteLength
       if (bytes > MCP_MAX_BODY_BYTES) {
         await reader.cancel()
-        return null
+        return { ok: false, reason: 'too_large' }
       }
       text += decoder.decode(chunk.value, { stream: true })
     }
-    return JSON.parse(text + decoder.decode())
+    try {
+      return { ok: true, body: JSON.parse(text + decoder.decode()) }
+    } catch {
+      return { ok: false, reason: 'parse_error' }
+    }
   } catch {
-    return null
+    return { ok: false, reason: 'parse_error' }
   } finally {
     reader.releaseLock()
   }
@@ -50,15 +63,24 @@ export const mcpRoutes = new Elysia().use(cliBoundary()).post(
   '/api/mcp',
   async ({ request, cli, set }) => {
     set.headers['cache-control'] = 'private, no-store'
-    const body = await readJsonBody(request)
-    if (body === null) {
+    const parsed = await readJsonBody(request)
+    if (!parsed.ok) {
+      if (parsed.reason === 'too_large') {
+        set.status = 413
+        return {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32600, message: 'Request body too large' },
+        }
+      }
       set.status = 400
       return {
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32700, message: 'Parse error or request body too large' },
+        error: { code: -32700, message: 'Parse error' },
       }
     }
+    const body = parsed.body
 
     try {
       const response = await handleMcpJsonRpc(body, {
