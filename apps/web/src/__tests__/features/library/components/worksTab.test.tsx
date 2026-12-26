@@ -19,7 +19,7 @@ const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
 const retention = vi.hoisted(() => ({
   value: undefined as { days: number; startsAt: number } | undefined,
 }))
-const removeMatchingWorks = vi.hoisted(() => vi.fn(async () => {}))
+const removeMatchingWorks = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('../../../../auth/AuthContext', () => ({ useAuth: () => auth }))
 vi.mock('../../../../lib/clientCapabilities', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/clientCapabilities')>()),
@@ -424,4 +424,116 @@ it('选择模式：点卡片切换选中，全选作用于全部云端作品，�
   expect(useStore.getState().selectedTaskIds).toEqual([])
   expect(cloud.reload).toHaveBeenCalled()
   expect(button(/^选择$/)).toBeDefined()
+})
+
+it('全选删除失败时保留选中，不重载列表', async () => {
+  auth.user = { id: 'u' }
+  const works = [0, 1, 2].map((index) => ({ ...task(index), bffRequestId: `server-${index}` }))
+  cloud.snapshot = {
+    totals: { all: 2500, studio: 2500, agent: 0, canvas: 0 },
+    known: new Map(),
+    at: TOTAL,
+  }
+  cloud.reload.mockClear()
+  removeMatchingWorks.mockResolvedValueOnce(false)
+  useStore.setState({
+    tasks: works,
+    platformGenerations: [
+      {
+        id: 'server-0',
+        record: {
+          source: { kind: 'studio' },
+          status: 'completed',
+          createdAt: 777,
+          parameters: {},
+          cover: null,
+          inputs: [],
+          mask: null,
+          prompt: 'p0',
+          actualParameters: {},
+        },
+        fetchedAt: 1,
+      },
+    ] as never,
+    selectedTaskIds: [],
+    confirmDialog: null,
+  })
+  await act(async () => root.render(<WorksTab search="" />))
+  await act(async () => button(/^选择$/)!.click())
+  await act(async () => button(/^全选 2500 条$/)!.click())
+  await act(async () => button(/^删除选中$/)!.click())
+  const dialog = useStore.getState().confirmDialog
+  await act(async () => {
+    await dialog?.action?.()
+  })
+  expect(removeMatchingWorks).toHaveBeenCalled()
+  expect(useStore.getState().selectedTaskIds.length).toBeGreaterThan(0)
+  expect(cloud.reload).not.toHaveBeenCalled()
+  expect(button(/^取消全选$/)).toBeDefined()
+  expect(button(/^选择$/)).toBeUndefined()
+  useStore.setState({ confirmDialog: null })
+})
+
+it('选择模式切到空筛选或全是生成中时，不出现可点的「全选 0 条」', async () => {
+  auth.user = { id: 'u' }
+  cloud.snapshot = {
+    totals: { all: 2500, studio: 2500, agent: 0, canvas: 0 },
+    known: new Map(),
+    at: TOTAL,
+  }
+  useStore.setState({
+    tasks: [0, 1, 2].map((index) => ({ ...task(index), bffRequestId: `server-${index}` })),
+    platformGenerations: [
+      {
+        id: 'server-0',
+        record: {
+          source: { kind: 'studio' },
+          status: 'completed',
+          createdAt: 777,
+          parameters: {},
+          cover: null,
+          inputs: [],
+          mask: null,
+          prompt: 'p0',
+          actualParameters: {},
+        },
+        fetchedAt: 1,
+      },
+    ] as never,
+    selectedTaskIds: [],
+  })
+  await act(async () => root.render(<WorksTab search="" />))
+  await act(async () => button(/^选择$/)!.click())
+  expect(button(/^全选 2500 条$/)).toBeDefined()
+
+  const canvasTab = [...host.querySelectorAll<HTMLElement>('[role="tab"], button')].find((one) =>
+    /^画布/.test(one.textContent ?? ''),
+  )
+  expect(canvasTab).toBeDefined()
+  await act(async () => canvasTab!.click())
+  expect(button(/全选 0 条/)).toBeUndefined()
+  expect(host.textContent).not.toContain('全选 0 条')
+})
+
+it('可见作品全在生成中时，选择模式不出现「全选 0 条」', async () => {
+  auth.user = { id: 'u' }
+  cloud.hasMore = false
+  cloud.snapshot = {
+    totals: { all: 2, studio: 2, agent: 0, canvas: 0 },
+    known: new Map(),
+    at: TOTAL,
+  }
+  useStore.setState({
+    tasks: [0, 1].map((index) => ({
+      ...task(index),
+      status: 'running' as const,
+      outputImages: [],
+    })),
+    selectedTaskIds: [],
+  })
+  await act(async () => root.render(<WorksTab key="running" search="" />))
+  await act(async () => button(/^选择$/)!.click())
+  expect(button(/全选 0 条/)).toBeUndefined()
+  expect(host.textContent).not.toContain('全选 0 条')
+  expect(button(/^删除$/)).toBeDefined()
 })

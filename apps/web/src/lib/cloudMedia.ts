@@ -219,6 +219,8 @@ async function persist(media: CachedMedia): Promise<boolean> {
   const scope = scopedStorageName('media')
   const run = persistTail.then(async () => {
     try {
+      // 排队期间可能已换账号：`prune` / `put` 都按此刻的 scope 开库，旧写入不能落到新库。
+      if (scope !== scopedStorageName('media')) return false
       const known = diskUsage?.scope === scope ? diskUsage.bytes : undefined
       let bytes = known ?? Number.POSITIVE_INFINITY
       // 只在本会话第一次、或估算超限时才扫全表；多腾一成，免得缓存满了以后每张图都扫一遍。
@@ -226,6 +228,7 @@ async function persist(media: CachedMedia): Promise<boolean> {
         bytes = await pruneCachedMedia(
           Math.max((known === undefined ? diskBudget : diskBudget * 0.9) - media.bytes, 0),
         )
+      if (scope !== scopedStorageName('media')) return false
       await putCachedMedia(media)
       diskUsage = { scope, bytes: bytes + media.bytes }
       return true

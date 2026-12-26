@@ -3525,21 +3525,51 @@ describe('删除本机跑的平台任务', () => {
   })
 
   it('删除全部作品：范围交给平台，已加载的一起清掉；平台失败时一条都不动', async () => {
-    const scope = { source: 'studio' as const, until: 9 }
+    const scope = { source: 'studio' as const, until: 1_000 }
+    const studioRow = (id: string): PlatformGenerationRow => ({
+      ...row(id),
+      record: { ...row(id).record, source: { kind: 'studio' } },
+    })
     const seed = () =>
       useStore.setState({
         tasks: [task({ id: 'local-1', bffRequestId: 'gen-1' })],
-        platformGenerations: [row('gen-1'), row('gen-2')],
+        platformGenerations: [studioRow('gen-1'), studioRow('gen-2')],
       })
     seed()
     deleteRemoteGenerationsMatching.mockResolvedValue(false)
-    await removeMatchingWorks(scope, ['local-1', 'gen-2'])
+    expect(await removeMatchingWorks(scope, ['local-1', 'gen-2'])).toBe(false)
     expect(shown()).toEqual(['local-1', 'gen-2'])
     expect(deleteRemoteGeneration).not.toHaveBeenCalled()
 
     deleteRemoteGenerationsMatching.mockResolvedValue(true)
-    await removeMatchingWorks(scope, ['local-1', 'gen-2'])
+    deleteRemoteGeneration.mockResolvedValue(false)
+    expect(await removeMatchingWorks(scope, ['local-1', 'gen-2'])).toBe(true)
     expect(deleteRemoteGenerationsMatching).toHaveBeenLastCalledWith(scope)
+    expect(deleteRemoteGeneration).not.toHaveBeenCalled()
+    expect(shown()).toEqual([])
+  })
+
+  it('范围删除后，比 until 更新或还没进平台缓存的作品仍按 id 删远端', async () => {
+    const newer = {
+      ...row('gen-new'),
+      record: { ...row('gen-new').record, createdAt: 2_000 },
+    }
+    useStore.setState({
+      tasks: [
+        task({ id: 'local-1', bffRequestId: 'gen-1' }),
+        task({ id: 'local-new', bffRequestId: 'gen-pending' }),
+      ],
+      platformGenerations: [row('gen-1'), newer],
+    })
+    deleteRemoteGenerationsMatching.mockResolvedValue(true)
+    deleteRemoteGeneration.mockResolvedValue(true)
+
+    expect(await removeMatchingWorks({ until: 1_000 }, ['local-1', 'gen-new', 'local-new'])).toBe(
+      true,
+    )
+    expect(deleteRemoteGeneration).toHaveBeenCalledWith('gen-new')
+    expect(deleteRemoteGeneration).toHaveBeenCalledWith('gen-pending')
+    expect(deleteRemoteGeneration).not.toHaveBeenCalledWith('gen-1')
     expect(shown()).toEqual([])
   })
 })
