@@ -3,6 +3,7 @@ import { useAuth } from './auth/AuthContext'
 import { resumePendingSubmission } from './auth/resumePendingSubmission'
 import { signalBootReady, workspaceTimings } from './boot/ready'
 import ConfirmDialog from './components/ConfirmDialog'
+import DialogChunkBoundary from './components/DialogChunkBoundary'
 import GenerationHistory from './components/GenerationHistory'
 import Header from './components/Header'
 import ImageContextMenu from './components/ImageContextMenu'
@@ -65,39 +66,39 @@ function WorkspaceDialogs() {
   return (
     <>
       {showDetailModal && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useStore.getState().setDetailTaskId(null)}>
           <DetailModal />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showLightbox && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useStore.getState().setLightboxImageId(null)}>
           <Lightbox />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showImageExportDialog && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useImageExportStore.getState().close()}>
           <ImageExportDialog />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showSettingsModal && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useStore.getState().setShowSettings(false)}>
           <SettingsModal />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showSaveAssetDialog && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useLibraryStore.getState().cancelNaming()}>
           <SaveAssetDialog />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showSaveTemplateDialog && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useLibraryStore.getState().cancelNamingTemplate()}>
           <SaveTemplateDialog />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
       {showMaskEditorModal && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => useStore.getState().setMaskEditorImageId(null)}>
           <MaskEditorModal />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
     </>
   )

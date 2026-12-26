@@ -16,6 +16,17 @@ export async function copyBlobToClipboard(blob: Blob) {
   await navigator.clipboard.write([new ClipboardItem({ [payload.type]: payload })])
 }
 
+// Start the write in the click handler, while user activation is still valid.
+export async function copyDeferredImage(load: () => Promise<Blob>) {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    throw new Error('Clipboard image API is not available')
+  }
+  const png = load().then((blob) =>
+    blob.type === 'image/png' ? blob : transcodeImageBlobToPng(blob),
+  )
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+}
+
 async function transcodeImageBlobToPng(blob: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(blob)
   try {

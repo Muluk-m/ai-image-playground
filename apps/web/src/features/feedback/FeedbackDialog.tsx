@@ -10,12 +10,12 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
-  Suspense,
   useEffect,
   useRef,
   useState,
 } from 'react'
 import { useAuth } from '../../auth/AuthContext'
+import DialogChunkBoundary from '../../components/DialogChunkBoundary'
 import Dialog from '../../components/patterns/Dialog'
 import EmptyState from '../../components/patterns/EmptyState'
 import { Button } from '../../components/ui/button'
@@ -172,9 +172,9 @@ function AttachmentPreview({
         </p>
       )}
       {src && (
-        <Suspense fallback={null}>
+        <DialogChunkBoundary close={() => setSrc(null)}>
           <ImagePreview src={src} tier="artifact" onClose={() => setSrc(null)} />
-        </Suspense>
+        </DialogChunkBoundary>
       )}
     </div>
   )

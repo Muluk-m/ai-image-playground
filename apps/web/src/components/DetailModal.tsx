@@ -12,12 +12,13 @@ import { getActiveApiProfile, getApiProviderLabel } from '../lib/apiProfiles'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
 import { modelLabel } from '../lib/channels/publicChannels'
 import {
-  copyBlobToClipboard,
+  copyDeferredImage,
   copyTextToClipboard,
   getClipboardFailureMessage,
 } from '../lib/clipboard'
 import { activityFromRecord, showsGenerationTimer } from '../lib/generationActivity'
 import { generationResultRef } from '../lib/generationAnalytics'
+import { mediaIdentity, resolveMediaBlob } from '../lib/cloudMedia'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'
@@ -343,11 +344,12 @@ export default function DetailModal() {
     const imgId = allInputImageIds[0]
     if (!imgId) return
     try {
-      const src = await loadImageOriginal(imgId)
-      if (!src) throw new Error('reference_unavailable')
-      const res = await fetch(src)
-      const blob = await res.blob()
-      await copyBlobToClipboard(blob)
+      await copyDeferredImage(async () => {
+        if (mediaIdentity(imgId)) return resolveMediaBlob(imgId, 'original', true)
+        const src = await loadImageOriginal(imgId)
+        if (!src) throw new Error('reference_unavailable')
+        return (await fetch(src)).blob()
+      })
       showToast(t('detail.referenceCopied'), 'success')
     } catch (err) {
       console.error(err)
