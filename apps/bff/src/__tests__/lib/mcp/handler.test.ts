@@ -15,12 +15,23 @@ import {
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 
-it('reports only known MCP calls with an id and distinguishes denied calls in a batch',async()=>{
- const {deps} = createDeps(['images:read'])
- const events: [string,boolean][]=[]
- const call = {jsonrpc:'2.0', method:'tools/call',params:{name:'list_models'}}
- await handleMcpJsonRpc([call,{...call,id:1},{...call,id:2,params:{name:'private text'}},{...call,id:3,params:{name:'instantiate_canvas_template'}}],{...deps,onToolCall:(tool,ok)=>events.push([tool,ok])})
- expect(events).toEqual([['list_models',true],['instantiate_canvas_template',false]])
+it('reports only known MCP calls with an id and distinguishes denied calls in a batch', async () => {
+  const { deps } = createDeps(['images:read'])
+  const events: [string, boolean][] = []
+  const call = { jsonrpc: '2.0', method: 'tools/call', params: { name: 'list_models' } }
+  await handleMcpJsonRpc(
+    [
+      call,
+      { ...call, id: 1 },
+      { ...call, id: 2, params: { name: 'private text' } },
+      { ...call, id: 3, params: { name: 'instantiate_canvas_template' } },
+    ],
+    { ...deps, onToolCall: (tool, ok) => events.push([tool, ok]) },
+  )
+  expect(events).toEqual([
+    ['list_models', true],
+    ['instantiate_canvas_template', false],
+  ])
 })
 
 function createDeps(scopes: readonly CliScope[] = ['images:read', 'images:write']): {

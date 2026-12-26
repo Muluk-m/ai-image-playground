@@ -64,7 +64,12 @@ export const mcpRoutes = new Elysia().use(cliBoundary()).post(
     try {
       const response = await handleMcpJsonRpc(body, {
         serverVersion: appVersion(),
-        onToolCall: (tool, succeeded, duration_ms) => captureServerEvent({ event: 'mcp_tool_invoked', distinctId: cli.user.id, properties: { tool, succeeded, duration_ms } }),
+        onToolCall: (tool, succeeded, duration_ms) =>
+          captureServerEvent({
+            event: 'mcp_tool_invoked',
+            distinctId: cli.user.id,
+            properties: { tool, succeeded, duration_ms },
+          }),
         userId: cli.user.id,
         scopes: new Set(cli.scopes as readonly CliScope[]),
         listModels: async () => ({

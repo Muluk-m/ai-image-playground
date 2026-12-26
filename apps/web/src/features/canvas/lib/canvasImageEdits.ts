@@ -80,7 +80,10 @@ export async function applyCanvasCrop(
       naturalWidth: size.width,
       naturalHeight: size.height,
     })
-    trackEvent({event:'image_edit_action_used',properties:{surface:'canvas', action:'crop'}})
+    trackEvent({
+      event: 'image_edit_action_used',
+      properties: { surface: 'canvas', action: 'crop' },
+    })
     return true
   } catch (err) {
     showToast(describeError(err), 'error')

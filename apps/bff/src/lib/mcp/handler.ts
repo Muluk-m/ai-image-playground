@@ -286,7 +286,10 @@ async function handleSingleMcpRequest(
     return err(id, -32600, 'notifications/initialized must be sent as a notification without id')
   }
 
-  const tool = method === 'tools/call' && deps.onToolCall ? MCP_TOOLS.find(t => t.name === params.name) : undefined
+  const tool =
+    method === 'tools/call' && deps.onToolCall
+      ? MCP_TOOLS.find((t) => t.name === params.name)
+      : undefined
   const start = tool ? performance.now() : 0
   let succeeded = false
   try {

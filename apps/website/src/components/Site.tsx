@@ -47,7 +47,10 @@ export function Site({ page }: { page: SitePage }) {
   }, [menuOpen])
   const start = () => setLogin(true)
   const clickStart = (placement: 'navigation' | 'hero') => {
-    trackEvent({event:'website_cta_clicked',properties:{page:page.kind,locale:page.locale,placement}})
+    trackEvent({
+      event: 'website_cta_clicked',
+      properties: { page: page.kind, locale: page.locale, placement },
+    })
     start()
   }
   const loginPending = (

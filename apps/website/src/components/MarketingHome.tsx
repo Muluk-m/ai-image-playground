@@ -75,7 +75,13 @@ function Film({ label, caption }: { label: string; caption: string }) {
   )
 }
 
-export function MarketingHome({ locale, start }: { locale: Locale; start: (placement: 'navigation' | 'hero') => void }) {
+export function MarketingHome({
+  locale,
+  start,
+}: {
+  locale: Locale
+  start: (placement: 'navigation' | 'hero') => void
+}) {
   const text = marketingCopy[locale]
   const [contactOpen, setContactOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)

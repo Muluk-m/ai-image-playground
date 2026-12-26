@@ -492,11 +492,20 @@ export async function exchangeDeviceCode(
 type Connected = (userId: string, grant: 'device_code' | 'authorization_code') => void
 
 // Only a newly inserted connection registers an event. A replay returns the existing grant.
-async function connectionGrant(run: (tx: Transaction, connected: Connected) => Promise<TokenGrantResult>): Promise<TokenGrantResult> {
+async function connectionGrant(
+  run: (tx: Transaction, connected: Connected) => Promise<TokenGrantResult>,
+): Promise<TokenGrantResult> {
   let afterCommit: (() => void) | undefined
-  const result = await db.transaction(tx => run(tx, (userId, grant) => {
-    afterCommit = () => captureServerEvent({event:'cli_device_connected', distinctId:userId, properties:{grant}})
-  }))
+  const result = await db.transaction((tx) =>
+    run(tx, (userId, grant) => {
+      afterCommit = () =>
+        captureServerEvent({
+          event: 'cli_device_connected',
+          distinctId: userId,
+          properties: { grant },
+        })
+    }),
+  )
   afterCommit?.()
   return result
 }
@@ -593,7 +602,16 @@ export async function exchangeAuthorizationCode(
         : { ok: false, error: 'invalid_grant' }
     if (row.status !== 'approved' || !row.user_id || row.authorization_code_expires_at <= now)
       return { ok: false, error: 'invalid_grant' }
-    return createConnection(tx, connected, row, row.user_id, now, refresh, 'authorization_code', userAgent)
+    return createConnection(
+      tx,
+      connected,
+      row,
+      row.user_id,
+      now,
+      refresh,
+      'authorization_code',
+      userAgent,
+    )
   })
 }
 

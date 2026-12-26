@@ -155,7 +155,11 @@ export function launchCanvasTask(editor: CanvasEditor, spec: CanvasTaskSpec): bo
     ],
     spec.params,
   )
-  if (started && spec.editKind) trackEvent({event:'image_edit_action_used',properties:{surface:'canvas', action:spec.editKind}})
+  if (started && spec.editKind)
+    trackEvent({
+      event: 'image_edit_action_used',
+      properties: { surface: 'canvas', action: spec.editKind },
+    })
   return started
 }
 

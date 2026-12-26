@@ -133,7 +133,11 @@ describe('posthog integration', () => {
     const batch = rewrite(new URL('https://us.i.posthog.com/i/v0/e/?compression=gzip-js'))
     expect(batch.pathname).toBe('/api/telemetry/i/v0/e/')
     expect(batch.search).toBe('?compression=gzip-js')
-    for (const endpoint of ['https://us-assets.i.posthog.com/static/recorder.js','https://us.i.posthog.com/flags/','https://other.example/e/']) {
+    for (const endpoint of [
+      'https://us-assets.i.posthog.com/static/recorder.js',
+      'https://us.i.posthog.com/flags/',
+      'https://other.example/e/',
+    ]) {
       expect(rewrite(new URL(endpoint)).href).toBe(endpoint)
     }
     const { maskAttributeFn } = mockPostHog.init.mock.calls[0]![1].session_recording
