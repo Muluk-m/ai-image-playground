@@ -24,10 +24,15 @@ it('persists only the downloaded range and reads both legacy and binary original
   setClientStorageScope('binary-output-roundtrip')
   vi.stubGlobal('crypto', webcrypto)
   // jsdom 不解码图片，显式模拟无效图片的解码失败，原始字节仍须可读。
-  vi.stubGlobal('Image', class {
-    onerror?: () => void
-    set src(_url:string) { this.onerror?.() }
-  })
+  vi.stubGlobal(
+    'Image',
+    class {
+      onerror?: () => void
+      set src(_url: string) {
+        this.onerror?.()
+      }
+    },
+  )
   try {
     const bytes = Uint8Array.of(255, 1, 2, 3, 254).subarray(1, 4)
     const image = { bytes, mime: 'image/png' }

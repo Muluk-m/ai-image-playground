@@ -28,17 +28,19 @@ import { DEFAULT_PARAMS } from '../../../../types'
 const storage = vi.hoisted(() => ({
   images: new Map<string, { id: string; dataUrl: string }>(),
   read: undefined as undefined | (() => Promise<void>),
-  write: undefined as undefined | (() => Promise<void>),
+  persist: undefined as undefined | (() => Promise<void>),
 }))
 vi.mock('../../../../lib/db', async (original) => ({
   ...(await original<typeof import('../../../../lib/db')>()),
-  hasImage: async (id: string) => storage.images.has(id),
+  hasImage: async (id: string) => {
+    await storage.persist?.()
+    return storage.images.has(id)
+  },
   getImage: async (id: string) => {
     await storage.read?.()
     return storage.images.get(id)
   },
   storeImage: async (dataUrl: string) => {
-    await storage.write?.()
     const id =
       [...storage.images.values()].find((x) => x.dataUrl === dataUrl)?.id ?? crypto.randomUUID()
     storage.images.set(id, { id, dataUrl })
@@ -79,7 +81,7 @@ beforeEach(async () => {
   ])
   storage.images.clear()
   storage.read = undefined
-  storage.write = undefined
+  storage.persist = undefined
   vi.stubGlobal(
     'Image',
     class {
@@ -307,7 +309,7 @@ it('rejects corrupt required image bytes before generation', async () => {
 it('cancels during persistence and an old completion cannot unlock the next preparation', async () => {
   seedImage()
   const releases: Array<() => void> = []
-  storage.write = () => new Promise<void>((resolve) => releases.push(resolve))
+  storage.persist = () => new Promise<void>((resolve) => releases.push(resolve))
   const fetcher = vi
     .spyOn(globalThis, 'fetch')
     .mockRejectedValue(new Error('unexpected generation'))
@@ -504,7 +506,7 @@ it('login resumption holds the same preparation gate and can stop during persist
   setSignedIn(true)
   setClientStorageScope('alice')
   let release!: () => void
-  storage.write = () =>
+  storage.persist = () =>
     new Promise<void>((resolve) => {
       release = resolve
     })

@@ -39,9 +39,9 @@ vi.mock('../lib/db', () => {
     },
     getImage: async (id: string) => images.get(id),
     getImageRow: async (id: string) => images.get(id),
-    storeDownloadedImage: async ({bytes,mime}: {bytes:Uint8Array; mime:string}) => {
+    storeDownloadedImage: async ({ bytes, mime }: { bytes: Uint8Array; mime: string }) => {
       const id = `stored-image-${++imageSeq}`
-      images.set(id, { id, dataUrl: bytesToDataUrl(bytes,mime), source: 'generated' })
+      images.set(id, { id, dataUrl: bytesToDataUrl(bytes, mime), source: 'generated' })
       return id
     },
     hasImage: async (id: string) => images.has(id),
