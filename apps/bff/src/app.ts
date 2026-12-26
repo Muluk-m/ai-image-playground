@@ -33,7 +33,11 @@ import { internalAnnouncementRoutes, publicAnnouncementRoutes } from './routes/a
 import { userAuthRoutes } from './routes/auth'
 import { cancelRoutes } from './routes/cancel'
 import { canvasSyncRoutes } from './routes/canvasSync'
-import { capabilitiesRoutes, internalCapabilitiesRoutes } from './routes/capabilities'
+import {
+  capabilitiesRoutes,
+  internalCapabilitiesRoutes,
+  telemetryRoutes,
+} from './routes/capabilities'
 import { channelsRoutes } from './routes/channels'
 import { cliAccountRoutes, cliApiRoutes, cliOAuthRoutes } from './routes/cli'
 import { clientErrorRoutes } from './routes/client-errors'
@@ -311,6 +315,7 @@ export const app = new Elysia()
   .use(cliApiRoutes)
   .use(mcpRoutes)
   .use(capabilitiesRoutes)
+  .use(telemetryRoutes)
   .use(channelsRoutes)
   .use(submitRoutes)
   .use(statusRoutes)

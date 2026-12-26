@@ -75,7 +75,13 @@ function Film({ label, caption }: { label: string; caption: string }) {
   )
 }
 
-export function MarketingHome({ locale, start }: { locale: Locale; start: () => void }) {
+export function MarketingHome({
+  locale,
+  start,
+}: {
+  locale: Locale
+  start: (placement: 'navigation' | 'hero') => void
+}) {
   const text = marketingCopy[locale]
   const [contactOpen, setContactOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -171,7 +177,7 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
             >
               {locale === 'en' ? '中文' : 'EN'}
             </a>
-            <button type="button" className="mkt-signin" onClick={start}>
+            <button type="button" className="mkt-signin" onClick={() => start('navigation')}>
               {text.nav.signIn}
             </button>
             <Button
@@ -228,7 +234,7 @@ export function MarketingHome({ locale, start }: { locale: Locale; start: () => 
             </h1>
             <p className="mkt-lead">{text.hero.body}</p>
             <div className="mkt-cta">
-              <button type="button" className="mkt-btn-primary" onClick={start}>
+              <button type="button" className="mkt-btn-primary" onClick={() => start('hero')}>
                 {text.hero.start}
               </button>
               <a className="mkt-sec" href={guide}>

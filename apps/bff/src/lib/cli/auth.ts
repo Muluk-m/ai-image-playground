@@ -8,6 +8,7 @@ import {
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
 import { db, schema } from '../../db/client'
 import { accountProfileView } from '../account-profile-view'
+import { captureServerEvent } from '../analytics'
 import { log } from '../logger'
 import { isUniqueViolation } from '../user-admin'
 
@@ -430,7 +431,7 @@ export async function exchangeDeviceCode(
   userAgent: string | null = null,
 ): Promise<TokenGrantResult> {
   const now = Date.now()
-  return db.transaction(async (tx) => {
+  return connectionGrant(async (tx, connected) => {
     const [row] = await tx
       .select()
       .from(schema.device_authorizations)
@@ -477,6 +478,7 @@ export async function exchangeDeviceCode(
     if (!row.user_id) return { ok: false, error: 'invalid_grant' }
     return createConnection(
       tx,
+      connected,
       row,
       row.user_id,
       now,
@@ -487,9 +489,31 @@ export async function exchangeDeviceCode(
   })
 }
 
+type Connected = (userId: string, grant: 'device_code' | 'authorization_code') => void
+
+// Only a newly inserted connection registers an event. A replay returns the existing grant.
+async function connectionGrant(
+  run: (tx: Transaction, connected: Connected) => Promise<TokenGrantResult>,
+): Promise<TokenGrantResult> {
+  let afterCommit: (() => void) | undefined
+  const result = await db.transaction((tx) =>
+    run(tx, (userId, grant) => {
+      afterCommit = () =>
+        captureServerEvent({
+          event: 'cli_device_connected',
+          distinctId: userId,
+          properties: { grant },
+        })
+    }),
+  )
+  afterCommit?.()
+  return result
+}
+
 /** 同一次设备授权换出的连接：设备码轮询与本机回调授权码两条路共用这一段。 */
 async function createConnection(
   tx: Transaction,
+  connected: Connected,
   row: typeof schema.device_authorizations.$inferSelect,
   userId: string,
   now: number,
@@ -532,6 +556,7 @@ async function createConnection(
     targetId: connectionId,
     details: { client_id: row.client_id, scopes: row.scopes, grant: via },
   })
+  connected(userId, via)
   return { ok: true, tokens: issued.response }
 }
 
@@ -549,7 +574,7 @@ export async function exchangeAuthorizationCode(
   userAgent: string | null = null,
 ): Promise<TokenGrantResult> {
   const now = Date.now()
-  return db.transaction(async (tx) => {
+  return connectionGrant(async (tx, connected) => {
     const [row] = await tx
       .select()
       .from(schema.device_authorizations)
@@ -577,7 +602,16 @@ export async function exchangeAuthorizationCode(
         : { ok: false, error: 'invalid_grant' }
     if (row.status !== 'approved' || !row.user_id || row.authorization_code_expires_at <= now)
       return { ok: false, error: 'invalid_grant' }
-    return createConnection(tx, row, row.user_id, now, refresh, 'authorization_code', userAgent)
+    return createConnection(
+      tx,
+      connected,
+      row,
+      row.user_id,
+      now,
+      refresh,
+      'authorization_code',
+      userAgent,
+    )
   })
 }
 

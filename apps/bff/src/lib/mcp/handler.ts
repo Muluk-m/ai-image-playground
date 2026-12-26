@@ -83,6 +83,7 @@ export interface McpRuntimeDeps {
   /** 将底层领域异常（如 CanvasSyncError）映射为安全的 JSON-RPC 错误；返回 null 表示未知异常。 */
   readonly mapError?: (error: unknown) => { readonly code: number; readonly message: string } | null
   readonly onError?: (error: unknown) => void
+  readonly onToolCall?: (tool: string, succeeded: boolean, durationMs: number) => void
 }
 
 const MCP_TOOLS = [
@@ -285,13 +286,23 @@ async function handleSingleMcpRequest(
     return err(id, -32600, 'notifications/initialized must be sent as a notification without id')
   }
 
+  const tool =
+    method === 'tools/call' && deps.onToolCall
+      ? MCP_TOOLS.find((t) => t.name === params.name)
+      : undefined
+  const start = tool ? performance.now() : 0
+  let succeeded = false
   try {
-    return await dispatchMcpRequest(id, method, params, deps)
+    const result = await dispatchMcpRequest(id, method, params, deps)
+    succeeded = !result.error && !(isRecord(result.result) && result.result.isError === true)
+    return result
   } catch (error) {
     const mapped = deps.mapError?.(error)
     if (mapped) return err(id, mapped.code, mapped.message)
     deps.onError?.(error)
     return err(id, -32603, 'Internal error')
+  } finally {
+    if (tool) deps.onToolCall?.(tool.name, succeeded, Math.round(performance.now() - start))
   }
 }
 

@@ -36,6 +36,51 @@ afterEach(() => {
   analytics._resetAnalyticsForTesting()
 })
 
+it('relays only event bytes without browser credentials or upstream cookies', async () => {
+  const { telemetryRoutes } = await import('../../routes/capabilities')
+  const original = globalThis.fetch
+  const previousOrigins = config.corsOrigins
+  const calls: Request[] = []
+  const send = (origin = 'https://app.example', body = new Uint8Array([31, 139, 0])) =>
+    telemetryRoutes.handle(
+      new Request('https://app.example/api/telemetry/i/v0/e/?compression=gzip-js&private=hidden', {
+        method: 'POST',
+        headers: { origin, cookie: 'private', authorization: 'private' },
+        body,
+      }),
+    )
+  try {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(new Request(input, init))
+        return new Response('ok', { headers: { 'set-cookie': 'private' } })
+      },
+      { preconnect: original.preconnect },
+    )
+    analytics._resetAnalyticsForTesting({ env: ENV })
+    setCapabilities({ 'analytics:product': false })
+    expect((await send()).status).toBe(403)
+    setCapabilities({ 'analytics:product': true })
+    config.corsOrigins = 'https://app.example'
+    expect((await send('https://other.example')).status).toBe(403)
+    expect((await send(undefined, new Uint8Array(2 * 1024 * 1024 + 1))).status).toBe(413)
+    const response = await send()
+    expect(response.status).toBe(200)
+    expect(response.headers.has('set-cookie')).toBe(false)
+    expect(calls).toHaveLength(1)
+    const forwarded = calls[0]!
+    expect(forwarded.url).toBe('https://us.i.posthog.com/i/v0/e/?compression=gzip-js')
+    expect(forwarded.headers.has('cookie')).toBe(false)
+    expect(forwarded.headers.has('authorization')).toBe(false)
+    expect(new Uint8Array(await forwarded.arrayBuffer())).toEqual(new Uint8Array([31, 139, 0]))
+    config.corsOrigins = '*'
+    expect((await send('https://other.example')).status).toBe(200)
+  } finally {
+    config.corsOrigins = previousOrigins
+    globalThis.fetch = original
+  }
+})
+
 it('does nothing without a project key, even with the capability on', async () => {
   const { calls, fetch } = recordingFetch()
   analytics._resetAnalyticsForTesting({ env: {}, fetch })

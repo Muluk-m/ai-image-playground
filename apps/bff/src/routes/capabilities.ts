@@ -3,6 +3,9 @@ import { Elysia } from 'elysia'
 import { config } from '../config'
 import { clientPostHogConfig } from '../lib/analytics'
 import { capabilityManifest, isCapabilityEnabled } from '../lib/capabilities'
+import { clientAddress } from '../lib/http'
+import { createWindowLimiter } from '../lib/rate-limit'
+import { readLimitedBody } from '../lib/request-body'
 import { requireInternalService } from '../lib/user-auth'
 
 /**
@@ -33,6 +36,63 @@ export const capabilitiesRoutes = new Elysia().get(
     }
   },
 )
+
+// The SDK posts compressed batches. Never forward cookies, credentials or arbitrary paths.
+const relayLimit = createWindowLimiter(60_000, 4096)
+async function relayEvents(request: Request, peer: string | null) {
+  const target = clientPostHogConfig()
+  const origin = request.headers.get('origin')
+  if (
+    !target ||
+    !origin ||
+    (config.corsOrigins !== '*' &&
+      !config.corsOriginList.includes(origin) &&
+      origin !== new URL(request.url).origin)
+  )
+    return new Response(null, { status: 403 })
+  const address = clientAddress(request, peer)
+  if (relayLimit.over(address, 120)) return new Response(null, { status: 429 })
+  const body = await readLimitedBody(request, 2 * 1024 * 1024)
+  if (!body) return new Response(null, { status: 413 })
+  if (!body.length) return new Response(null, { status: 400 })
+  const source = new URL(request.url)
+  const url = new URL(source.pathname.endsWith('/i/v0/e/') ? '/i/v0/e/' : '/e/', target.apiHost)
+  for (const key of ['compression', 'ip', '_', 'ver', 'retry_count', 'beacon']) {
+    const value = source.searchParams.get(key)
+    if (value) url.searchParams.set(key, value)
+  }
+  const headers = new Headers()
+  if (address && address !== 'unknown') headers.set('x-forwarded-for', address)
+  for (const key of ['content-type', 'content-encoding']) {
+    const value = request.headers.get(key)
+    if (value) headers.set(key, value)
+  }
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      body,
+      headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    })
+    await response.body?.cancel()
+    return new Response(response.ok ? '1' : null, { status: response.ok ? 200 : response.status })
+  } catch {
+    return new Response(null, { status: 502 })
+  }
+}
+
+export const telemetryRoutes = new Elysia()
+  .post(
+    '/api/telemetry/i/v0/e/',
+    ({ request, server }) => relayEvents(request, server?.requestIP(request)?.address ?? null),
+    { parse: 'none' },
+  )
+  .post(
+    '/api/telemetry/e/',
+    ({ request, server }) => relayEvents(request, server?.requestIP(request)?.address ?? null),
+    { parse: 'none' },
+  )
 
 export const internalCapabilitiesRoutes = new Elysia().use(requireInternalService).get(
   '/internal/admin/capabilities',

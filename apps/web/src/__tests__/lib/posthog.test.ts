@@ -73,6 +73,16 @@ describe('posthog integration', () => {
     ])
   })
 
+  it('retains the click that first opens website auth until capabilities arrive', async () => {
+    const properties = { page: 'download', locale: 'en', placement: 'navigation' }
+    trackEvent({ event: 'website_cta_clicked', properties })
+    expect(mockPostHog.capture).not.toHaveBeenCalled()
+    initPostHog({ apiKey: 'fixture', apiHost: 'https://us.i.posthog.com' })
+    await vi.waitFor(() => {
+      expect(mockPostHog.capture).toHaveBeenCalledExactlyOnceWith('website_cta_clicked', properties)
+    })
+  })
+
   it('drops product events when PostHog is not configured', async () => {
     trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     initPostHog(null)
@@ -129,6 +139,17 @@ describe('posthog integration', () => {
         }),
       }),
     )
+    const rewrite = mockPostHog.init.mock.calls[0]![1].rewriteRequestPath
+    const batch = rewrite(new URL('https://us.i.posthog.com/i/v0/e/?compression=gzip-js'))
+    expect(batch.pathname).toBe('/api/telemetry/i/v0/e/')
+    expect(batch.search).toBe('?compression=gzip-js')
+    for (const endpoint of [
+      'https://us-assets.i.posthog.com/static/recorder.js',
+      'https://us.i.posthog.com/flags/',
+      'https://other.example/e/',
+    ]) {
+      expect(rewrite(new URL(endpoint)).href).toBe(endpoint)
+    }
     const { maskAttributeFn } = mockPostHog.init.mock.calls[0]![1].session_recording
     expect(maskAttributeFn('aria-label', '一只猫')).toBe('***')
     expect(maskAttributeFn('style', 'color: red; background: url("blob:x")')).toBe(

@@ -6,6 +6,7 @@ import {
 import type { CaptureResult, PostHog } from 'posthog-js'
 import { BUILD_META_NAME } from '../boot/constants'
 import { getDeviceId } from './deviceId'
+import { bffBaseUrl } from './runtimeConfig'
 
 interface PendingException {
   error: unknown
@@ -195,6 +196,15 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
       }
       posthog.init(config.apiKey, {
         api_host: config.apiHost,
+        rewriteRequestPath: (url) => {
+          // Only event batches use the first-party relay. Scripts, flags and replay stay on their original hosts.
+          if (url.origin !== config.apiHost || !['/i/v0/e/', '/e/'].includes(url.pathname))
+            return url
+          return new URL(
+            bffBaseUrl() + '/api/telemetry' + url.pathname + url.search,
+            window.location.origin,
+          )
+        },
         ui_host: 'https://us.posthog.com',
         person_profiles: 'identified_only',
         autocapture: false,
@@ -248,7 +258,8 @@ export function productAnalyticsEnabled(): boolean {
 }
 
 export function trackEvent(input: AnalyticsEvent<'web'>): void {
-  if (!productAnalyticsEnabled()) return
+  // A website CTA can be the action that starts loading capabilities.
+  if (disabled) return
   if (!client) {
     if (pendingEvents.length < 50) pendingEvents.push(input)
     return
