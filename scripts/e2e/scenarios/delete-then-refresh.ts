@@ -3,6 +3,7 @@ import {
   eventually,
   generateButton,
   type Page,
+  reloadWithGenerationHistory,
   type Scenario,
   typePrompt,
   uniquePrompt,
@@ -41,17 +42,7 @@ export const deleteThenRefresh: Scenario = {
     )
 
     // 刷新后平台列表照常拉回来：没删的那张在，删掉的那张不能回来。
-    const listed = page.waitForResponse(
-      (response: any) =>
-        response.request().method() === 'GET' &&
-        /\/api\/generations(\?|$)/.test(response.url()) &&
-        response.ok(),
-      { timeout: 30_000 },
-    )
-    await page.reload()
-    await card(kept).waitFor({ state: 'visible', timeout: 30_000 })
-    await listed
-    await new Promise((resolve) => setTimeout(resolve, 2_000))
+    await reloadWithGenerationHistory(page, card(kept))
     assert.equal(await card(doomed).count(), 0, 'the deleted task did not come back')
     assert.equal(await card(kept).count(), 1, 'the other task is still there')
   },
