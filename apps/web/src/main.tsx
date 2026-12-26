@@ -87,7 +87,7 @@ async function start(): Promise<void> {
     auth,
     { preloadChannels, refreshChannelsWhenVisible },
     { bootstrapClientCapabilities, getClientPostHogConfig },
-    { preloadCurrentUser, shouldProbeSession },
+    { preloadCurrentUser, shouldProbeSession, discardStartupUser },
   ] = await gateModules
   if (runtime.bff.enabled && shouldProbeSession()) preloadCurrentUser()
   // 频道清单只决定模型下拉里有什么，首帧不等它；能力决定登录页还是工作台，必须等。
@@ -113,6 +113,8 @@ async function start(): Promise<void> {
       initPostHog(getClientPostHogConfig())
       render(<auth.AuthGate />)
     } catch (error) {
+      // 用户可能过很久才点重试，期间别的标签页会换账号：丢掉预取的身份，重试时重新问。
+      discardStartupUser()
       reportClientError('error', error, { stage: 'capabilities' })
       render(
         <auth.ProblemScreen
