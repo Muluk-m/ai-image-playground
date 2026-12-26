@@ -16,10 +16,12 @@ import UpdateBanner from './components/UpdateBanner'
 import AgentJobDoneNotice from './features/agent/components/AgentJobDoneNotice'
 import SkillStarterGuide from './features/agent/components/SkillStarterGuide'
 import { AnnouncementHost } from './features/announcements/AnnouncementHost'
+import { useImageExportStore } from './features/image-export/store'
 import HomeInspirationSection from './features/inspiration/components/HomeInspirationSection'
 import InspirationChips from './features/inspiration/components/InspirationChips'
 import { initHashRoute } from './features/inspiration/lib/hashRoute'
 import LegalPage from './features/legal/LegalPage'
+import { useLibraryStore } from './features/library/store'
 import { i18next, useTranslation } from './i18n'
 import {
   canvasOwnsMainPane,
@@ -39,15 +41,17 @@ import { startSyncEngine } from './lib/sync/engine'
 import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
 import { startUserEvents } from './lib/userEvents'
 import { initStore, useStore } from './store'
-import { useImageExportStore } from './features/image-export/store'
-import { useLibraryStore } from './features/library/store'
 
 const DetailModal = lazyWithReload(() => import('./components/DetailModal'))
 const Lightbox = lazyWithReload(() => import('./components/Lightbox'))
 const ImageExportDialog = lazyWithReload(() => import('./features/image-export/ImageExportDialog'))
 const SettingsModal = lazyWithReload(() => import('./components/SettingsModal'))
-const SaveAssetDialog = lazyWithReload(() => import('./features/library/components/SaveAssetDialog'))
-const SaveTemplateDialog = lazyWithReload(() => import('./features/library/components/SaveTemplateDialog'))
+const SaveAssetDialog = lazyWithReload(
+  () => import('./features/library/components/SaveAssetDialog'),
+)
+const SaveTemplateDialog = lazyWithReload(
+  () => import('./features/library/components/SaveTemplateDialog'),
+)
 const MaskEditorModal = lazyWithReload(() => import('./components/MaskEditorModal'))
 
 function WorkspaceDialogs() {
@@ -60,13 +64,41 @@ function WorkspaceDialogs() {
   const showMaskEditorModal = useStore((s) => Boolean(s.maskEditorImageId))
   return (
     <>
-      {showDetailModal && <Suspense fallback={null}><DetailModal /></Suspense>}
-      {showLightbox && <Suspense fallback={null}><Lightbox /></Suspense>}
-      {showImageExportDialog && <Suspense fallback={null}><ImageExportDialog /></Suspense>}
-      {showSettingsModal && <Suspense fallback={null}><SettingsModal /></Suspense>}
-      {showSaveAssetDialog && <Suspense fallback={null}><SaveAssetDialog /></Suspense>}
-      {showSaveTemplateDialog && <Suspense fallback={null}><SaveTemplateDialog /></Suspense>}
-      {showMaskEditorModal && <Suspense fallback={null}><MaskEditorModal /></Suspense>}
+      {showDetailModal && (
+        <Suspense fallback={null}>
+          <DetailModal />
+        </Suspense>
+      )}
+      {showLightbox && (
+        <Suspense fallback={null}>
+          <Lightbox />
+        </Suspense>
+      )}
+      {showImageExportDialog && (
+        <Suspense fallback={null}>
+          <ImageExportDialog />
+        </Suspense>
+      )}
+      {showSettingsModal && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
+      {showSaveAssetDialog && (
+        <Suspense fallback={null}>
+          <SaveAssetDialog />
+        </Suspense>
+      )}
+      {showSaveTemplateDialog && (
+        <Suspense fallback={null}>
+          <SaveTemplateDialog />
+        </Suspense>
+      )}
+      {showMaskEditorModal && (
+        <Suspense fallback={null}>
+          <MaskEditorModal />
+        </Suspense>
+      )}
     </>
   )
 }

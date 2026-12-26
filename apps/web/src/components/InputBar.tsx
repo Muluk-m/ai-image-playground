@@ -1430,9 +1430,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     }
 
     // 3. 恢复平滑过渡，并设置目标高度
-    el.style.transition = targetH === prevHeightRef.current
-      ? 'border-color 200ms, box-shadow 200ms'
-      : 'height 150ms ease, border-color 200ms, box-shadow 200ms'
+    el.style.transition =
+      targetH === prevHeightRef.current
+        ? 'border-color 200ms, box-shadow 200ms'
+        : 'height 150ms ease, border-color 200ms, box-shadow 200ms'
     el.style.height = targetH + 'px'
     el.style.overflowY = scroll ? 'auto' : 'hidden'
 
@@ -2298,7 +2299,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
               <StableAgentParams />
             ) : (
               <>
-                <StableParamControls showCount fixedCount={batchActive ? batchImageCount : undefined} />
+                <StableParamControls
+                  showCount
+                  fixedCount={batchActive ? batchImageCount : undefined}
+                />
                 {isBatchMode && (
                   <BatchExamplesPopover
                     loopImages={inputImages}

@@ -107,20 +107,18 @@ export default function DetailModal() {
     return () => window.clearInterval(id)
   }, [task?.status])
 
-
   const videoTask = task ? isVideoTask(task) : false
   const videoUrl = task && videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
   const currentOutputImageId = videoTask ? '' : task?.outputImages?.[imageIndex] || ''
   const currentOutputPreviewSrc = useOriginalImage(currentOutputImageId)?.src
   const maskTargetId = task?.maskTargetImageId || null
   const maskTargetSrc = useOriginalImage(task?.maskImageId ? maskTargetId : null)?.src ?? ''
-  const maskSrc = useOriginalImage(maskTargetId ? task?.maskImageId ?? null : null)?.src ?? ''
+  const maskSrc = useOriginalImage(maskTargetId ? (task?.maskImageId ?? null) : null)?.src ?? ''
   const allInputImageIds = task?.inputImageIds ?? []
   // 缩略图先铺上去，面板就不会黑着等；原图到了再换，尺寸角标只认原图或缩略图记的原始宽高。
   const outputThumbnail = useImagePreview(currentOutputImageId || undefined)
   const outputDisplaySrc = currentOutputPreviewSrc || outputThumbnail?.url || ''
   const outputOriginalPending = Boolean(currentOutputImageId) && !currentOutputPreviewSrc
-
 
   // 缩略图记的是原图宽高，角标不用等原图读完。
   useEffect(() => {

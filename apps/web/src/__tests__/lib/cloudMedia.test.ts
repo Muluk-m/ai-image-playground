@@ -17,10 +17,10 @@ it('shares original pixels between viewers without encoding until a string consu
   const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL')
   try {
     const ref = id(91873)
-    const [detail, lightbox] = await Promise.all([resolveMediaBlob(ref),resolveMediaBlob(ref)])
+    const [detail, lightbox] = await Promise.all([resolveMediaBlob(ref), resolveMediaBlob(ref)])
     expect(detail).toBe(lightbox)
     expect(reader).not.toHaveBeenCalled()
-    const [first,second] = await Promise.all([resolveMediaSource(ref), resolveMediaSource(ref)])
+    const [first, second] = await Promise.all([resolveMediaSource(ref), resolveMediaSource(ref)])
     expect(first).toMatch(/^data:.*;base64,Ynl0ZXM=$/)
     expect(second).toBe(first)
     expect(reader).toHaveBeenCalledTimes(1)

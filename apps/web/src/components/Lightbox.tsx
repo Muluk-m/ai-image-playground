@@ -1152,7 +1152,7 @@ function LightboxInner({
                   id: imageId || src,
                   name: 'image',
                   media: 'image',
-                  load: (signal) => blob ? Promise.resolve(blob) : originalBlob(src, signal),
+                  load: (signal) => (blob ? Promise.resolve(blob) : originalBlob(src, signal)),
                 },
               ])
             }}
