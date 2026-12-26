@@ -377,7 +377,13 @@ function runUnit<H>(
       handle,
       report,
       async () => {
-        let finish: ((taskId?: string) => void) | undefined
+        let finish:
+          | ((
+              taskId?: string,
+              metrics?: { uploadMs?: number; cacheHits?: number; promoted?: number },
+            ) => void)
+          | undefined
+        let uploadMetrics: { uploadMs?: number; cacheHits?: number; promoted?: number } | undefined
         try {
           // 要发的东西可能得现取（续跑时输入图只存了 id，位图在 IndexedDB 里）：取不到也是
           // 本次提交失败，与请求失败同一条标错和结算通知路径。
@@ -402,9 +408,12 @@ function runUnit<H>(
             ),
             ...(unit.maskDataUrl ? { maskDataUrl: unit.maskDataUrl } : {}),
             clientRequestId: unit.clientRequestId,
+            onUploadMetrics: (metrics) => {
+              uploadMetrics = metrics
+            },
             onQueueSubmitted: (requestId) => {
               taskId = requestId
-              finish?.(requestId)
+              finish?.(requestId, uploadMetrics)
               report.accepted(handle, { kind: 'queue', requestId })
               notifyPrivateSubmissionAccepted()
               acknowledge()
@@ -412,7 +421,7 @@ function runUnit<H>(
             onQueueStatus: (phase) => report.progress(handle, phase),
           })
         } finally {
-          finish?.()
+          finish?.(undefined, uploadMetrics)
           // 受理回调里已经决议过则这是空操作。提交失败、测试替身或不叫 onQueueSubmitted 的
           // 路径也要在这里解锁，不能让按钮一直转圈。
           acknowledge()

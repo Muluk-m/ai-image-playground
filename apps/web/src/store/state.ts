@@ -11,7 +11,7 @@ import {
 } from '../lib/apiProfiles'
 import { isChangelogPath, isCliConnectPath, pathAppMode } from '../lib/appPaths'
 import { registerAppStorePort } from '../lib/appStorePort'
-import { STORE_PERSIST_KEY, scopedLocalStorage } from '../lib/authScope'
+import { deferredScopedLocalStorage, STORE_PERSIST_KEY } from '../lib/authScope'
 import {
   BATCH_GENERATE_MAX,
   batchSharedAdmission,
@@ -28,6 +28,7 @@ import { updateSelectedModel } from '../lib/channels/profileSelectors'
 import { getPublicChannels } from '../lib/channels/publicChannels'
 import { composerMaskSession } from '../lib/composerMaskSession'
 import { getReferencedImageIds, putTask, storeImage } from '../lib/db'
+import { warmDirectSubmitMedia } from '../lib/directSubmitMediaCache'
 import { markFeatureSeen } from '../lib/featureDiscovery'
 import { deleteCachedImage } from '../lib/imageCache'
 import { writeModeAddress } from '../lib/navigation/address'
@@ -83,6 +84,10 @@ export const useStore = create<AppState>()(
           return null
         }
         set({ inputImages: [...result.draft.references], batchZoneNotice: null })
+        warmDirectSubmitMedia(
+          images.map((img) => img.dataUrl),
+          { compress: !maskDraft },
+        )
         return [...result.indexes]
       },
       removeInputImage: (idx) =>
@@ -137,6 +142,10 @@ export const useStore = create<AppState>()(
           return null
         }
         set({ batchSharedImages: [...result.draft.references], batchZoneNotice: null })
+        warmDirectSubmitMedia(
+          images.map((img) => img.dataUrl),
+          { compress: true },
+        )
         return [...result.indexes]
       },
       removeBatchSharedImage: (idx) =>
@@ -549,7 +558,7 @@ export const useStore = create<AppState>()(
     }),
     {
       name: STORE_PERSIST_KEY,
-      storage: createJSONStorage(() => scopedLocalStorage),
+      storage: createJSONStorage(() => deferredScopedLocalStorage),
       version: 2,
       // v0 → v1：防改写默认值翻转为开启。v0 里 no_rewrite=false 是只上线过数小时的
       // 旧默认值而非用户主动选择，一次性抬升为 true；之后的显式关闭会随 v1 持久化保留。

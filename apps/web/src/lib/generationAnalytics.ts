@@ -56,6 +56,12 @@ export function generationIntent(
   return intent
 }
 
+export interface GenerationRequestMetrics {
+  readonly uploadMs?: number
+  readonly cacheHits?: number
+  readonly promoted?: number
+}
+
 export function generationRequest(intent: GenerationIntent | undefined, clientRequestId: string) {
   if (!intent?.current()) return
   const started = performance.now()
@@ -66,17 +72,28 @@ export function generationRequest(intent: GenerationIntent | undefined, clientRe
   }
   trackEvent({ event: 'generation_requested', properties })
   let settled = false
-  return (taskId?: string) => {
+  return (taskId?: string, metrics?: GenerationRequestMetrics) => {
     if (settled || !intent.current()) return
     settled = true
     const submit_ms = Math.round(performance.now() - started)
+    const uploadProps =
+      metrics && (metrics.promoted || metrics.uploadMs !== undefined)
+        ? {
+            ...(metrics.uploadMs !== undefined ? { upload_ms: metrics.uploadMs } : {}),
+            ...(metrics.cacheHits !== undefined ? { upload_cache_hits: metrics.cacheHits } : {}),
+            ...(metrics.promoted !== undefined ? { upload_promoted: metrics.promoted } : {}),
+          }
+        : undefined
     if (!taskId) {
-      trackEvent({ event: 'generation_unacknowledged', properties: { ...properties, submit_ms } })
+      trackEvent({
+        event: 'generation_unacknowledged',
+        properties: { ...properties, submit_ms, ...uploadProps },
+      })
       return
     }
     trackEvent({
       event: 'generation_accepted',
-      properties: { ...properties, task_id: taskId, submit_ms },
+      properties: { ...properties, task_id: taskId, submit_ms, ...uploadProps },
     })
     if (deliveries.size >= 256) forget(deliveries.keys().next().value!)
     deliveries.set(taskId, { intent, accepted: performance.now() })
