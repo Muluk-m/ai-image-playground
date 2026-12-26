@@ -368,8 +368,8 @@ export async function reuseConfig(task: TaskRecord) {
   return reuseLocalConfig(task)
 }
 
-function trackReuse(task: TaskRecord) {
-  trackEvent({ event: 'output_reused', properties: { action: 'reuse_config' } })
+function trackReuse(task: TaskRecord, action: 'reuse_config' | 'canvas' = 'reuse_config') {
+  trackEvent({ event: 'output_reused', properties: { action } })
   if (task.bffRequestId)
     trackEvent({
       event: 'work_reused',
@@ -579,7 +579,7 @@ export async function sendTaskToCanvas(task: TaskRecord, imageId?: string) {
   }
   queueCanvasImages([dataUrl])
   setAppMode('canvas')
-  trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
+  trackReuse(task, 'canvas')
 }
 
 async function placeLocalVideoOnCanvas(task: TaskRecord) {
@@ -632,7 +632,7 @@ async function placeLocalVideoOnCanvas(task: TaskRecord) {
     if (!isCurrent()) return
     workspace.sink.focus([artifactId])
     setAppMode('canvas')
-    trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
+    trackReuse(task, 'canvas')
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
@@ -679,8 +679,7 @@ async function placeRemoteOutputOnCanvas(task: TaskRecord, imageId?: string) {
       output,
       new AbortController().signal,
     )
-    if (placed && current())
-      trackEvent({ event: 'output_reused', properties: { action: 'canvas' } })
+    if (placed && current()) trackReuse(task, 'canvas')
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : ''
     showToast(
