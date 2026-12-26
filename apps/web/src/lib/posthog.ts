@@ -258,7 +258,8 @@ export function productAnalyticsEnabled(): boolean {
 }
 
 export function trackEvent(input: AnalyticsEvent<'web'>): void {
-  if (!productAnalyticsEnabled()) return
+  // A website CTA can be the action that starts loading capabilities.
+  if (disabled) return
   if (!client) {
     if (pendingEvents.length < 50) pendingEvents.push(input)
     return

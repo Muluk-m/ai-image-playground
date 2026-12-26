@@ -294,7 +294,7 @@ async function handleSingleMcpRequest(
   let succeeded = false
   try {
     const result = await dispatchMcpRequest(id, method, params, deps)
-    succeeded = !result.error
+    succeeded = !result.error && !(isRecord(result.result) && result.result.isError === true)
     return result
   } catch (error) {
     const mapped = deps.mapError?.(error)

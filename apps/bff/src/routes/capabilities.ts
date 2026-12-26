@@ -45,7 +45,9 @@ async function relayEvents(request: Request, peer: string | null) {
   if (
     !target ||
     !origin ||
-    (!config.corsOriginList.includes(origin) && origin !== new URL(request.url).origin)
+    (config.corsOrigins !== '*' &&
+      !config.corsOriginList.includes(origin) &&
+      origin !== new URL(request.url).origin)
   )
     return new Response(null, { status: 403 })
   const address = clientAddress(request, peer)
