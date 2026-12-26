@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { resolveMediaSource } from '../../lib/cloudMedia'
+import { resolveMediaBlob, resolveMediaSource } from '../../lib/cloudMedia'
 
 /**
  * 回源限流：预览六路、原图两路。作品页一进来就在铺预览，用户这时点复用 / 编辑 / 看原图，
@@ -11,6 +11,24 @@ const id = (n: number) => `aip-media:${String(n).padStart(8, '0')}-1111-4111-811
 let release: Array<() => void>
 let holding: boolean
 let accessed: string[]
+
+it('shares original pixels between viewers without encoding until a string consumer requests them', async () => {
+  holding = false
+  const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL')
+  try {
+    const ref = id(91873)
+    const [detail, lightbox] = await Promise.all([resolveMediaBlob(ref),resolveMediaBlob(ref)])
+    expect(detail).toBe(lightbox)
+    expect(reader).not.toHaveBeenCalled()
+    const [first,second] = await Promise.all([resolveMediaSource(ref), resolveMediaSource(ref)])
+    expect(first).toMatch(/^data:.*;base64,Ynl0ZXM=$/)
+    expect(second).toBe(first)
+    expect(reader).toHaveBeenCalledTimes(1)
+    expect(accessed).toHaveLength(1)
+  } finally {
+    reader.mockRestore()
+  }
+})
 
 beforeEach(() => {
   release = []
@@ -29,7 +47,7 @@ beforeEach(() => {
           expiresAt: Date.now() + 60_000,
         })
       }
-      return new Response(new Blob(['bytes'], { type: 'image/png' }))
+      return new Response('bytes', { headers: { 'content-type': 'image/png' } })
     }),
   )
 })

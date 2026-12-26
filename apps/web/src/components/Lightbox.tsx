@@ -3,6 +3,7 @@ import { originalBlob } from '../features/image-export/sources'
 import { openImageExport, useImageExportStore } from '../features/image-export/store'
 import { useHistoryTasks } from '../hooks/useHistoryTasks'
 import { useImagePreview } from '../hooks/useImagePreview'
+import { useOriginalImage } from '../hooks/useOriginalImage'
 import { useTranslation } from '../i18n'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
 import { downloadBlob } from '../lib/downloadImages'
@@ -63,8 +64,6 @@ export default function Lightbox() {
   const maskDraft = useStore((s) => s.maskDraft)
   const tasks = useHistoryTasks()
 
-  const [src, setSrc] = useState('')
-  const [originalFailed, setOriginalFailed] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
   const [maskImageSrc, setMaskImageSrc] = useState('')
   const [maskPreviewSrc, setMaskPreviewSrc] = useState('')
@@ -72,36 +71,9 @@ export default function Lightbox() {
 
   const close = useCallback(() => setLightboxImageId(null), [setLightboxImageId])
 
-  // 图片加载
-  useEffect(() => {
-    let cancelled = false
-
-    if (!lightboxImageId) {
-      setSrc('')
-      setOriginalFailed(false)
-      return
-    }
-
-    setSrc('')
-    setOriginalFailed(false)
-
-    void loadImageOriginal(lightboxImageId)
-      .then((url) => {
-        if (cancelled) return
-        if (url) {
-          setSrc(url)
-        } else {
-          setOriginalFailed(true)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setOriginalFailed(true)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [lightboxImageId, retryKey])
+  const original = useOriginalImage(lightboxImageId, retryKey)
+  const src = original?.src ?? ''
+  const originalFailed = original?.src === ''
 
   // 遮罩图加载
   useEffect(() => {
@@ -250,6 +222,7 @@ export default function Lightbox() {
   return (
     <LightboxInner
       src={displaySrc}
+      blob={original?.blob}
       originalPending={originalPending}
       originalFailed={originalFailed}
       onRetryOriginal={() => setRetryKey((k) => k + 1)}
@@ -300,6 +273,7 @@ export function ImagePreview({
 }
 
 interface LightboxInnerProps {
+  blob?: Blob
   tier?: OverlayTier
   src: string
   /** 展示的还是缩略图，原图仍在读：下载得等真像素，界面也要说清楚。 */
@@ -318,6 +292,7 @@ interface LightboxInnerProps {
 
 /** 内部组件：保证挂载时 DOM 已经存在，所有 ref / effect 都可靠 */
 function LightboxInner({
+  blob,
   tier = 'raised',
   src,
   originalPending = false,
@@ -1177,7 +1152,7 @@ function LightboxInner({
                   id: imageId || src,
                   name: 'image',
                   media: 'image',
-                  load: (signal) => originalBlob(src, signal),
+                  load: (signal) => blob ? Promise.resolve(blob) : originalBlob(src, signal),
                 },
               ])
             }}

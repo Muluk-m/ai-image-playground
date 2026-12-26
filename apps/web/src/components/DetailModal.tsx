@@ -5,6 +5,7 @@ import { openImageExport, useImageExportStore } from '../features/image-export/s
 import { openWorkProject } from '../features/library/lib/openWorkProject'
 import { useHistoryTasks } from '../hooks/useHistoryTasks'
 import { useImagePreview } from '../hooks/useImagePreview'
+import { useOriginalImage } from '../hooks/useOriginalImage'
 import { useTranslation } from '../i18n'
 import { formatDateTime } from '../i18n/format'
 import { getActiveApiProfile, getApiProviderLabel } from '../lib/apiProfiles'
@@ -53,8 +54,6 @@ export default function DetailModal() {
   const platformGenerations = useStore((s) => s.platformGenerations)
 
   const [imageIndex, setImageIndex] = useState(0)
-  const [imageSrcs, setImageSrcs] = useState<Record<string, string>>({})
-  const [outputPreviewSrcs, setOutputPreviewSrcs] = useState<Record<string, string>>({})
   const [imageRatios, setImageRatios] = useState<Record<string, string>>({})
   const [imageSizes, setImageSizes] = useState<Record<string, string>>({})
   const [maskPreviewSrc, setMaskPreviewSrc] = useState('')
@@ -108,64 +107,20 @@ export default function DetailModal() {
     return () => window.clearInterval(id)
   }, [task?.status])
 
-  // 加载所有相关图片
-  useEffect(() => {
-    if (!task) {
-      setImageSrcs({})
-      setOutputPreviewSrcs({})
-      setImageRatios({})
-      setImageSizes({})
-      return
-    }
-
-    let cancelled = false
-    const ids = [
-      ...new Set([...(task.inputImageIds || []), ...(task.maskImageId ? [task.maskImageId] : [])]),
-    ]
-    // 按图片 id 存，读的时候只认当前任务的 id，所以不清空上一条任务的条目：
-    // task 对象每次 store 更新都会换引用，清空会让已经显示的参考图闪一下。
-    for (const id of ids) {
-      void loadImageOriginal(id).then((url) => {
-        if (!cancelled && url) setImageSrcs((prev) => ({ ...prev, [id]: url }))
-      })
-    }
-
-    return () => {
-      cancelled = true
-    }
-  }, [task])
 
   const videoTask = task ? isVideoTask(task) : false
   const videoUrl = task && videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
   const currentOutputImageId = videoTask ? '' : task?.outputImages?.[imageIndex] || ''
-  const currentOutputPreviewSrc = currentOutputImageId
-    ? outputPreviewSrcs[currentOutputImageId] || ''
-    : ''
+  const currentOutputPreviewSrc = useOriginalImage(currentOutputImageId)?.src
   const maskTargetId = task?.maskTargetImageId || null
-  const maskTargetSrc = maskTargetId ? imageSrcs[maskTargetId] || '' : ''
-  const maskSrc = task?.maskImageId ? imageSrcs[task.maskImageId] || '' : ''
+  const maskTargetSrc = useOriginalImage(task?.maskImageId ? maskTargetId : null)?.src ?? ''
+  const maskSrc = useOriginalImage(maskTargetId ? task?.maskImageId ?? null : null)?.src ?? ''
   const allInputImageIds = task?.inputImageIds ?? []
-  // 大图读原图要几秒（本机图是几 MB 的 dataURL，平台图还要下载再转 base64）。
   // 缩略图先铺上去，面板就不会黑着等；原图到了再换，尺寸角标只认原图或缩略图记的原始宽高。
   const outputThumbnail = useImagePreview(currentOutputImageId || undefined)
   const outputDisplaySrc = currentOutputPreviewSrc || outputThumbnail?.url || ''
   const outputOriginalPending = Boolean(currentOutputImageId) && !currentOutputPreviewSrc
 
-  useEffect(() => {
-    if (!currentOutputImageId) {
-      setOutputPreviewSrcs({})
-      return
-    }
-
-    let cancelled = false
-    void loadImageOriginal(currentOutputImageId).then((url) => {
-      if (!cancelled) setOutputPreviewSrcs(url ? { [currentOutputImageId]: url } : {})
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [currentOutputImageId])
 
   // 缩略图记的是原图宽高，角标不用等原图读完。
   useEffect(() => {
@@ -388,9 +343,10 @@ export default function DetailModal() {
 
   const handleCopyInputImage = async () => {
     const imgId = allInputImageIds[0]
-    const src = imgId ? imageSrcs[imgId] : ''
-    if (!src) return
+    if (!imgId) return
     try {
+      const src = await loadImageOriginal(imgId)
+      if (!src) throw new Error('reference_unavailable')
       const res = await fetch(src)
       const blob = await res.blob()
       await copyBlobToClipboard(blob)
