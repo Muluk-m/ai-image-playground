@@ -34,6 +34,25 @@ it('reports only known MCP calls with an id and distinguishes denied calls in a 
   ])
 })
 
+it('counts an invalid template as a failed tool even when JSON-RPC succeeded', async () => {
+  const { deps } = createDeps()
+  const outcomes: boolean[] = []
+  const response = await handleMcpJsonRpc(
+    {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'instantiate_canvas_template',
+        arguments: { projectId: PROJECT_ID, template: {} },
+      },
+    },
+    { ...deps, onToolCall: (_, succeeded) => outcomes.push(succeeded) },
+  )
+  expect(response).toMatchObject({ result: { isError: true } })
+  expect(outcomes).toEqual([false])
+})
+
 function createDeps(scopes: readonly CliScope[] = ['images:read', 'images:write']): {
   deps: McpRuntimeDeps
   getDoc: () => Y.Doc

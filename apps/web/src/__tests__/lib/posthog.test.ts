@@ -73,6 +73,16 @@ describe('posthog integration', () => {
     ])
   })
 
+  it('retains the click that first opens website auth until capabilities arrive', async () => {
+    const properties = { page: 'download', locale: 'en', placement: 'navigation' }
+    trackEvent({ event: 'website_cta_clicked', properties })
+    expect(mockPostHog.capture).not.toHaveBeenCalled()
+    initPostHog({ apiKey: 'fixture', apiHost: 'https://us.i.posthog.com' })
+    await vi.waitFor(() => {
+      expect(mockPostHog.capture).toHaveBeenCalledExactlyOnceWith('website_cta_clicked', properties)
+    })
+  })
+
   it('drops product events when PostHog is not configured', async () => {
     trackEvent({ event: 'output_reused', properties: { action: 'edit' } })
     initPostHog(null)

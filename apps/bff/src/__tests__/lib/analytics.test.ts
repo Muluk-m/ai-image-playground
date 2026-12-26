@@ -39,6 +39,7 @@ afterEach(() => {
 it('relays only event bytes without browser credentials or upstream cookies', async () => {
   const { telemetryRoutes } = await import('../../routes/capabilities')
   const original = globalThis.fetch
+  const previousOrigins = config.corsOrigins
   const calls: Request[] = []
   const send = (origin = 'https://app.example', body = new Uint8Array([31, 139, 0])) =>
     telemetryRoutes.handle(
@@ -60,6 +61,7 @@ it('relays only event bytes without browser credentials or upstream cookies', as
     setCapabilities({ 'analytics:product': false })
     expect((await send()).status).toBe(403)
     setCapabilities({ 'analytics:product': true })
+    config.corsOrigins = 'https://app.example'
     expect((await send('https://other.example')).status).toBe(403)
     expect((await send(undefined, new Uint8Array(2 * 1024 * 1024 + 1))).status).toBe(413)
     const response = await send()
@@ -71,7 +73,10 @@ it('relays only event bytes without browser credentials or upstream cookies', as
     expect(forwarded.headers.has('cookie')).toBe(false)
     expect(forwarded.headers.has('authorization')).toBe(false)
     expect(new Uint8Array(await forwarded.arrayBuffer())).toEqual(new Uint8Array([31, 139, 0]))
+    config.corsOrigins = '*'
+    expect((await send('https://other.example')).status).toBe(200)
   } finally {
+    config.corsOrigins = previousOrigins
     globalThis.fetch = original
   }
 })
