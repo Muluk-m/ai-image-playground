@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { Button } from '../../../web/src/components/ui/button'
 import { Icon } from '../../../web/src/components/ui/icon'
 import { siteAssetUrl } from '../../../web/src/features/guide/content/siteAssets'
+import { trackEvent } from '../../../web/src/lib/posthog'
 import { initTheme, setThemeChoice } from '../../../web/src/theme'
 import { alternatePage, copy, editions, guidePath, type Locale, type SitePage } from '../catalog'
 import { structuredData } from '../guideData'
@@ -45,6 +46,10 @@ export function Site({ page }: { page: SitePage }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [menuOpen])
   const start = () => setLogin(true)
+  const clickStart = (placement: 'navigation' | 'hero') => {
+    trackEvent({event:'website_cta_clicked',properties:{page:page.kind,locale:page.locale,placement}})
+    start()
+  }
   const loginPending = (
     <main className="site-login-pending">
       <Brand locale={page.locale} />
@@ -87,7 +92,7 @@ export function Site({ page }: { page: SitePage }) {
           >
             {page.locale === 'en' ? '中文' : 'EN'}
           </a>
-          <Button onClick={start}>
+          <Button onClick={() => clickStart('navigation')}>
             {text.start}
             <Icon name="arrowRight" />
           </Button>
@@ -134,7 +139,7 @@ export function Site({ page }: { page: SitePage }) {
   return (
     <div className="marketing-site" data-locale={page.locale}>
       {page.kind === 'home' ? (
-        <MarketingHome locale={page.locale} start={start} />
+        <MarketingHome locale={page.locale} start={clickStart} />
       ) : (
         <>
           {page.kind !== 'login' ? navigation : null}
@@ -149,7 +154,7 @@ export function Site({ page }: { page: SitePage }) {
               <span className="site-eyebrow">MUVLOOM STUDIO</span>
               <h1>{text[page.scenario!]}</h1>
               <p>{text[`${page.scenario!}Body`]}</p>
-              <Button onClick={start}>
+              <Button onClick={() => clickStart('hero')}>
                 {text.start}
                 <Icon name="arrowRight" />
               </Button>

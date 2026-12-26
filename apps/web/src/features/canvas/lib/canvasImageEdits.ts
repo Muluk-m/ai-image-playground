@@ -8,6 +8,7 @@ import {
 import { getPublicChannels } from '../../../lib/channels/publicChannels'
 import { resolveMediaSource } from '../../../lib/cloudMedia'
 import { composerImageRate, directAvailableForModel } from '../../../lib/imageCharge'
+import { trackEvent } from '../../../lib/posthog'
 import { getPrivateSubmissionGuard } from '../../../lib/privateOverlay'
 import { calculateImageSize } from '../../../lib/size'
 import { useStore } from '../../../store'
@@ -79,6 +80,7 @@ export async function applyCanvasCrop(
       naturalWidth: size.width,
       naturalHeight: size.height,
     })
+    trackEvent({event:'image_edit_action_used',properties:{surface:'canvas', action:'crop'}})
     return true
   } catch (err) {
     showToast(describeError(err), 'error')
