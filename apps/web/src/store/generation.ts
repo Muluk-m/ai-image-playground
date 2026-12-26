@@ -20,7 +20,15 @@ import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
 import type { ClientProfile } from '../lib/channels/types'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
-import { deleteImage, getAllImageIds, getAllTasks, getImage, hasImage, putTask, storeImage } from '../lib/db'
+import {
+  deleteImage,
+  getAllImageIds,
+  getAllTasks,
+  getImage,
+  hasImage,
+  putTask,
+  storeImage,
+} from '../lib/db'
 import {
   activityFromRecord,
   applyGenerationActivity,
@@ -368,7 +376,9 @@ export async function submitPrepared(
   // 从已生成结果复用的原图已落盘。不要按 data URL 再算一份不同的 id。
   for (const group of [input.inputImages, sharedImages]) {
     for (const img of group) {
-      if (!(await hasImage(img.id))) await storeImage(img.dataUrl)
+      const stored = await hasImage(img.id)
+      if (!current()) return []
+      if (!stored) await storeImage(img.dataUrl)
     }
   }
   const maskDataUrl = input.mask ? await ensureImageCached(input.mask.imageId) : undefined

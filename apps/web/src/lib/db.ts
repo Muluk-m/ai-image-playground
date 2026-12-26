@@ -4,7 +4,8 @@ import type { VideoTask } from '../features/video/types'
 import { i18next, UserFacingError } from '../i18n'
 import type { StoredImage, StoredImageThumbnail, TaskRecord } from '../types'
 import { accountScope, scopedStorageName } from './authScope'
-import { bytesToDataUrl, type DownloadedImage } from './imageApiShared'
+import type { DownloadedImage } from './imageApiShared'
+import { bytesToDataUrl } from './imageBytes'
 import type { LegacyProductJob, LegacyStoryboardRecord } from './legacyProductHistory'
 import type { PlatformGenerationRow } from './platformGenerations'
 
@@ -567,19 +568,21 @@ export async function storeImage(
 }
 
 export function storeDownloadedImage(image: DownloadedImage): Promise<string> {
-  if (!globalThis.crypto?.subtle) return storeImage(bytesToDataUrl(image.bytes, image.mime), 'generated')
+  if (!globalThis.crypto?.subtle)
+    return storeImage(bytesToDataUrl(image.bytes, image.mime), 'generated')
   return persistImage(image, 'generated')
 }
 
 async function persistImage(
-  payload: {dataUrl: string} | DownloadedImage,
+  payload: { dataUrl: string } | DownloadedImage,
   source: NonNullable<StoredImage['source']>,
 ): Promise<string> {
   const current = accountScope()
   const ensureCurrent = () => {
     if (!current()) throw new Error('account_changed')
   }
-  const id = 'dataUrl' in payload ? await hashDataUrl(payload.dataUrl) : await hashBytes(payload.bytes)
+  const id =
+    'dataUrl' in payload ? await hashDataUrl(payload.dataUrl) : await hashBytes(payload.bytes)
   ensureCurrent()
   const existing = await getImageRow(id)
   ensureCurrent()
@@ -591,13 +594,19 @@ async function persistImage(
   const row: ImageRow = existing ?? { id, ...payload, createdAt: Date.now(), source }
   const thumbnail = await safeCreateImageThumbnail(imageSourceOf(row))
   ensureCurrent()
-  const {width, height, thumbnailDataUrl} = thumbnail
+  const { width, height, thumbnailDataUrl } = thumbnail
   if (!existing || (width && height && (existing.width !== width || existing.height !== height))) {
     await putImage({ ...row, width, height })
   }
   if (thumbnailDataUrl) {
     ensureCurrent()
-    await putImageThumbnail({id, thumbnailDataUrl, width, height, thumbnailVersion: THUMBNAIL_VERSION})
+    await putImageThumbnail({
+      id,
+      thumbnailDataUrl,
+      width,
+      height,
+      thumbnailVersion: THUMBNAIL_VERSION,
+    })
   }
   ensureCurrent()
   return id

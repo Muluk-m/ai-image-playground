@@ -5,12 +5,13 @@ import {
   CURRENT_THUMBNAIL_VERSION,
   getImage,
   getImageRow,
-  storeDownloadedImage,
   getImageThumbnail,
   getStoredFreshImageThumbnail,
+  storeDownloadedImage,
   storeImage,
 } from './db'
-import { bytesToDataUrl, type DownloadedImage } from './imageApiShared'
+import type { DownloadedImage } from './imageApiShared'
+import { bytesToDataUrl } from './imageBytes'
 import { compressUploadFiles } from './imageFiles'
 import { removeKeyedBackgroundFromDataUrl } from './transparentImage'
 

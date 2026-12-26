@@ -26,11 +26,11 @@ export function useOriginalImage(id: string | null, attempt = 0) {
           : await loadLocalOriginal(ref)
         if (controller.signal.aborted) return
         if (typeof source === 'string') {
-          setImage({id: ref, attempt, src: source})
+          setImage({ id: ref, attempt, src: source })
           return
         }
         if (source) url = URL.createObjectURL(source)
-        setImage({ id: ref, attempt, src: url ?? '', blob:source })
+        setImage({ id: ref, attempt, src: url ?? '', blob: source })
       } catch {
         if (!controller.signal.aborted) setImage({ id: ref, attempt, src: '' })
       }

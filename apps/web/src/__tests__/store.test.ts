@@ -6,6 +6,7 @@ const failTaskPuts = vi.hoisted(() => new Set<string>())
 import type { AssetRecord, LookRecord, TemplateRecord } from '../features/library/types'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../lib/apiProfiles'
 import { bootstrapClientCapabilities } from '../lib/clientCapabilities'
+import { bytesToDataUrl } from '../lib/imageBytes'
 import { API_MAX_IMAGES } from '../lib/inputImageLimit'
 import {
   mergeHistory,
@@ -38,6 +39,11 @@ vi.mock('../lib/db', () => {
     },
     getImage: async (id: string) => images.get(id),
     getImageRow: async (id: string) => images.get(id),
+    storeDownloadedImage: async ({bytes,mime}: {bytes:Uint8Array; mime:string}) => {
+      const id = `stored-image-${++imageSeq}`
+      images.set(id, { id, dataUrl: bytesToDataUrl(bytes,mime), source: 'generated' })
+      return id
+    },
     hasImage: async (id: string) => images.has(id),
     getImageThumbnail: async (id: string) => thumbnails.get(id),
     getStoredFreshImageThumbnail: async (id: string) => thumbnails.get(id),

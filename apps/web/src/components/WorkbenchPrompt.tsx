@@ -1,11 +1,25 @@
-import { type RefObject, useImperativeHandle, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import AgentSkillBadge from '../features/agent/components/AgentSkillBadge'
 import { useAssetSlots } from '../features/agent/components/useAssetSlots'
 import { getLeadingAgentSkill } from '../features/agent/lib/agentSkillMentions'
 import { referenceImageLimit } from '../features/agent/lib/attachmentUploads'
 import { agentComposerFillPrompt, useComposerFillTarget } from '../features/agent/lib/composerFill'
 import type { useAgentSkills } from '../features/agent/lib/useAgentSkills'
-import { type AtMentionValue, buildAtMentionGroups, buildBatchAtMentionGroups, getAssetNamesByImageId } from '../features/library/lib/assetMentions'
+import {
+  type AtMentionValue,
+  buildAtMentionGroups,
+  buildBatchAtMentionGroups,
+  getAssetNamesByImageId,
+} from '../features/library/lib/assetMentions'
 import { buildTemplateMenuGroups, getSlashTemplateQuery } from '../features/library/lib/templates'
 import { useLibraryStore } from '../features/library/store'
 import { useTranslation } from '../i18n'
@@ -15,9 +29,18 @@ import { compressUploadFiles } from '../lib/imageFiles'
 import { MAX_IMAGE_BYTES } from '../lib/inputImageLimit'
 import { syncMentionTagSelection } from '../lib/promptEditorDom'
 import { computePromptHeight } from '../lib/promptHeight'
-import { createMentionLabels, getAtImageQuery, getSelectedImageMentionLabel, type MentionLabelResolver } from '../lib/promptImageMentions'
+import {
+  createMentionLabels,
+  getAtImageQuery,
+  getSelectedImageMentionLabel,
+  type MentionLabelResolver,
+} from '../lib/promptImageMentions'
 import { getPromptSlotNames } from '../lib/promptSlots'
-import { type ReferenceAdmission, type ReferenceDraft, referenceRefusalMessage } from '../lib/referenceDraft'
+import {
+  type ReferenceAdmission,
+  type ReferenceDraft,
+  referenceRefusalMessage,
+} from '../lib/referenceDraft'
 import { storeImageFromFile, useStore } from '../store'
 import type { InputImage } from '../types'
 import type { creationModeOf } from './creation/composerMode'
@@ -43,11 +66,31 @@ interface WorkbenchPromptProps {
   toCanvas: boolean
   submitReady: boolean
   submit: () => void
-  handlePromoteLoopToShared: (index: number, insert: boolean, range?: {start:number;end:number}) => void
+  handlePromoteLoopToShared: (
+    index: number,
+    insert: boolean,
+    range?: { start: number; end: number },
+  ) => void
 }
 
 // 草稿同步写入 store，光标、候选菜单和文本布局只更新编辑器。
-export function WorkbenchPrompt({editorRef,imagesRef,attachmentRevision,creationMode,skills,mentionLabels,admission,batchMergeLimit,maskPreviewUrl,referencesExpanded,isBatchMode,toCanvas,submitReady,submit,handlePromoteLoopToShared}:WorkbenchPromptProps) {
+export function WorkbenchPrompt({
+  editorRef,
+  imagesRef,
+  attachmentRevision,
+  creationMode,
+  skills,
+  mentionLabels,
+  admission,
+  batchMergeLimit,
+  maskPreviewUrl,
+  referencesExpanded,
+  isBatchMode,
+  toCanvas,
+  submitReady,
+  submit,
+  handlePromoteLoopToShared,
+}: WorkbenchPromptProps) {
   const { t } = useTranslation('composer')
   const prompt = useStore((s) => s.prompt)
   const setPrompt = useStore((s) => s.setPrompt)
@@ -408,13 +451,9 @@ export function WorkbenchPrompt({editorRef,imagesRef,attachmentRevision,creation
       <PromptEditor
         editor={promptEditor}
         placeholder={
-          isBatchMode
-            ? t('studio.placeholders.batch')
-            : t(`studio.placeholders.${creationMode}`)
+          isBatchMode ? t('studio.placeholders.batch') : t(`studio.placeholders.${creationMode}`)
         }
-        className={
-          prompt.length > 0 ? 'creation-prompt creation-prompt-filled' : 'creation-prompt'
-        }
+        className={prompt.length > 0 ? 'creation-prompt creation-prompt-filled' : 'creation-prompt'}
         style={{ maxHeight: 'none' }}
         role="textbox"
         aria-label={t('studio.prompt')}

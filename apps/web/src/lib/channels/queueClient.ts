@@ -30,7 +30,6 @@ import { mediaFetchStarted } from '../generationAnalytics'
 import { gifFrameSize } from '../image26Format'
 import {
   assertImageInputPayloadSize,
-  bytesToDataUrl,
   type CallApiOptions,
   type CallApiResult,
   type DirectSubmitUploadMetrics,
@@ -38,6 +37,7 @@ import {
   getApiErrorMessage,
   getDataUrlEncodedByteSize,
 } from '../imageApiShared'
+import { bytesToDataUrl } from '../imageBytes'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
@@ -300,7 +300,7 @@ async function fetchCompletedImages(
     return {
       downloadedImages,
       get images() {
-        return dataUrls ??= downloadedImages.map(({bytes,mime}) => bytesToDataUrl(bytes,mime))
+        return (dataUrls ??= downloadedImages.map(({ bytes, mime }) => bytesToDataUrl(bytes, mime)))
       },
       ...(meta.degrade_notice ? { degradeNotice: meta.degrade_notice } : {}),
       revisedPrompts,
@@ -1108,7 +1108,9 @@ async function readBodyWithProgress(
  * 重试，最多 IMAGE_FETCH_ATTEMPTS 次；服务端明确回错（4xx/5xx）不重试，直接报错。
  * `signal` 是调用方的整体上限，中止后立即停止。
  */
-export async function fetchImageDataUrl(...args: Parameters<typeof fetchImageBytes>): Promise<string> {
+export async function fetchImageDataUrl(
+  ...args: Parameters<typeof fetchImageBytes>
+): Promise<string> {
   const { bytes, mime } = await fetchImageBytes(...args)
   return bytesToDataUrl(bytes, mime)
 }

@@ -32,6 +32,7 @@ const storage = vi.hoisted(() => ({
 }))
 vi.mock('../../../../lib/db', async (original) => ({
   ...(await original<typeof import('../../../../lib/db')>()),
+  hasImage: async (id: string) => storage.images.has(id),
   getImage: async (id: string) => {
     await storage.read?.()
     return storage.images.get(id)

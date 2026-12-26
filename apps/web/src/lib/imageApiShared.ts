@@ -6,6 +6,7 @@ import type {
 import { isContentPolicyRejection, type TaskProgressPhase } from '@image-playground/shared'
 import { i18next, UserFacingError } from '../i18n'
 import type { AppSettings, TaskParams } from '../types'
+import { bytesToDataUrl } from './imageBytes'
 import { taskFailure } from './taskError'
 
 export const MIME_MAP: Record<string, string> = {
@@ -125,25 +126,6 @@ export function assertImageInputPayloadSize(bytes: number) {
 
 export function assertMaskEditFileSize(label: string, bytes: number) {
   assertMaxBytes(label, bytes, MAX_MASK_EDIT_FILE_BYTES)
-}
-
-/**
- * Uint8Array / ArrayBuffer → data URL。chunked btoa 避免 `String.fromCharCode(...bytes)`
- * 在大图（几 MB+）触发 stack overflow（参数展开数量上限）。
- *
- * 不用 FileReader：vitest 默认 node 环境缺；浏览器侧表现一致。
- */
-export function bytesToDataUrl(bytes: Uint8Array | ArrayBuffer, mime: string): string {
-  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  if ('toBase64' in u8 && typeof u8.toBase64 === 'function') {
-    return `data:${mime};base64,${u8.toBase64()}`
-  }
-  const CHUNK = 0x8000
-  let binary = ''
-  for (let i = 0; i < u8.length; i += CHUNK) {
-    binary += String.fromCharCode(...u8.subarray(i, i + CHUNK))
-  }
-  return `data:${mime};base64,${btoa(binary)}`
 }
 
 async function blobToDataUrl(blob: Blob, fallbackMime: string): Promise<string> {

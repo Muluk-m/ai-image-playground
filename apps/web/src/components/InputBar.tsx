@@ -1,10 +1,42 @@
-import { AGENT_USER_MESSAGE_MAX_CHARS, gifSpriteExceedsLimit, isBlankPrompt, isGptImage26Model, parseImageSize, SYNC_PROMPT_MAX_LENGTH, videoPromptRejection, videoRateMultiplier, videoRequestRejection } from '@image-playground/shared'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  AGENT_USER_MESSAGE_MAX_CHARS,
+  gifSpriteExceedsLimit,
+  isBlankPrompt,
+  isGptImage26Model,
+  parseImageSize,
+  SYNC_PROMPT_MAX_LENGTH,
+  videoPromptRejection,
+  videoRateMultiplier,
+  videoRequestRejection,
+} from '@image-playground/shared'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { createPortal } from 'react-dom'
 import AgentParamsChip from '../features/agent/components/AgentParamsChip'
 import { getLeadingAgentSkill } from '../features/agent/lib/agentSkillMentions'
-import { attachmentUploadErrorMessage, canRetryAttachmentUpload, formatImageLimit } from '../features/agent/lib/attachmentUploadErrors'
-import { attachmentUploadError, attachmentUploadProgress, attachmentUploadRevision, attachmentUploadState, primeAttachmentUploads, referenceImageLimit, referenceSourceTooLarge, retryAttachmentUploads, subscribeAttachmentUploads } from '../features/agent/lib/attachmentUploads'
+import {
+  attachmentUploadErrorMessage,
+  canRetryAttachmentUpload,
+  formatImageLimit,
+} from '../features/agent/lib/attachmentUploadErrors'
+import {
+  attachmentUploadError,
+  attachmentUploadProgress,
+  attachmentUploadRevision,
+  attachmentUploadState,
+  primeAttachmentUploads,
+  referenceImageLimit,
+  referenceSourceTooLarge,
+  retryAttachmentUploads,
+  subscribeAttachmentUploads,
+} from '../features/agent/lib/attachmentUploads'
 import { startCanvasFromComposer } from '../features/agent/lib/heroHandoff'
 import type { AgentDraft } from '../features/agent/lib/references'
 import { useAgentSkills } from '../features/agent/lib/useAgentSkills'
@@ -13,7 +45,12 @@ import CanvasVideoParams from '../features/canvas/components/CanvasVideoParams'
 import NodeAssetPicker from '../features/canvas/components/NodeAssetPicker'
 import { useActiveLook } from '../features/library/lib/activeLook'
 import { getAssetNamesByImageId } from '../features/library/lib/assetMentions'
-import { cancelLookSubmission, checkLookSubmission, submitWithLook, useLookSubmission } from '../features/library/lib/lookSubmit'
+import {
+  cancelLookSubmission,
+  checkLookSubmission,
+  submitWithLook,
+  useLookSubmission,
+} from '../features/library/lib/lookSubmit'
 import { useLibraryStore } from '../features/library/store'
 import { videoRejectionText } from '../features/video/lib/labels'
 import { useVideoStore } from '../features/video/store'
@@ -21,7 +58,16 @@ import { useImageInputScope } from '../hooks/useImageInputScope'
 import { usePasteImageFiles } from '../hooks/usePasteImageFiles'
 import { describeError, useTranslation } from '../i18n'
 import { clientProfileToApiProfile, getActiveApiProfile } from '../lib/apiProfiles'
-import { BATCH_GENERATE_MAX, batchCredits, batchSharedAdmission, batchSharedMax, createBatchMentionLabels, oversizedReferenceIndexes, oversizedReferenceMessage, quickGenerateAdmission } from '../lib/batchGenerate'
+import {
+  BATCH_GENERATE_MAX,
+  batchCredits,
+  batchSharedAdmission,
+  batchSharedMax,
+  createBatchMentionLabels,
+  oversizedReferenceIndexes,
+  oversizedReferenceMessage,
+  quickGenerateAdmission,
+} from '../lib/batchGenerate'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
 import { getStoredChannels, subscribeChannels } from '../lib/channels/channelStore'
 import { getPublicChannels } from '../lib/channels/publicChannels'
@@ -32,15 +78,35 @@ import { getSafeBoundingClientRect } from '../lib/domRect'
 import { useGptPremiumLocked } from '../lib/gptPremium'
 import { image26DegradeNoticeKey, quotedGptMultiplier, quotedImage26Degrade } from '../lib/gptQuote'
 import { directAvailableForModel } from '../lib/imageCharge'
-import { compressUploadFiles, filesFromFolderInput, imageNeedsUploadCompression } from '../lib/imageFiles'
+import {
+  compressUploadFiles,
+  filesFromFolderInput,
+  imageNeedsUploadCompression,
+} from '../lib/imageFiles'
 import { MAX_IMAGE_BYTES, MAX_IMAGE_MB } from '../lib/inputImageLimit'
 import { createLongPress } from '../lib/longPress'
-import { getChangedParams, getParamCapabilities, normalizeParamsForSettings } from '../lib/paramCompatibility'
+import {
+  getChangedParams,
+  getParamCapabilities,
+  normalizeParamsForSettings,
+} from '../lib/paramCompatibility'
 import { trackEvent } from '../lib/posthog'
 import { usePrivateSubmissionGuard } from '../lib/privateOverlay'
-import { createMentionLabels, getSelectedImageMentionLabel, getVisiblePrompt, type MentionLabelResolver, replaceImageMentionsForApi } from '../lib/promptImageMentions'
+import {
+  createMentionLabels,
+  getSelectedImageMentionLabel,
+  getVisiblePrompt,
+  type MentionLabelResolver,
+  replaceImageMentionsForApi,
+} from '../lib/promptImageMentions'
 import { getSubmissionImageCount } from '../lib/promptSlots'
-import { CANVAS_HANDOFF_ADMISSION, referenceAdmission, referenceRefusal, referenceRefusalMessage, referenceTally } from '../lib/referenceDraft'
+import {
+  CANVAS_HANDOFF_ADMISSION,
+  referenceAdmission,
+  referenceRefusal,
+  referenceRefusalMessage,
+  referenceTally,
+} from '../lib/referenceDraft'
 import { videoRequestFromMeta } from '../lib/taskVideo'
 import { useUnusableReferences } from '../lib/unusableReferences'
 import { cn } from '../lib/utils'
@@ -49,7 +115,12 @@ import type { InputImage } from '../types'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
 import { BatchDualZone } from './creation/BatchDualZone'
 import { BatchExamplesPopover } from './creation/BatchExamplesPopover'
-import { CreationBody, CreationFrame, CreationSend, CreationToolbar } from './creation/CreationFrame'
+import {
+  CreationBody,
+  CreationFrame,
+  CreationSend,
+  CreationToolbar,
+} from './creation/CreationFrame'
 import { CreationReferenceStack } from './creation/CreationReferenceStack'
 import { agentModeOf, creationModeOf } from './creation/composerMode'
 import HomeTargetPicker from './creation/HomeTargetPicker'
@@ -64,7 +135,10 @@ import { Button } from './ui/button'
 import { Icon } from './ui/icon'
 import { WorkbenchPrompt } from './WorkbenchPrompt'
 
-function DraftSceneHint(props: { imageCount: number; creationMode: ReturnType<typeof creationModeOf> }) {
+function DraftSceneHint(props: {
+  imageCount: number
+  creationMode: ReturnType<typeof creationModeOf>
+}) {
   const prompt = useStore((s) => s.prompt)
   return <MultiSceneHint {...props} prompt={prompt} />
 }
@@ -531,7 +605,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   }, [apiReady])
   // 技能只有画布里的智能体认得。生成档开头挂着 `/技能` 时不提交：否则这行命令会被当成提示词直接拿去出图。
   const skills = useAgentSkills(agentModeOf(creationMode))
-  const skillNeedsCanvas = useStore((s) => !toCanvas && Boolean(getLeadingAgentSkill(s.prompt, skills)))
+  const skillNeedsCanvas = useStore(
+    (s) => !toCanvas && Boolean(getLeadingAgentSkill(s.prompt, skills)),
+  )
   // 模板准备中按钮变成停止：只有点按钮才取消，回车不取消、也不发新的一条。
   const submitReady =
     !lookSubmitting &&
@@ -711,7 +787,12 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   const replaceRangeWithImageMention = useCallback(
     (start: number, end: number, imageIndex: number, nextLabelFor?: MentionLabelResolver) => {
-      editorRef.current?.replaceRange(start, end, getSelectedImageMentionLabel(imageIndex), nextLabelFor)
+      editorRef.current?.replaceRange(
+        start,
+        end,
+        getSelectedImageMentionLabel(imageIndex),
+        nextLabelFor,
+      )
     },
     [],
   )

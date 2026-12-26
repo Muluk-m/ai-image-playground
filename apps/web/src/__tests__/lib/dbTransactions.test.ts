@@ -1,19 +1,37 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
+import { webcrypto } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { setClientStorageScope } from '../../lib/authScope'
-import { webcrypto } from 'node:crypto'
-import { dbTransaction, getAllImages, getCachedMedia, STORE_MEDIA, storeImage, getImageRow, putImage } from '../../lib/db'
-import { clearImageCaches, ensureImageCached, getCachedImage, storeGeneratedImages } from '../../lib/imageCache'
+import {
+  dbTransaction,
+  getAllImages,
+  getCachedMedia,
+  getImageRow,
+  putImage,
+  STORE_MEDIA,
+  storeImage,
+} from '../../lib/db'
+import {
+  clearImageCaches,
+  ensureImageCached,
+  getCachedImage,
+  storeGeneratedImages,
+} from '../../lib/imageCache'
 import { loadLocalOriginal } from '../../lib/imageSource'
 
 it('persists only the downloaded range and reads both legacy and binary originals', async () => {
   setClientStorageScope('binary-output-roundtrip')
   vi.stubGlobal('crypto', webcrypto)
+  // jsdom 不解码图片，显式模拟无效图片的解码失败，原始字节仍须可读。
+  vi.stubGlobal('Image', class {
+    onerror?: () => void
+    set src(_url:string) { this.onerror?.() }
+  })
   try {
     const bytes = Uint8Array.of(255, 1, 2, 3, 254).subarray(1, 4)
     const image = { bytes, mime: 'image/png' }
-    const {outputIds} = await storeGeneratedImages([image, image])
+    const { outputIds } = await storeGeneratedImages([image, image])
     const id = outputIds[0]!
     expect(outputIds[1]).toBe(id)
     const row = await getImageRow(id)
@@ -23,10 +41,12 @@ it('persists only the downloaded range and reads both legacy and binary original
     expect(await loadLocalOriginal(id)).toMatchObject({ type: 'image/png', size: 3 })
     await putImage({ id: 'old', dataUrl: 'data:image/webp;base64,BA==' })
     expect(await loadLocalOriginal('old')).toBe('data:image/webp;base64,BA==')
-    expect(await getAllImages()).toEqual(expect.arrayContaining([
-      expect.objectContaining({id, dataUrl:'data:image/png;base64,AQID'}),
-      expect.objectContaining({id:'old',dataUrl:'data:image/webp;base64,BA=='}),
-    ]))
+    expect(await getAllImages()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, dataUrl: 'data:image/png;base64,AQID' }),
+        expect.objectContaining({ id: 'old', dataUrl: 'data:image/webp;base64,BA==' }),
+      ]),
+    )
     expect(await ensureImageCached(id)).toBe('data:image/png;base64,AQID')
   } finally {
     clearImageCaches()
