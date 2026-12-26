@@ -7,6 +7,7 @@ import {
   isFeedbackAttachmentMimeType,
 } from '@image-playground/shared'
 import {
+  Suspense,
   type ChangeEvent,
   type ClipboardEvent,
   type KeyboardEvent,
@@ -15,13 +16,13 @@ import {
   useState,
 } from 'react'
 import { useAuth } from '../../auth/AuthContext'
-import { ImagePreview } from '../../components/Lightbox'
 import Dialog from '../../components/patterns/Dialog'
 import EmptyState from '../../components/patterns/EmptyState'
 import { Button } from '../../components/ui/button'
 import { Icon } from '../../components/ui/icon'
 import { Textarea } from '../../components/ui/textarea'
 import { useTranslation } from '../../i18n'
+import { lazyWithReload } from '../../lib/chunkLoad'
 import { cn } from '../../lib/utils'
 import {
   FeedbackClientError,
@@ -30,6 +31,10 @@ import {
   markFeedbackRead,
   sendFeedbackMessage,
 } from './client'
+
+const ImagePreview = lazyWithReload(async () => ({
+  default: (await import('../../components/Lightbox')).ImagePreview,
+}))
 
 function formatMessageTime(timestamp: number, locale: string): string {
   try {
@@ -166,7 +171,11 @@ function AttachmentPreview({
           {t('header.feedback.attachmentLoadFailed')}
         </p>
       )}
-      {src && <ImagePreview src={src} tier="artifact" onClose={() => setSrc(null)} />}
+      {src && (
+        <Suspense fallback={null}>
+          <ImagePreview src={src} tier="artifact" onClose={() => setSrc(null)} />
+        </Suspense>
+      )}
     </div>
   )
 }
