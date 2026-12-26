@@ -15,7 +15,6 @@ import {
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  AttachmentLoading,
   AttachmentTile,
 } from '../../../components/assistant-ui/elements/attachment'
 import { Composer, ComposerAttachments } from '../../../components/assistant-ui/elements/composer'
@@ -30,7 +29,6 @@ import { CreationReferencePreview } from '../../../components/creation/CreationR
 import { CreationReferenceStack } from '../../../components/creation/CreationReferenceStack'
 import { agentModeOf, creationModeOf } from '../../../components/creation/composerMode'
 import { useReferenceDisplay } from '../../../components/creation/referenceDisplay'
-import MediaImage from '../../../components/MediaImage'
 import PromptEditor, { usePromptEditor } from '../../../components/PromptEditor'
 import ContextMenu, { ContextMenuItem } from '../../../components/patterns/ContextMenu'
 import SuggestionMenu, {
@@ -65,7 +63,6 @@ import { isVideoModeAvailable } from '../../../lib/channels/videoChannels'
 import { getAttachmentLimits } from '../../../lib/clientCapabilities'
 import {
   blobDataUrl,
-  invalidateMediaPreview,
   mediaIdentity,
   resolveMediaSource,
 } from '../../../lib/cloudMedia'
@@ -79,13 +76,10 @@ import {
 } from '../../../lib/imageFiles'
 import { API_MAX_IMAGES, MAX_IMAGE_MB } from '../../../lib/inputImageLimit'
 import {
-  localAttachmentFailure,
   localAttachmentIdentity,
-  readAttachmentUpload,
   readLocalAttachment,
 } from '../../../lib/localAttachmentSources'
 import { getAtImageQuery } from '../../../lib/promptImageMentions'
-import { bffBaseUrl } from '../../../lib/runtimeConfig'
 import { useStore } from '../../../store'
 import CanvasVideoParams from '../../canvas/components/CanvasVideoParams'
 import { peekCanvasWorkspace } from '../../canvas/lib/activeProject'
@@ -185,134 +179,12 @@ import { useAttachmentStackProgress } from '../lib/useAttachmentStackProgress'
 import { useAgentStore } from '../store'
 import AgentConfirmationGate, { scrollToAgentMessage } from './AgentConfirmationGate'
 import AgentParamsChip, { AgentExecutionSettings } from './AgentParamsChip'
+import ComposerAttachmentThumb from './ComposerAttachmentThumb'
 import AgentSkillBadge from './AgentSkillBadge'
 import { useAssetSlots } from './useAssetSlots'
 
 const STRIP_THUMB = 'h-8 w-8 shrink-0 overflow-hidden rounded-md object-cover'
 
-/**
- * 缩略图显示与上传分开：已有位图一加载就显示，发送仍等上传确认。
- */
-function ComposerAttachmentThumb({
-  src,
-  className,
-  frameClassName = '',
-  alt = '',
-  uploading = false,
-  progress,
-  failed = false,
-  retryPreview = false,
-}: {
-  src: string
-  className: string
-  frameClassName?: string
-  alt?: string
-  uploading?: boolean
-  /** 直传百分比；有就在转圈下面显示数字，代替「上传中」。 */
-  progress?: number
-  failed?: boolean
-  retryPreview?: boolean
-}) {
-  const { t } = useTranslation('agent')
-  const [revision, setRevision] = useState(0)
-  const [retrying, setRetrying] = useState(false)
-  const latestSource = useRef(src)
-  latestSource.current = src
-  const deferred = Boolean(
-    mediaIdentity(src) || localAttachmentIdentity(src) || localAttachmentFailure(src),
-  )
-  const [settled, setSettled] = useState<{ src: string; ok: boolean }>()
-  const here = settled?.src === src ? settled : undefined
-  const pending = retrying || ((deferred || revision > 0) && !failed && here === undefined)
-  const hide = pending || failed || here?.ok === false
-  const previewFailed = !retrying && !uploading && !failed && here?.ok === false
-  const onResolveError = useCallback(() => setSettled({ src, ok: false }), [src])
-  const reloadPreview = async () => {
-    const accountCurrent = accountScope()
-    const backend = bffBaseUrl()
-    const current = () =>
-      accountCurrent() && backend === bffBaseUrl() && latestSource.current === src
-    setRetrying(true)
-    try {
-      const upload = localAttachmentIdentity(src) ? await readAttachmentUpload(src, backend) : null
-      if (!current()) return
-      await invalidateMediaPreview(
-        upload?.state === 'ready' ? `aip-media:${upload.result.id}` : src,
-      )
-      if (!current()) return
-      setSettled(undefined)
-      setRevision((one) => one + 1)
-    } catch {
-      // Keep the explicit failed preview and its retry action if cache invalidation failed.
-    } finally {
-      setRetrying(false)
-    }
-  }
-  return (
-    <span className={`relative inline-flex shrink-0 ${frameClassName}`}>
-      <MediaImage
-        key={revision}
-        src={src}
-        alt={alt}
-        draggable={false}
-        onLoad={(event) => {
-          if (!event.currentTarget.getAttribute('src')) return
-          setSettled({ src, ok: true })
-        }}
-        onError={(event) => {
-          if (!event.currentTarget.getAttribute('src')) return
-          setSettled({ src, ok: false })
-        }}
-        onResolveError={onResolveError}
-        className={[className, hide ? 'opacity-0' : ''].filter(Boolean).join(' ')}
-      />
-      {(pending || uploading) && (
-        <AttachmentLoading
-          uploading={uploading}
-          label={
-            uploading
-              ? progress === undefined
-                ? t('composer.upload.uploading')
-                : `${progress}%`
-              : undefined
-          }
-        />
-      )}
-      {previewFailed &&
-        (retryPreview ? (
-          <>
-            <span
-              role="img"
-              aria-label={t('tool.previewUnavailable')}
-              className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 rounded-md bg-background/90 pb-8 text-destructive"
-            >
-              <Icon name="error" />
-              <span className="text-label-sm">{t('tool.previewUnavailable')}</span>
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={`${t('tool.previewUnavailable')}：${t('tool.retryPreview')} ${alt}`}
-              className="absolute bottom-0 right-0 z-10 h-11 w-11 text-destructive"
-              onClick={() => void reloadPreview()}
-            >
-              <Icon name="refresh" />
-            </Button>
-          </>
-        ) : (
-          <span
-            role="img"
-            aria-label={t('tool.previewUnavailable')}
-            title={t('tool.previewUnavailable')}
-            className="pointer-events-none absolute inset-0 grid place-items-center text-destructive"
-          >
-            <Icon name="error" />
-          </span>
-        ))}
-    </span>
-  )
-}
 
 /** 附件菜单贴在回形针上方：两条目加内边距的实测高度，越界的那点由 ContextMenu 夹回视口。 */
 const ATTACH_MENU_HEIGHT = 96

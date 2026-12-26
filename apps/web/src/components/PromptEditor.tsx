@@ -362,6 +362,21 @@ export function usePromptEditor(options: PromptEditorOptions): PromptEditorApi {
     syncMentionTagSelection(el)
   }, [value, labels, slotValues, command, commandLabel, revision])
 
+  const trackCaret = useCallback((el: HTMLElement, text: string, range: Range | null) => {
+    const { start } = getContentEditableSelection(el)
+    // Only suggestions use pixel coordinates. Keep programmatic selection synchronous.
+    const { labels, parseCommand } = optionsRef.current
+    const visible = getVisiblePrompt(text, labels)
+    const active = getAtImageQuery(visible, start) || parseCommand?.(visible, start)
+    const left = active ? caretOffsetLeft(el, range) : null
+    setCaret((current) =>
+      current.start === start && (left == null || current.left === left)
+        ? current
+        : { start, left: left ?? current.left },
+    )
+    return start
+  }, [])
+
   // contentEditable 的 onSelect 不可靠，光标位置只能靠 selectionchange 跟。
   useEffect(() => {
     const onSelectionChange = () => {
@@ -377,17 +392,11 @@ export function usePromptEditor(options: PromptEditorOptions): PromptEditorApi {
       }
       syncMentionTagSelection(el)
       if (!inside) return
-      const { start } = getContentEditableSelection(el)
-      const left = caretOffsetLeft(el, range)
-      setCaret((current) =>
-        current.start === start && (left == null || current.left === left)
-          ? current
-          : { start, left: left ?? current.left },
-      )
+      trackCaret(el, optionsRef.current.value, range)
     }
     document.addEventListener('selectionchange', onSelectionChange)
     return () => document.removeEventListener('selectionchange', onSelectionChange)
-  }, [])
+  }, [trackCaret])
 
   const replaceRange = useCallback(
     (start: number, end: number, text: string, nextLabels?: MentionLabelResolver) => {
@@ -438,21 +447,15 @@ export function usePromptEditor(options: PromptEditorOptions): PromptEditorApi {
 
   const blur = useCallback(() => ref.current?.blur(), [])
 
-  const trackCaret = (el: HTMLElement) => {
-    const { start } = getContentEditableSelection(el)
-    const left = caretOffsetLeft(el, currentRange())
-    setCaret((current) => ({ start, left: left ?? current.left }))
-    return start
-  }
 
   const onInput = (event: React.FormEvent<HTMLDivElement>) => {
     const el = event.currentTarget
     // 删掉最后一个字符后浏览器常留 <br> 或空 span，:empty 不再匹配 → placeholder 消失。
     // 只有引用的提示词没有 DOM 文本却仍有存储形态，所以按可见文本判空，不按 textContent。
-    if (!getContentEditablePlainText(el) && el.innerHTML) el.innerHTML = ''
-    const start = trackCaret(el)
-    syncMentionTagSelection(el)
     const text = getContentEditablePlainText(el)
+    if (!text && el.innerHTML) el.innerHTML = ''
+    const start = trackCaret(el, text, currentRange())
+    syncMentionTagSelection(el)
     // 手打出一个完整槽位时 DOM 必须重画一次，否则它永远不会变成胶囊；删掉一个素材位时也要重画，
     // 后面那几个位排第几变了，胶囊的填位回调按新的位次重挂。
     const structural =
@@ -485,7 +488,7 @@ export function usePromptEditor(options: PromptEditorOptions): PromptEditorApi {
   const onSelect = () => {
     const el = ref.current
     if (!el) return
-    trackCaret(el)
+    trackCaret(el, optionsRef.current.value, currentRange())
     syncMentionTagSelection(el)
     optionsRef.current.onEdit?.()
   }
