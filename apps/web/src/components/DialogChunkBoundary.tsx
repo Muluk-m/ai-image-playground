@@ -1,6 +1,6 @@
 import { type ReactNode, Suspense } from 'react'
 import { useTranslation } from '../i18n'
-import { isChunkFailure } from '../lib/chunkLoad'
+import { isChunkFailure, reloadForChunkFailure } from '../lib/chunkLoad'
 import { useStore } from '../store'
 import RouteChunkBoundary from './RouteChunkBoundary'
 
@@ -20,7 +20,14 @@ export default function DialogChunkBoundary({
       isChunkError={isChunkFailure}
       onChunkError={() => {
         close()
-        useStore.getState().showToast(t('route.loadFailed'), 'error')
+        // React.lazy caches a rejected import. Reopening alone cannot recover it.
+        useStore.getState().setConfirmDialog({
+          title: t('route.loadFailed'),
+          message: t('route.loadFailedDescription'),
+          confirmText: t('route.retry'),
+          showCancel: true,
+          action: reloadForChunkFailure,
+        })
       }}
     >
       <Suspense fallback={null}>{children}</Suspense>
