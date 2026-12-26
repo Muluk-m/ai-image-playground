@@ -1,6 +1,7 @@
 import { Elysia } from 'elysia'
 import * as Y from 'yjs'
 import { agentSkills, ensureAgentSkills } from '../lib/agent/skills'
+import { captureServerEvent } from '../lib/analytics'
 import { appVersion } from '../lib/app-version'
 import type { CliScope } from '../lib/cli/auth'
 import { cliBoundary } from '../lib/cli/boundary'
@@ -63,6 +64,12 @@ export const mcpRoutes = new Elysia().use(cliBoundary()).post(
     try {
       const response = await handleMcpJsonRpc(body, {
         serverVersion: appVersion(),
+        onToolCall: (tool, succeeded, duration_ms) =>
+          captureServerEvent({
+            event: 'mcp_tool_invoked',
+            distinctId: cli.user.id,
+            properties: { tool, succeeded, duration_ms },
+          }),
         userId: cli.user.id,
         scopes: new Set(cli.scopes as readonly CliScope[]),
         listModels: async () => ({

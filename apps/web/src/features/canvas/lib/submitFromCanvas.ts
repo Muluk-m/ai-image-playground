@@ -4,6 +4,7 @@ import { activityFromCanvas, applyGenerationActivity } from '../../../lib/genera
 import { redeliverGeneration, startGeneration } from '../../../lib/generationJob'
 import { confirmNewGeneration } from '../../../lib/generationRetryConfirmation'
 import { API_MAX_IMAGES } from '../../../lib/inputImageLimit'
+import { trackEvent } from '../../../lib/posthog'
 import { storedImageDeliveryStatus } from '../../../lib/taskError'
 import { useStore } from '../../../store'
 import type { TaskParams } from '../../../types'
@@ -139,7 +140,7 @@ function launch(editor: CanvasEditor, batches: CanvasBatch[], params: TaskParams
  * 二次加工与重试共用此入口，保证占位 / 并发 / 恢复语义一致。返回是否受理。
  */
 export function launchCanvasTask(editor: CanvasEditor, spec: CanvasTaskSpec): boolean {
-  return launch(
+  const started = launch(
     editor,
     [
       {
@@ -154,6 +155,12 @@ export function launchCanvasTask(editor: CanvasEditor, spec: CanvasTaskSpec): bo
     ],
     spec.params,
   )
+  if (started && spec.editKind)
+    trackEvent({
+      event: 'image_edit_action_used',
+      properties: { surface: 'canvas', action: spec.editKind },
+    })
+  return started
 }
 
 /**

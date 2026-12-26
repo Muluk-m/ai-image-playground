@@ -129,6 +129,17 @@ describe('posthog integration', () => {
         }),
       }),
     )
+    const rewrite = mockPostHog.init.mock.calls[0]![1].rewriteRequestPath
+    const batch = rewrite(new URL('https://us.i.posthog.com/i/v0/e/?compression=gzip-js'))
+    expect(batch.pathname).toBe('/api/telemetry/i/v0/e/')
+    expect(batch.search).toBe('?compression=gzip-js')
+    for (const endpoint of [
+      'https://us-assets.i.posthog.com/static/recorder.js',
+      'https://us.i.posthog.com/flags/',
+      'https://other.example/e/',
+    ]) {
+      expect(rewrite(new URL(endpoint)).href).toBe(endpoint)
+    }
     const { maskAttributeFn } = mockPostHog.init.mock.calls[0]![1].session_recording
     expect(maskAttributeFn('aria-label', '一只猫')).toBe('***')
     expect(maskAttributeFn('style', 'color: red; background: url("blob:x")')).toBe(

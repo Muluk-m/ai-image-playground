@@ -15,8 +15,10 @@ import {
 } from '../../../web/src/lib/authClient'
 import {
   bootstrapClientCapabilities,
+  getClientPostHogConfig,
   isClientCapabilityEnabled,
 } from '../../../web/src/lib/clientCapabilities'
+import { initPostHog } from '../../../web/src/lib/posthog'
 import { loadRuntimeConfig } from '../../../web/src/lib/runtimeConfig'
 import { initTheme } from '../../../web/src/theme'
 import { copy, type Locale } from '../catalog'
@@ -53,6 +55,7 @@ export default function SiteAuth({
       if (!runtime.bff.enabled) throw new Error('BFF unavailable')
       await bootstrapClientCapabilities(true, runtime.bff.baseUrl, true)
       if (!active) return
+      initPostHog(getClientPostHogConfig())
       if (!isClientCapabilityEnabled('accounts:login')) {
         if (page === 'home' || page === 'login' || open) location.replace('/image')
         return

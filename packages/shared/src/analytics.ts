@@ -21,6 +21,8 @@ const request = { generation_id: 'string', client_request_id: 'string', surface:
 const work = { task_id: 'string', media_type: 'string' } as const
 export const ANALYTICS_EVENTS = {
   server: {
+    cli_device_connected: { grant: 'string' },
+    mcp_tool_invoked: { tool: 'string', succeeded: 'boolean', duration_ms: 'number' },
     user_signed_up: { method: 'string', oauth_provider: 'string', has_referral: 'boolean' },
     user_logged_in: { method: 'string', oauth_provider: 'string' },
     generation_submitted: {
@@ -64,6 +66,8 @@ export const ANALYTICS_EVENTS = {
     order_paid: { ...order, subscription_action: 'string' },
   },
   web: {
+    website_cta_clicked: { page: 'string', locale: 'string', placement: 'string' },
+    image_edit_action_used: { action: 'string', surface: 'string' },
     pricing_viewed: { surface: 'string' },
     login_prompt_shown: { reason: 'string' },
     workspace_ready: {
