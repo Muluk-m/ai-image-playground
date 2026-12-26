@@ -173,3 +173,25 @@ it('distinguishes exhausted downloads from submission failures and drops work af
   mediaFetchStarted('history')?.(1)
   expect(trackEvent).not.toHaveBeenCalled()
 })
+
+it('records direct upload duration and cache hits on generation_accepted', () => {
+  let now = 100
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const intent = generationIntent('workbench', 'model', 1, 1, 1, false)
+  const finish = generationRequest(intent, 'req-warm')
+  now = 142
+  finish?.('task-warm', { uploadMs: 2, cacheHits: 1, promoted: 1 })
+  expect(trackEvent).toHaveBeenCalledWith({
+    event: 'generation_accepted',
+    properties: {
+      task_id: 'task-warm',
+      client_request_id: 'req-warm',
+      generation_id: intent?.generation_id,
+      surface: 'workbench',
+      submit_ms: 42,
+      upload_ms: 2,
+      upload_cache_hits: 1,
+      upload_promoted: 1,
+    },
+  })
+})

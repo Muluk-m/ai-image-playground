@@ -17,6 +17,12 @@ export const MIME_MAP: Record<string, string> = {
 export const MAX_MASK_EDIT_FILE_BYTES = 50 * 1024 * 1024
 export const MAX_IMAGE_INPUT_PAYLOAD_BYTES = 512 * 1024 * 1024
 
+export interface DirectSubmitUploadMetrics {
+  readonly uploadMs: number
+  readonly cacheHits: number
+  readonly promoted: number
+}
+
 export interface CallApiOptions {
   stageAuthorization?: StageAuthorizationSubmission
   outputRetention?: 'candidate'
@@ -28,6 +34,8 @@ export interface CallApiOptions {
   maskDataUrl?: string
   /** BFF queue 模式 submit 成功后立刻回调，把 request_id 持久化以便刷新后恢复 */
   onQueueSubmitted?: (requestId: string) => void
+  /** 提交前参考图直传准备耗时与缓存命中计数，用于观测预热收益。 */
+  onUploadMetrics?: (metrics: DirectSubmitUploadMetrics) => void
   /** Durable queue phase reported by the BFF. */
   onQueueStatus?: (phase: TaskProgressPhase) => void
   /**

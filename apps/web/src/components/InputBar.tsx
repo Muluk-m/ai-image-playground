@@ -1440,9 +1440,39 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     prevHeightRef.current = targetH
   }, [promptEditor.ref])
 
+  const heightRafRef = useRef<number | null>(null)
+  const scheduleTextareaHeight = useCallback(() => {
+    if (typeof requestAnimationFrame !== 'function') {
+      adjustTextareaHeight()
+      return
+    }
+    if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current)
+    heightRafRef.current = requestAnimationFrame(() => {
+      heightRafRef.current = null
+      adjustTextareaHeight()
+    })
+  }, [adjustTextareaHeight])
+
   useEffect(() => {
-    adjustTextareaHeight()
-  }, [prompt, inputImages, referencesExpanded, adjustTextareaHeight])
+    scheduleTextareaHeight()
+  }, [
+    prompt,
+    inputImages,
+    referencesExpanded,
+    Boolean(maskDraft),
+    maskPreviewUrl,
+    scheduleTextareaHeight,
+  ])
+
+  useEffect(
+    () => () => {
+      if (heightRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(heightRafRef.current)
+        heightRafRef.current = null
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     if (openSlot && !getPromptSlotNames(prompt).includes(openSlot.name)) setOpenSlot(null)
@@ -1453,10 +1483,6 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     void loadAssets()
     void loadTemplates()
   }, [loadAssets, loadTemplates])
-
-  useEffect(() => {
-    adjustTextareaHeight()
-  }, [inputImages.length, Boolean(maskDraft), maskPreviewUrl, adjustTextareaHeight])
 
   useEffect(() => {
     window.addEventListener('resize', adjustTextareaHeight)
