@@ -42,6 +42,12 @@ const smallPng = await sharp({
   .png()
   .toBuffer()
 
+const smallPngAlt = await sharp({
+  create: { width: 16, height: 16, channels: 4, background: '#993366' },
+})
+  .png()
+  .toBuffer()
+
 const largeRaw = Buffer.alloc(400 * 400 * 3)
 for (let y = 0; y < 400; y += 1) {
   for (let x = 0; x < 400; x += 1) {
@@ -373,7 +379,7 @@ describe('BFF zero-copy reference image submission (ADR 0037 Wave 2)', () => {
     const nonAttachmentId = '66666666-6666-4666-8666-666666666667'
     await insertReadyMedia({
       id: nonAttachmentId,
-      bytes: smallPng,
+      bytes: smallPngAlt,
       objectKey: `objects/${userId}/${nonAttachmentId}/v1/original`,
       attachmentManaged: false,
     })
@@ -452,7 +458,7 @@ describe('BFF zero-copy reference image submission (ADR 0037 Wave 2)', () => {
     const expiredKey = `objects/${userId}/${expiredLeaseId}/v1/original`
     await insertReadyMedia({
       id: expiredLeaseId,
-      bytes: smallPng,
+      bytes: smallPngAlt,
       objectKey: expiredKey,
       attachmentManaged: true,
       attachmentLeaseUntil: Date.now() - 1_000,
@@ -477,7 +483,7 @@ describe('BFF zero-copy reference image submission (ADR 0037 Wave 2)', () => {
               mime: 'image/png',
               media_id: expiredLeaseId,
             },
-            sha256: sha256Hex(smallPng),
+            sha256: sha256Hex(smallPngAlt),
           },
         ],
       ]),
