@@ -48,21 +48,25 @@ const smallPngAlt = await sharp({
   .png()
   .toBuffer()
 
-const largeRaw = Buffer.alloc(400 * 400 * 3)
-for (let y = 0; y < 400; y += 1) {
-  for (let x = 0; x < 400; x += 1) {
-    const offset = (y * 400 + x) * 3
+const largeRaw = Buffer.alloc(512 * 512 * 3)
+for (let y = 0; y < 512; y += 1) {
+  for (let x = 0; x < 512; x += 1) {
+    const offset = (y * 512 + x) * 3
     largeRaw[offset] = x % 256
     largeRaw[offset + 1] = y % 256
     largeRaw[offset + 2] = (x + y) % 256
   }
 }
-const largePng = await sharp(largeRaw, { raw: { width: 400, height: 400, channels: 3 } })
+const largePng = await sharp(largeRaw, { raw: { width: 512, height: 512, channels: 3 } })
   .png({ compressionLevel: 0 })
   .toBuffer()
-const largeMaskRaw = Buffer.alloc(400 * 400 * 4, 255)
-largeMaskRaw[(200 * 400 + 200) * 4 + 3] = 0
-const largeMaskPng = await sharp(largeMaskRaw, { raw: { width: 400, height: 400, channels: 4 } })
+const largeMaskRaw = Buffer.alloc(512 * 512 * 4, 255)
+for (let y = 200; y < 260; y += 1) {
+  for (let x = 200; x < 260; x += 1) {
+    largeMaskRaw[(y * 512 + x) * 4 + 3] = 0
+  }
+}
+const largeMaskPng = await sharp(largeMaskRaw, { raw: { width: 512, height: 512, channels: 4 } })
   .png()
   .toBuffer()
 
