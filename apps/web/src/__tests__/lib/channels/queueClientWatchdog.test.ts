@@ -277,7 +277,8 @@ describe('队列轮询与取图的超时、兜底', () => {
     const done = fetchImageDataUrl('https://bff.example.com', 'rid-1', 0, 'image/png')
     await vi.runAllTimersAsync()
 
-    await expect(done).resolves.toMatch(/^data:image\/png;base64,/)
+    // No Content-Length: the unused tail of the download buffer must never reach storage.
+    await expect(done).resolves.toBe('data:image/png;base64,AQID')
     expect(counts.image).toBe(2)
     expect(times.image[1]! - times.image[0]!).toBeGreaterThanOrEqual(60_000)
     expect(stagePostHog()).toEqual([['image-timeout', false]])

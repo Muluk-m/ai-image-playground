@@ -129,6 +129,24 @@ afterEach(() => {
 })
 
 describe('提示词编辑器 · 提示词与 DOM 同步', () => {
+  it('普通输入不测光标位置，输入 @ 后菜单仍跟随当前光标', () => {
+    mount(<Harness initial="" />)
+    let reads = 0
+    const type = (text: string) =>
+      typeInto((el) => {
+        el.textContent = text
+        setContentEditableCursor(el, text.length)
+        const range = window.getSelection()!.getRangeAt(0)
+        range.getBoundingClientRect = () => {
+          reads++
+          return new DOMRect(42, 0, 0, 18)
+        }
+      })
+    type('你好')
+    expect(reads).toBe(0)
+    type('你好 @')
+    expect(api.query).toMatchObject({ kind: 'mention', left: 42 })
+  })
   it('在句中打字：字落在光标处，光标跟着走，浏览器建的节点原样留着', () => {
     mount(<Harness initial="你好" />)
     const el = editor()

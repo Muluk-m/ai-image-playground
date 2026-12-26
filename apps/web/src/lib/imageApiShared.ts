@@ -120,6 +120,9 @@ export function assertMaskEditFileSize(label: string, bytes: number) {
  */
 export function bytesToDataUrl(bytes: Uint8Array | ArrayBuffer, mime: string): string {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  if ('toBase64' in u8 && typeof u8.toBase64 === 'function') {
+    return `data:${mime};base64,${u8.toBase64()}`
+  }
   const CHUNK = 0x8000
   let binary = ''
   for (let i = 0; i < u8.length; i += CHUNK) {

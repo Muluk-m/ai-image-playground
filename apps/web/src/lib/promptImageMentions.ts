@@ -166,8 +166,12 @@ function scanPrompt(prompt: string, labelFor: MentionLabelResolver): PromptScan 
   return { visible: visible.join(''), spans, promptIndexAt }
 }
 
+// Plain text has identical UTF-16 offsets in the DOM and stored prompt. Include orphaned
+// mention delimiters because the scanner strips those even when a chip is incomplete.
+const HAS_PROMPT_MARKUP = /[\u2063\u2064\u2066]/
+
 export function getVisiblePrompt(prompt: string, labelFor: MentionLabelResolver): string {
-  return scanPrompt(prompt, labelFor).visible
+  return HAS_PROMPT_MARKUP.test(prompt) ? scanPrompt(prompt, labelFor).visible : prompt
 }
 
 export function getPromptIndexFromVisibleIndex(
@@ -183,6 +187,7 @@ export function isCursorInSelectedImageMention(
   visibleCursor: number,
   labelFor: MentionLabelResolver,
 ): boolean {
+  if (!HAS_PROMPT_MARKUP.test(prompt)) return false
   return scanPrompt(prompt, labelFor).spans.some(
     (span) => visibleCursor > span.visibleStart && visibleCursor <= span.visibleEnd,
   )
