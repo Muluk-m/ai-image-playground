@@ -36,7 +36,6 @@ import {
   BackgroundVariant,
   getViewportForBounds,
   MiniMap,
-  type Node,
   type NodeChange,
   type NodeProps,
   NodeResizer,
@@ -48,6 +47,7 @@ import {
 } from '@xyflow/react'
 import { resolveMediaSource } from '../../../lib/cloudMedia'
 import { NodePicture, useNodeMedia } from './NodeMediaImage'
+import { type FlowNode, useFlowElements } from './useFlowElements'
 import '@xyflow/react/dist/style.css'
 import { nodeCardSize } from '@image-playground/shared'
 import {
@@ -56,6 +56,7 @@ import {
   memo,
   type RefObject,
   Suspense,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -184,7 +185,6 @@ import VideoNodeComposer from './VideoNodeComposer'
 const IMPORT_DECODE_CONCURRENCY = 4
 const NodeImageEditor = lazyWithReload(() => import('./NodeImageEditor'))
 
-type FlowNode = Node<{ node?: CanvasNode; annotation?: CanvasAnnotation; group?: CanvasGroup }>
 const edgeTypes = { reference: NodeFlowEdge }
 const NODE_CAPTION_CLEARANCE = 30
 
@@ -1009,9 +1009,6 @@ function Flow({
   } | null>(null)
   const layoutKey = useMemo(() => arrangementKey(snapshot), [snapshot])
   const arrangementActive = arrangement?.key === layoutKey
-  const arrangementPositions = new Map(
-    arrangementActive ? arrangement.positions.map((p) => [p.id, p]) : [],
-  )
   const [imageEditId, setImageEditId] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const showPreview = (source: string) => {
@@ -2014,13 +2011,16 @@ function Flow({
     )
   }
   const [litEdgeIds, setLitEdgeIds] = useState<ReadonlySet<string> | null>(null)
-  const highlightedEdges =
-    litEdgeIds ??
-    new Set(
-      snapshot.edges
-        .filter((edge) => edge.source === selectedId || edge.target === selectedId)
-        .map((edge) => edge.id),
-    )
+  const highlightedEdges = useMemo(
+    () =>
+      litEdgeIds ??
+      new Set(
+        snapshot.edges
+          .filter((edge) => edge.source === selectedId || edge.target === selectedId)
+          .map((edge) => edge.id),
+      ),
+    [litEdgeIds, snapshot.edges, selectedId],
+  )
   const litRef = useRef(litEdgeIds)
   litRef.current = litEdgeIds
   const connectDrop = (
@@ -2077,13 +2077,29 @@ function Flow({
     }
     reset()
   }
-  const cutConnection = (edgeId: string) => {
-    disconnectCanvasNodes(canvas.doc, edgeId, canvas.origin)
-    setSelectedEdges([])
-    useStore.getState().showToast(t('nodes.connectionCut'), 'success')
-  }
+  const cutConnection = useCallback(
+    (edgeId: string) => {
+      disconnectCanvasNodes(canvas.doc, edgeId, canvas.origin)
+      setSelectedEdges([])
+      useStore.getState().showToast(t('nodes.connectionCut'), 'success')
+    },
+    [canvas, t],
+  )
   const overview = viewportPlan.mode === 'overview'
-  const mounted = overview ? new Set(viewportPlan.mountedIds) : null
+  const { displayedNodes, displayedEdges } = useFlowElements({
+    nodes,
+    snapshot,
+    mountedIds: overview ? viewportPlan.mountedIds : null,
+    positions: arrangementActive ? arrangement.positions : null,
+    referencePick: !!referencePick,
+    pickableIds,
+    connectingFrom,
+    connections,
+    selectedEdges,
+    highlightedEdges,
+    cutLabel: t('nodes.cutConnection'),
+    cutConnection,
+  })
   return (
     <NodeStoryboardContext.Provider value={{ canvas, snapshot, onRun: setBatchIds }}>
       <NodeTimelineContext.Provider
@@ -2116,43 +2132,7 @@ function Flow({
                       <CanvasLodProvider mode={viewportPlan.mode === 'card' ? 'card' : 'detail'}>
                         <ReactFlow<FlowNode>
                           style={{ '--studio-node-zoom': frame.zoom } as CSSProperties}
-                          nodes={(mounted
-                            ? nodes.filter((node) => mounted.has(node.id))
-                            : nodes
-                          ).map((node) => {
-                            const classNames = [
-                              referencePick
-                                ? pickableIds.has(node.id)
-                                  ? 'studio-node-reference-eligible'
-                                  : 'studio-node-reference-disabled'
-                                : '',
-                            ]
-                            if (connectingFrom) {
-                              if (node.id === connectingFrom.nodeId) {
-                                classNames.push('studio-node-connection-source')
-                              } else if (node.data.node) {
-                                const link =
-                                  connectingFrom.handleType === 'target'
-                                    ? { source: node.id, target: connectingFrom.nodeId }
-                                    : { source: connectingFrom.nodeId, target: node.id }
-                                classNames.push(
-                                  canvasLinkAllowed(snapshot, link)
-                                    ? 'studio-node-connection-eligible'
-                                    : 'studio-node-connection-disabled',
-                                )
-                              } else {
-                                classNames.push('studio-node-connection-disabled')
-                              }
-                            }
-                            const position = arrangementPositions.get(node.id)
-                            const className = classNames.filter(Boolean).join(' ') || undefined
-                            if (!position && className === node.className) return node
-                            return {
-                              ...node,
-                              ...(position ? { position } : {}),
-                              ...(className ? { className } : { className: undefined }),
-                            }
-                          })}
+                          nodes={displayedNodes}
                           className={
                             arrangementActive
                               ? 'studio-node-arranging'
@@ -2166,29 +2146,7 @@ function Flow({
                           nodesConnectable={!arrangementActive && !referencePick}
                           elementsSelectable={!arrangementActive && !referencePick}
                           onlyRenderVisibleElements={!overview && !arrangementActive}
-                          edges={snapshot.edges.flatMap((edge) => {
-                            if (mounted && (!mounted.has(edge.source) || !mounted.has(edge.target)))
-                              return []
-                            return [
-                              {
-                                id: edge.id,
-                                type: 'reference',
-                                source: edge.source,
-                                target: edge.target,
-                                interactionWidth: 22,
-                                hidden: !connections && !referencePick,
-                                selected: selectedEdges.includes(edge.id),
-                                data: {
-                                  cutLabel: t('nodes.cutConnection'),
-                                  onCut: () => cutConnection(edge.id),
-                                },
-                                className: highlightedEdges.has(edge.id)
-                                  ? 'studio-edge-lit'
-                                  : undefined,
-                                zIndex: highlightedEdges.has(edge.id) ? 1 : 0,
-                              },
-                            ]
-                          })}
+                          edges={displayedEdges}
                           onEdgeMouseEnter={(_event, edge) => {
                             setLitEdgeIds(new Set(flowEdgeIds(snapshot.edges, edge.id)))
                           }}

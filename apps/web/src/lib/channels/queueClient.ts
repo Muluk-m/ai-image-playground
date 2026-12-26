@@ -1058,12 +1058,12 @@ async function readBodyWithProgress(
   res: Response,
   touch: () => void,
   maxBytes: number,
-): Promise<ArrayBuffer> {
+): Promise<Uint8Array> {
   const tooLarge = () => new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
   if (!res.body) {
     const whole = await res.arrayBuffer()
     if (whole.byteLength > maxBytes) throw tooLarge()
-    return whole
+    return new Uint8Array(whole)
   }
   const reader = res.body.getReader()
   // 一块可增长的缓冲，避免「先攒所有分片、再整份复制」造成峰值 2 倍内存。有明确长度且未压缩时
@@ -1098,7 +1098,8 @@ async function readBodyWithProgress(
     bytes.set(value, length)
     length += value.byteLength
   }
-  return length === bytes.byteLength ? bytes.buffer : bytes.buffer.slice(0, length)
+  // The caller encodes the view immediately. No need to copy a partly filled buffer.
+  return length === bytes.byteLength ? bytes : bytes.subarray(0, length)
 }
 
 /**

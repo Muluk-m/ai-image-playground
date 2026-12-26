@@ -308,7 +308,11 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
   const activeView = useMemo(() => clientProfileToApiProfile(activeProfile), [activeProfile])
   const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
-  const submitImageCount = getSubmissionImageCount(prompt, slotValues, params.n)
+  const slotVariants = useMemo(
+    () => getSubmissionImageCount(prompt, slotValues, 1),
+    [prompt, slotValues],
+  )
+  const submitImageCount = slotVariants * Math.max(1, params.n)
   // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
   const createTarget = useStore((s) => s.createTarget)
   const isBatchMode = inline && createTarget === 'batch'
@@ -373,9 +377,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     return rejection ? videoRejectionText(rejection) : null
   }, [isVideoMode, videoOption, inputImages.length, videoDraft, prompt, t])
   // 逐张生成每张遍历原图按 n=1 出图，提示词槽展开几条就再乘几条，与实际发出的任务数一致。
-  const batchImageCount = batchActive
-    ? inputImages.length * getSubmissionImageCount(prompt, slotValues, 1)
-    : 0
+  const batchImageCount = batchActive ? inputImages.length * slotVariants : 0
   const batchTaskCountOverflow = batchActive && batchImageCount > BATCH_GENERATE_MAX
   const batchTaskOverflowNotice = batchTaskCountOverflow
     ? t('store:submit.batchLimit', { max: BATCH_GENERATE_MAX })
@@ -2309,7 +2311,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
                     sharedImages={batchSharedImages}
                     mergeLimit={batchMergeLimit}
                     taskCount={batchImageCount}
-                    slotVariants={getSubmissionImageCount(prompt, slotValues, 1)}
+                    slotVariants={slotVariants}
                     totalCredits={batchImageCount > 0 ? batchTotalCredits : undefined}
                     onApplyPrompt={(nextPrompt) => {
                       setPrompt(nextPrompt)
