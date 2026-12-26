@@ -39,14 +39,16 @@ if [ -z "$api_key" ] || [ -z "$project_id" ]; then
   exit 0
 fi
 
-assets_dir="$dist_dir/assets"
-if [ ! -d "$assets_dir" ]; then
-  echo "PostHog sourcemap upload skipped: $assets_dir does not exist."
-  exit 0
-fi
+set --
+for subdir in assets website-assets; do
+  candidate="$dist_dir/$subdir"
+  if [ -d "$candidate" ] && find "$candidate" -type f -name '*.map' | grep -q .; then
+    set -- "$@" "$candidate"
+  fi
+done
 
-if ! find "$assets_dir" -type f -name '*.map' | grep -q .; then
-  echo "PostHog sourcemap upload skipped: no .map files found in $assets_dir."
+if [ "$#" -eq 0 ]; then
+  echo "PostHog sourcemap upload skipped: no .map files found in $dist_dir/assets or $dist_dir/website-assets."
   exit 0
 fi
 
@@ -151,16 +153,18 @@ run_posthog_cli() {
   fi
 }
 
-echo "Injecting PostHog chunk IDs in $assets_dir..."
-if ! run_posthog_cli sourcemap inject --directory "$assets_dir"; then
-  echo "::warning::posthog-cli sourcemap inject failed; continuing deploy without sourcemaps."
-  exit 0
-fi
+for target_dir in "$@"; do
+  echo "Injecting PostHog chunk IDs in $target_dir..."
+  if ! run_posthog_cli sourcemap inject --directory "$target_dir"; then
+    echo "::warning::posthog-cli sourcemap inject failed for $target_dir; continuing deploy without remaining sourcemaps."
+    exit 0
+  fi
 
-echo "Uploading PostHog sourcemaps from $assets_dir (project $project_id)..."
-if ! run_posthog_cli sourcemap upload --directory "$assets_dir" --delete-after; then
-  echo "::warning::posthog-cli sourcemap upload failed; continuing deploy without sourcemaps."
-  exit 0
-fi
+  echo "Uploading PostHog sourcemaps from $target_dir (project $project_id)..."
+  if ! run_posthog_cli sourcemap upload --directory "$target_dir" --delete-after; then
+    echo "::warning::posthog-cli sourcemap upload failed for $target_dir; continuing deploy without remaining sourcemaps."
+    exit 0
+  fi
+done
 
 echo "✓ Uploaded PostHog sourcemaps and removed local .map files."

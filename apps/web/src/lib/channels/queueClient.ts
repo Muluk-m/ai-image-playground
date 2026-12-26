@@ -16,14 +16,15 @@ import { i18next, UserFacingError } from '../../i18n'
 import type { TaskParams } from '../../types'
 import { normalizeApiTimeout } from '../apiProfiles'
 import { authenticatedBffFetch } from '../authClient'
-import { accountScope, isUserStorageScope } from '../authScope'
-import {
-  getAttachmentLimits,
-  getMediaLimits,
-  isClientCapabilityEnabled,
-  supportsDirectSubmitExactMedia,
-} from '../clientCapabilities'
+import { accountScope } from '../authScope'
 import { getDeviceId } from '../deviceId'
+import {
+  canUseDirectSubmitUpload,
+  DIRECT_SUBMIT_UPLOAD_MIN_BYTES,
+  DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS,
+  evictDirectSubmitMedia,
+  resolveDirectSubmitMedia,
+} from '../directSubmitMediaCache'
 import { reportClientError } from '../errorReporting'
 import { mediaFetchStarted } from '../generationAnalytics'
 import { gifFrameSize } from '../image26Format'
@@ -32,12 +33,10 @@ import {
   bytesToDataUrl,
   type CallApiOptions,
   type CallApiResult,
+  type DirectSubmitUploadMetrics,
   getApiErrorMessage,
-  getDataUrlDecodedByteSize,
   getDataUrlEncodedByteSize,
 } from '../imageApiShared'
-import { imageMimeFromBytes } from '../imageBytes'
-import { uploadMediaSource } from '../mediaUpload'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
@@ -100,11 +99,8 @@ const WATCHDOG_REPEAT_MS = 30_000
 const WATCHDOG_FAILING_STREAK = 3
 /** 这些 4xx 明确表示任务不存在、没有权限或请求本身有误，重试没有意义；其余状态码（含 408/425/429/5xx）都当短暂错误。 */
 const POLL_FATAL_STATUSES = new Set([400, 401, 403, 404, 410])
-/** 超过该编码体积的本地 data URL 走预签名直传（转成 `aip-media:<id>`），小图直接内联省一次 RTT。 */
-export const DIRECT_SUBMIT_UPLOAD_MIN_BYTES = 64 * 1024
-const DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS = 30_000
-const DIRECT_SUBMIT_HEADER_RE = /^data:(image\/(?:jpeg|png|webp));base64$/
-const CANONICAL_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
+
+export { DIRECT_SUBMIT_UPLOAD_MIN_BYTES }
 
 export interface PreparedDirectSubmitInputs {
   readonly inputs: string[]
@@ -113,102 +109,42 @@ export interface PreparedDirectSubmitInputs {
 }
 
 /**
- * 仅当 data URL 的声明 MIME、文件头魔数与标准 RFC 4648 base64 编码都与 BFF
- * `exact(bytes, contentType)` 输出完全一致时才提升为预签名直传，避免回退内联时
- * 产生不同的 `commandHash`（导致同 `client_request_id` 重试返回 409）。
- */
-function isCanonicalDirectUploadDataUrl(url: string): boolean {
-  const comma = url.indexOf(',')
-  if (comma < 0) return false
-  const match = DIRECT_SUBMIT_HEADER_RE.exec(url.slice(0, comma))
-  if (!match) return false
-  const b64 = url.slice(comma + 1)
-  if (b64.length < 16 || b64.length % 4 !== 0 || !CANONICAL_BASE64_RE.test(b64)) return false
-  try {
-    const tail = b64.slice(-4)
-    if (btoa(atob(tail)) !== tail) return false
-    const headRaw = atob(b64.slice(0, Math.min(24, b64.length)))
-    const headBytes = new Uint8Array(headRaw.length)
-    for (let i = 0; i < headRaw.length; i += 1) headBytes[i] = headRaw.charCodeAt(i)
-    return imageMimeFromBytes(headBytes.buffer) === match[1]
-  } catch {
-    return false
-  }
-}
-
-/**
  * 登录后且服务端同时开启附件直传与精确透传握手（`directSubmitExactMedia`）时，把较大的
  * `data:image/*` 输入图经预签名 URL 直传对象存储，替换为 `aip-media:<mediaId>`，保留原数组
- * 下标顺序（视频首尾帧下标与提示词图序不变）；任意单张直传失败或超时均静默回退原始 data URL，
- * 不影响提交主流程。
+ * 下标顺序（视频首尾帧下标与提示词图序不变）；优先命中附参考图阶段启动的预热缓存，
+ * 任意单张直传失败或超时均静默回退原始 data URL，不影响提交主流程。
  */
 export async function prepareDirectSubmitInputs(
   inputs: readonly string[],
-  options?: { readonly timeoutMs?: number },
+  options?: {
+    readonly timeoutMs?: number
+    readonly onMetrics?: (metrics: DirectSubmitUploadMetrics) => void
+  },
 ): Promise<PreparedDirectSubmitInputs> {
-  if (
-    !inputs.length ||
-    !isUserStorageScope() ||
-    !supportsDirectSubmitExactMedia() ||
-    !isClientCapabilityEnabled('accounts:sync') ||
-    !isClientCapabilityEnabled('agent:attachments')
-  ) {
+  if (!inputs.length || !canUseDirectSubmitUpload()) {
     return { inputs: [...inputs], exactIndices: [] }
   }
+  const started = performance.now()
   const sameAccount = accountScope()
-  const attachmentByteLimit = getAttachmentLimits()?.imageBytes ?? getMediaLimits()?.imageBytes
   const timeoutMs = options?.timeoutMs ?? DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS
-  const inFlight = new Map<string, Promise<{ readonly url: string; readonly promoted: boolean }>>()
-  const promote = (url: string): Promise<{ readonly url: string; readonly promoted: boolean }> => {
-    if (
-      !url.startsWith('data:image/') ||
-      getDataUrlEncodedByteSize(url) < DIRECT_SUBMIT_UPLOAD_MIN_BYTES ||
-      !isCanonicalDirectUploadDataUrl(url)
-    ) {
-      return Promise.resolve({ url, promoted: false })
-    }
-    if (attachmentByteLimit !== undefined && getDataUrlDecodedByteSize(url) > attachmentByteLimit) {
-      return Promise.resolve({ url, promoted: false })
-    }
-    const existing = inFlight.get(url)
-    if (existing) return existing
-    const controller = new AbortController()
-    const pending = new Promise<{ readonly url: string; readonly promoted: boolean }>((resolve) => {
-      let settled = false
-      const finish = (result: { readonly url: string; readonly promoted: boolean }) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(result)
-      }
-      // 独立超时竞争：即使 uploadMediaSource 正在等全局上传并发槽位（不监听 signal），
-      // 超时也能立刻回退原始 data URL，不阻塞提交流程，同时中止后台上传。
-      const timer = setTimeout(() => {
-        controller.abort()
-        finish({ url, promoted: false })
-      }, timeoutMs)
-      uploadMediaSource(url, {
-        signal: controller.signal,
-        purpose: 'conversation-attachment',
-      })
-        .then((uploaded) =>
-          finish(
-            uploaded?.id
-              ? { url: `aip-media:${uploaded.id}`, promoted: true }
-              : { url, promoted: false },
-          ),
-        )
-        .catch(() => finish({ url, promoted: false }))
-    })
-    inFlight.set(url, pending)
-    return pending
-  }
-  const resolved = await Promise.all(inputs.map(promote))
+  const resolved = await Promise.all(
+    inputs.map((url) => resolveDirectSubmitMedia(url, { timeoutMs })),
+  )
   if (!sameAccount()) throw new Error('media_scope_changed')
   const exactIndices: number[] = []
+  let cacheHits = 0
   for (let index = 0; index < resolved.length; index += 1) {
-    if (resolved[index]!.promoted) exactIndices.push(index)
+    const item = resolved[index]!
+    if (item.promoted) {
+      exactIndices.push(index)
+      if (item.cacheHit) cacheHits += 1
+    }
   }
+  options?.onMetrics?.({
+    uploadMs: Math.round(performance.now() - started),
+    cacheHits,
+    promoted: exactIndices.length,
+  })
   return {
     inputs: resolved.map((item) => item.url),
     exactIndices,
@@ -243,7 +179,14 @@ export async function callQueueChannelApi(
   if (!provider) {
     throw new UserFacingError(i18next.t('dispatch.unsupportedModel', { ns: 'lib' }))
   }
-  const prepared = await prepareDirectSubmitInputs(opts.inputImageDataUrls)
+  const sameAccount = accountScope()
+  let uploadCacheHits = 0
+  const prepared = await prepareDirectSubmitInputs(opts.inputImageDataUrls, {
+    onMetrics: (metrics) => {
+      uploadCacheHits = metrics.cacheHits
+      opts.onUploadMetrics?.(metrics)
+    },
+  })
   assertImageInputPayloadSize(
     prepared.inputs.reduce((sum, url) => sum + getDataUrlEncodedByteSize(url), 0),
   )
@@ -252,15 +195,36 @@ export async function callQueueChannelApi(
   const base = bffBaseUrl()
   const codexCli = Boolean(channel.defaults.codexCli)
 
-  const requestId = await submit(
-    base,
-    provider,
-    model,
-    { ...opts, inputImageDataUrls: prepared.inputs },
-    codexCli,
-    opts.clientRequestId,
-    prepared.exactIndices,
-  )
+  let requestId: string
+  try {
+    requestId = await submit(
+      base,
+      provider,
+      model,
+      { ...opts, inputImageDataUrls: prepared.inputs },
+      codexCli,
+      opts.clientRequestId,
+      prepared.exactIndices,
+    )
+  } catch (error) {
+    if (prepared.exactIndices.length > 0 && submitErrorCodeOf(error) === 'invalid_input_image') {
+      evictDirectSubmitMedia(opts.inputImageDataUrls)
+      // 首次提交等待期间若已切账号，禁止把旧账号的图片与提示词重发到新账号。
+      if (!sameAccount()) throw new Error('media_scope_changed')
+      // 缓存命中的媒体可能因客户端时钟偏差在服务端提前过期：淘汰缓存后用原始内联字节原样重试一次，
+      // 沿用同一个 clientRequestId（上次 400 未建任务，不会双扣费）。
+      if (uploadCacheHits > 0) {
+        assertImageInputPayloadSize(
+          opts.inputImageDataUrls.reduce((sum, url) => sum + getDataUrlEncodedByteSize(url), 0),
+        )
+        requestId = await submit(base, provider, model, opts, codexCli, opts.clientRequestId, [])
+      } else {
+        throw error
+      }
+    } else {
+      throw error
+    }
+  }
   opts.onQueueSubmitted?.(requestId)
   return await pollAndFetch(channel, base, requestId, opts.onQueueStatus)
 }
@@ -570,20 +534,53 @@ export async function submitVideoRequest(input: VideoSubmitInput): Promise<strin
       i18next.t('queue.unsupportedKindVideo', { ns: 'lib', kind: input.channel.kind }),
     )
   }
-  const prepared = await prepareDirectSubmitInputs(input.inputImageDataUrls)
+  const sameAccount = accountScope()
+  let uploadCacheHits = 0
+  const prepared = await prepareDirectSubmitInputs(input.inputImageDataUrls, {
+    onMetrics: (metrics) => {
+      uploadCacheHits = metrics.cacheHits
+    },
+  })
   assertImageInputPayloadSize(
     prepared.inputs.reduce((sum, url) => sum + getDataUrlEncodedByteSize(url), 0),
   )
-  const body: Record<string, unknown> = {
-    prompt: input.prompt,
-    device_id: getDeviceId(),
-    video: input.video,
-    client_request_id: input.clientRequestId,
+  const buildBody = (inputs: readonly string[], exactIndices: readonly number[]) => {
+    const body: Record<string, unknown> = {
+      prompt: input.prompt,
+      device_id: getDeviceId(),
+      video: input.video,
+      client_request_id: input.clientRequestId,
+    }
+    if (inputs.length) body.input_images = inputs
+    if (exactIndices.length) body.exact_input_indices = exactIndices
+    if (input.stageAuthorization) body.stage_authorization = input.stageAuthorization
+    return body
   }
-  if (prepared.inputs.length) body.input_images = prepared.inputs
-  if (prepared.exactIndices.length) body.exact_input_indices = prepared.exactIndices
-  if (input.stageAuthorization) body.stage_authorization = input.stageAuthorization
-  return await postSubmit(bffBaseUrl(), provider, input.model, body)
+  try {
+    return await postSubmit(
+      bffBaseUrl(),
+      provider,
+      input.model,
+      buildBody(prepared.inputs, prepared.exactIndices),
+    )
+  } catch (error) {
+    if (prepared.exactIndices.length > 0 && submitErrorCodeOf(error) === 'invalid_input_image') {
+      evictDirectSubmitMedia(input.inputImageDataUrls)
+      if (!sameAccount()) throw new Error('media_scope_changed')
+      if (uploadCacheHits > 0) {
+        assertImageInputPayloadSize(
+          input.inputImageDataUrls.reduce((sum, url) => sum + getDataUrlEncodedByteSize(url), 0),
+        )
+        return await postSubmit(
+          bffBaseUrl(),
+          provider,
+          input.model,
+          buildBody(input.inputImageDataUrls, []),
+        )
+      }
+    }
+    throw error
+  }
 }
 
 /**

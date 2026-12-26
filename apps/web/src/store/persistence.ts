@@ -67,8 +67,15 @@ export function currentSidebarExperience(): 'chat' | 'canvas' | null {
   return project ? projectExperience(project) : null
 }
 
+let lastTargetsInput: AppState['projectCreationTargets'] | undefined
+let lastTargetsOutput: Record<string, ProjectCreationTarget> | undefined
+
 export function getPersistedState(state: AppState) {
   const settings = normalizeSettings(state.settings)
+  if (lastTargetsInput !== state.projectCreationTargets) {
+    lastTargetsInput = state.projectCreationTargets
+    lastTargetsOutput = recentCreationTargets(state.projectCreationTargets)
+  }
   return {
     settings,
     params: state.params,
@@ -94,7 +101,7 @@ export function getPersistedState(state: AppState) {
     libraryPanelOpened: state.libraryPanelOpened,
     assetHintShown: state.assetHintShown,
     pinnedInspirationIds: state.pinnedInspirationIds,
-    projectCreationTargets: recentCreationTargets(state.projectCreationTargets),
+    projectCreationTargets: lastTargetsOutput!,
   }
 }
 

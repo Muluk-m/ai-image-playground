@@ -3,6 +3,14 @@ import type { StateStorage } from 'zustand/middleware'
 const ANONYMOUS_SCOPE = 'anonymous'
 let currentScope = ANONYMOUS_SCOPE
 let recoveryBackend: string | null = null
+const scopeChangeListeners = new Set<() => void>()
+
+export function onClientStorageScopeChange(listener: () => void): () => void {
+  scopeChangeListeners.add(listener)
+  return () => {
+    scopeChangeListeners.delete(listener)
+  }
+}
 
 export function setRecoveryBackend(baseUrl: string | null): void {
   recoveryBackend = baseUrl
@@ -46,10 +54,21 @@ export const SCOPED_LOCAL_STORAGE_KEYS = [
  * 匿名部署保留旧 key/DB 名，做到无迁移兼容。
  */
 export function setClientStorageScope(userId: string | null): void {
+  // 切换账号前先落盘旧账号尚未刷出的延迟写入，避免跨账号串写。
+  flushDeferredLocalStorage()
   // 用 encodeURIComponent 而不是字符替换：替换是有损的，`a/b` 与 `a_b` 会映射到
   // 同一个命名空间，两个账号就会共用 localStorage 设置与 IndexedDB 图片。
   // 当前 id 是服务端 randomUUID，撞不上，但编码是单射的，不留这个坑。
-  currentScope = userId ? `user-${encodeURIComponent(userId)}` : ANONYMOUS_SCOPE
+  const nextScope = userId ? `user-${encodeURIComponent(userId)}` : ANONYMOUS_SCOPE
+  if (nextScope === currentScope) return
+  currentScope = nextScope
+  for (const listener of [...scopeChangeListeners]) {
+    try {
+      listener()
+    } catch {
+      // 单个监听异常不能阻断账号切换。
+    }
+  }
 }
 
 export function scopedStorageName(baseName: string): string {
@@ -107,3 +126,75 @@ export const scopedLocalStorage: StateStorage = {
   setItem: (name, value) => safeLocalStorage.setItem(scopedStorageName(name), value),
   removeItem: (name) => safeLocalStorage.removeItem(scopedStorageName(name)),
 }
+
+const DEFERRED_PERSIST_MS = 200
+const pendingDeferredWrites = new Map<string, string>()
+let deferredWriteTimer: ReturnType<typeof setTimeout> | undefined
+let deferredFlushHooksInstalled = false
+
+export function flushDeferredLocalStorage(): void {
+  if (deferredWriteTimer !== undefined) {
+    clearTimeout(deferredWriteTimer)
+    deferredWriteTimer = undefined
+  }
+  if (pendingDeferredWrites.size === 0) return
+  const entries = [...pendingDeferredWrites.entries()]
+  pendingDeferredWrites.clear()
+  for (const [scopedKey, value] of entries) {
+    safeLocalStorage.setItem(scopedKey, value)
+  }
+}
+
+function ensureDeferredFlushHooks(): void {
+  if (deferredFlushHooksInstalled || typeof window === 'undefined') return
+  deferredFlushHooksInstalled = true
+  window.addEventListener('pagehide', flushDeferredLocalStorage)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushDeferredLocalStorage()
+    })
+  }
+}
+
+function shouldDeferLocalStorageWrites(): boolean {
+  if (typeof window === 'undefined') return false
+  return import.meta.env?.MODE !== 'test'
+}
+
+/**
+ * 面向高频草稿写入（如提示词逐字输入）的防抖存储包装：
+ * 在浏览器运行态将连续 `setItem` 合并为 200ms 一次落盘，读/删/切账号/切后台与离开页面时同步冲刷，
+ * 避免每敲一个字在主线程同步阻塞 `localStorage.setItem`。测试环境保持同步写入。
+ */
+export function createDeferredScopedLocalStorage(options?: {
+  readonly delayMs?: number
+  readonly forceDefer?: boolean
+}): StateStorage {
+  const delayMs = options?.delayMs ?? DEFERRED_PERSIST_MS
+  return {
+    getItem: (name) => {
+      const scopedKey = scopedStorageName(name)
+      const pending = pendingDeferredWrites.get(scopedKey)
+      return pending !== undefined ? pending : safeLocalStorage.getItem(scopedKey)
+    },
+    setItem: (name, value) => {
+      const scopedKey = scopedStorageName(name)
+      if (!options?.forceDefer && !shouldDeferLocalStorageWrites()) {
+        pendingDeferredWrites.delete(scopedKey)
+        safeLocalStorage.setItem(scopedKey, value)
+        return
+      }
+      ensureDeferredFlushHooks()
+      pendingDeferredWrites.set(scopedKey, value)
+      if (deferredWriteTimer !== undefined) clearTimeout(deferredWriteTimer)
+      deferredWriteTimer = setTimeout(flushDeferredLocalStorage, delayMs)
+    },
+    removeItem: (name) => {
+      const scopedKey = scopedStorageName(name)
+      pendingDeferredWrites.delete(scopedKey)
+      safeLocalStorage.removeItem(scopedKey)
+    },
+  }
+}
+
+export const deferredScopedLocalStorage: StateStorage = createDeferredScopedLocalStorage()

@@ -40,6 +40,17 @@ function chain(): CanvasViewportLink[] {
 const items = grid()
 const edges = chain()
 
+it('总览平移复用固定节点，删除节点后不再挂载它', () => {
+  const pinnedIds = ['n0', 'n1']
+  const frame = { width: 1200, height: 900, x: 0, y: 0, zoom: 0.1 }
+  const before = planCanvasViewport({ items, edges, frame, pinnedIds })
+  const moved = planCanvasViewport({ items, edges, frame: { ...frame, x: -100 }, pinnedIds })
+  expect(moved.mode).toBe('overview')
+  expect(moved.mountedIds).toBe(before.mountedIds)
+  const removed = planCanvasViewport({ items: items.slice(1), edges, frame, pinnedIds })
+  expect(removed.mountedIds).toEqual(['n1'])
+})
+
 describe('withLivePositions', () => {
   it('moves painted boxes onto the drag positions and leaves the rest alone', () => {
     const painted = [
