@@ -11,6 +11,7 @@ import {
   videoRequestRejection,
 } from '@image-playground/shared'
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -196,6 +197,12 @@ function referenceUploadGate(references: readonly { dataUrl: string }[]) {
 
 let composerReady = false
 
+// Keep the editor synchronous. Each picker subscribes to its own store fields.
+const StableParamControls = memo(ParamControls)
+const StableAgentParams = memo(AgentParamsChip)
+const StableVideoParams = memo(CanvasVideoParams)
+const StableTargetPicker = memo(HomeTargetPicker)
+
 export default function InputBar({ inline = false }: { inline?: boolean } = {}) {
   const { t, i18n } = useTranslation([
     'composer',
@@ -299,7 +306,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const isMobile = useIsMobile()
 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
-  const activeView = clientProfileToApiProfile(activeProfile)
+  const activeView = useMemo(() => clientProfileToApiProfile(activeProfile), [activeProfile])
   const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
   const submitImageCount = getSubmissionImageCount(prompt, slotValues, params.n)
   // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
@@ -1416,12 +1423,17 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     })
     if (referencesOpen) el.style.minHeight = ''
 
-    // 2. 将高度设回上一次的实际高度，强制重绘，准备开始动画
-    el.style.height = prevHeightRef.current + 'px'
-    void el.offsetHeight
+    // A second layout is only needed to start an actual height transition.
+    if (targetH !== prevHeightRef.current) {
+      el.style.height = prevHeightRef.current + 'px'
+      void el.offsetHeight
+    }
 
     // 3. 恢复平滑过渡，并设置目标高度
-    el.style.transition = 'height 150ms ease, border-color 200ms, box-shadow 200ms'
+    el.style.transition =
+      targetH === prevHeightRef.current
+        ? 'border-color 200ms, box-shadow 200ms'
+        : 'height 150ms ease, border-color 200ms, box-shadow 200ms'
     el.style.height = targetH + 'px'
     el.style.overflowY = scroll ? 'auto' : 'hidden'
 
@@ -1433,8 +1445,8 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   }, [prompt, inputImages, referencesExpanded, adjustTextareaHeight])
 
   useEffect(() => {
-    setOpenSlot((slot) => (slot && !getPromptSlotNames(prompt).includes(slot.name) ? null : slot))
-  }, [prompt])
+    if (openSlot && !getPromptSlotNames(prompt).includes(openSlot.name)) setOpenSlot(null)
+  }, [prompt, openSlot])
 
   // 素材名要参与 `@` 候选与胶囊标签、模板名要参与 `/` 候选，不能等到用户打开面板才读。
   useEffect(() => {
@@ -2220,7 +2232,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             </div>
           )}
           <CreationToolbar
-            mode={inline ? <HomeTargetPicker /> : undefined}
+            mode={inline ? <StableTargetPicker /> : undefined}
             status={
               // 参考区展开时原因句已在参考图上方，输入框下不再重复一遍；批量双区没有折叠条，始终在下方展示。
               videoNotice ||
@@ -2282,12 +2294,15 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
             }
           >
             {creationMode === 'video' ? (
-              <CanvasVideoParams hasFirstFrame={inputImages.length > 0} />
+              <StableVideoParams hasFirstFrame={inputImages.length > 0} />
             ) : creationMode === 'agent' ? (
-              <AgentParamsChip />
+              <StableAgentParams />
             ) : (
               <>
-                <ParamControls showCount fixedCount={batchActive ? batchImageCount : undefined} />
+                <StableParamControls
+                  showCount
+                  fixedCount={batchActive ? batchImageCount : undefined}
+                />
                 {isBatchMode && (
                   <BatchExamplesPopover
                     loopImages={inputImages}

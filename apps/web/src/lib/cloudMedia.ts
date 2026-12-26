@@ -19,9 +19,9 @@ interface Access {
   expiresAt: number
 }
 type Variant = 'original' | 'preview'
-const loaded = new Map<string, string>()
+const loaded = new Map<string, Blob>()
 interface Loading {
-  promise: Promise<string>
+  promise: Promise<Blob>
   /** 还有几处在等；归零且仍在排队的背景预览出队时直接放弃。 */
   wanted: number
 }
@@ -183,7 +183,7 @@ export async function invalidateMediaPreview(source: string): Promise<void> {
   if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
   const previous = loaded.get(key)
   if (previous) {
-    cacheSize -= previous.length
+    cacheSize -= previous.size
     loaded.delete(key)
   }
   bypassDiskCache.add(key)
@@ -197,16 +197,15 @@ function want(entry: Loading, signal?: AbortSignal): void {
   signal?.addEventListener('abort', () => entry.wanted--, { once: true })
 }
 
-/** 会话内的热表：落盘的是 Blob，这里存换算好的 data URL，省掉重复解码。 */
-function remember(key: string, data: string): void {
-  if (data.length > CACHE_BYTES) return
-  while (cacheSize + data.length > CACHE_BYTES && loaded.size) {
+function remember(key: string, data: Blob): void {
+  if (data.size > CACHE_BYTES) return
+  while (cacheSize + data.size > CACHE_BYTES && loaded.size) {
     const oldest = loaded.keys().next().value!
-    cacheSize -= loaded.get(oldest)!.length
+    cacheSize -= loaded.get(oldest)!.size
     loaded.delete(oldest)
   }
   loaded.set(key, data)
-  cacheSize += data.length
+  cacheSize += data.size
 }
 
 /** 本会话估算的缓存占用。覆盖写会多算、别的标签页写入会少算，下次扫表时归正。 */
@@ -238,6 +237,30 @@ async function persist(media: CachedMedia): Promise<boolean> {
   return run
 }
 
+// Only string consumers need Base64. Share their conversion without pinning evicted blobs.
+const encoded = new WeakMap<Blob, Promise<string>>()
+export async function resolveMediaSource(
+  source: string,
+  variant: Variant | 'display' = 'original',
+  urgent = false,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!mediaIdentity(source)) return source
+  const scope = scopedStorageName('media')
+  const blob = await resolveMediaBlob(source, variant, urgent, signal)
+  let data = encoded.get(blob)
+  if (!data) {
+    data = blobDataUrl(blob).catch((error) => {
+      encoded.delete(blob)
+      throw error
+    })
+    encoded.set(blob, data)
+  }
+  const result = await data
+  if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
+  return result
+}
+
 /**
  * Stable media identities remain in documents; expiring URLs only live for this request.
  *
@@ -245,14 +268,14 @@ async function persist(media: CachedMedia): Promise<boolean> {
  * 只有真回源才占限流名额，`urgent` 是用户当场点出来的那几张，插在正在铺的背景预览之前。
  * `signal` 表示这处不再需要（卡片滑走）：所有等的人都走了，还没轮到的回源就不发。
  */
-export async function resolveMediaSource(
+export async function resolveMediaBlob(
   source: string,
   variant: Variant | 'display' = 'original',
   urgent = false,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<Blob> {
   const id = mediaIdentity(source)
-  if (!id) return source
+  if (!id) throw new Error('invalid_media_ref')
   const reuseOriginal = variant === 'display'
   if (variant === 'display') variant = 'preview'
   const scope = scopedStorageName('media')
@@ -285,8 +308,7 @@ export async function resolveMediaSource(
       : await getCachedMedia(cacheId).catch(() => undefined)
     assertScope()
     if (cached) {
-      const data = await blobDataUrl(new Blob([cached.data], { type: cached.contentType }))
-      assertScope()
+      const data = new Blob([cached.data], { type: cached.contentType })
       remember(key, data)
       return data
     }
@@ -324,7 +346,7 @@ export async function resolveMediaSource(
               stage = 'body'
               const bytes = await response.arrayBuffer()
               const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
-              const data = await blobDataUrl(new Blob([bytes], { type: contentType }))
+              const data = new Blob([bytes], { type: contentType })
               assertScope()
               deadline?.signal.throwIfAborted()
               remember(key, data)
