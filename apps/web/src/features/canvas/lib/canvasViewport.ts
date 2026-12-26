@@ -63,7 +63,8 @@ function edgeIds(edges: readonly CanvasViewportLink[], ids: ReadonlySet<string>)
   return visible
 }
 
-function cappedPins(pinnedIds: readonly string[], known: ReadonlySet<string>): string[] {
+function cappedPins(pinnedIds: readonly string[], known: ReadonlySet<string>): readonly string[] {
+  if (!pinnedIds.length) return pinnedIds
   const mounted: string[] = []
   const seen = new Set<string>()
   for (const id of pinnedIds) {
@@ -72,7 +73,8 @@ function cappedPins(pinnedIds: readonly string[], known: ReadonlySet<string>): s
     seen.add(id)
     mounted.push(id)
   }
-  return mounted
+  // 只会按原顺序删掉无效、重复或超限的项。未删减时保留引用，平移不触发连线重算。
+  return mounted.length === pinnedIds.length ? pinnedIds : mounted
 }
 
 /**
