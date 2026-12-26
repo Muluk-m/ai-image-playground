@@ -13,7 +13,7 @@ import {
   putImageThumbnail,
   putTask,
 } from '../lib/db'
-import { bytesToDataUrl as sharedBytesToDataUrl } from '../lib/imageApiShared'
+import { bytesToDataUrl as sharedBytesToDataUrl } from '../lib/imageBytes'
 import {
   cacheImage,
   cacheThumbnail,

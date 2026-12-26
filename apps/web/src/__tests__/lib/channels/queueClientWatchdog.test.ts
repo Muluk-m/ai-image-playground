@@ -128,7 +128,8 @@ describe('队列轮询与取图的超时、兜底', () => {
     await vi.runAllTimersAsync()
     const result = await done
 
-    expect(result.images).toHaveLength(1)
+    expect(result.downloadedImages?.[0]?.bytes).toEqual(Uint8Array.of(1, 2, 3))
+    expect(result.images).toEqual(['data:image/png;base64,AQID'])
     expect(counts.status).toBe(2)
     // 第二次请求发生在第一次超时（10 s）并退避之后，而不是永远等下去。
     expect(times.status[1]! - times.status[0]!).toBeGreaterThanOrEqual(10_000)

@@ -30,13 +30,14 @@ import { mediaFetchStarted } from '../generationAnalytics'
 import { gifFrameSize } from '../image26Format'
 import {
   assertImageInputPayloadSize,
-  bytesToDataUrl,
   type CallApiOptions,
   type CallApiResult,
   type DirectSubmitUploadMetrics,
+  type DownloadedImage,
   getApiErrorMessage,
   getDataUrlEncodedByteSize,
 } from '../imageApiShared'
+import { bytesToDataUrl } from '../imageBytes'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
@@ -274,8 +275,7 @@ async function fetchCompletedImages(
   timeoutSeconds: number,
   inlined?: StatusResultMeta | ResultResponse,
 ): Promise<CallApiResult> {
-  // 并发拉所有图片二进制，转 data URL 给上游既有存储路径用。
-  // 单图慢的话仍是用户下行瓶颈，但绕开了 base64 33% 膨胀 + JSON 双重开销。
+  // 工作台直接存二进制。仅在画布等消费者读取 images 时编码一次。
   const finishFetch = mediaFetchStarted(requestId)
   const downloadController = new AbortController()
   const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
@@ -286,18 +286,22 @@ async function fetchCompletedImages(
     if (meta.images.length === 0) {
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
-    const images = await Promise.all(
+    const downloadedImages = await Promise.all(
       meta.images.map((m) =>
-        fetchImageDataUrl(base, requestId, m.index, m.mime, downloadController.signal, {
+        fetchImageBytes(base, requestId, m.index, m.mime, downloadController.signal, {
           completedResult: true,
         }),
       ),
     )
-    finishFetch?.(images.length)
+    finishFetch?.(downloadedImages.length)
+    let dataUrls: string[] | undefined
     const revisedPrompts = meta.images.map((m) => m.revised_prompt)
     const actualParams = narrowActualParams(meta.actual_params)
     return {
-      images,
+      downloadedImages,
+      get images() {
+        return (dataUrls ??= downloadedImages.map(({ bytes, mime }) => bytesToDataUrl(bytes, mime)))
+      },
       ...(meta.degrade_notice ? { degradeNotice: meta.degrade_notice } : {}),
       revisedPrompts,
       actualParams,
@@ -1055,7 +1059,7 @@ async function readBodyWithProgress(
   res: Response,
   touch: () => void,
   maxBytes: number,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const tooLarge = () => new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
   if (!res.body) {
     const whole = await res.arrayBuffer()
@@ -1095,7 +1099,7 @@ async function readBodyWithProgress(
     bytes.set(value, length)
     length += value.byteLength
   }
-  // The caller encodes the view immediately. No need to copy a partly filled buffer.
+  // 返回有效视图。编码和摘要可以直接消费；写入 IndexedDB 前再裁掉多余容量。
   return length === bytes.byteLength ? bytes : bytes.subarray(0, length)
 }
 
@@ -1105,6 +1109,13 @@ async function readBodyWithProgress(
  * `signal` 是调用方的整体上限，中止后立即停止。
  */
 export async function fetchImageDataUrl(
+  ...args: Parameters<typeof fetchImageBytes>
+): Promise<string> {
+  const { bytes, mime } = await fetchImageBytes(...args)
+  return bytesToDataUrl(bytes, mime)
+}
+
+async function fetchImageBytes(
   base: string,
   requestId: string,
   index: number,
@@ -1116,7 +1127,7 @@ export async function fetchImageDataUrl(
     readonly maxBytes?: number
     readonly completedResult?: true
   },
-): Promise<string> {
+): Promise<DownloadedImage> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
   const stallTimeoutMs = options?.stallTimeoutMs ?? IMAGE_FETCH_STALL_TIMEOUT_MS
   const attempts = options?.attempts ?? IMAGE_FETCH_ATTEMPTS
@@ -1152,7 +1163,7 @@ export async function fetchImageDataUrl(
       if (!fetched.ok) {
         throw new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
       }
-      return bytesToDataUrl(fetched.bytes, fetched.mime)
+      return { bytes: fetched.bytes, mime: fetched.mime }
     } catch (error) {
       if (signal?.aborted) throw error
       const nonRetryable = error instanceof UserFacingError

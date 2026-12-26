@@ -4,6 +4,8 @@ import type { VideoTask } from '../features/video/types'
 import { i18next, UserFacingError } from '../i18n'
 import type { StoredImage, StoredImageThumbnail, TaskRecord } from '../types'
 import { accountScope, scopedStorageName } from './authScope'
+import type { DownloadedImage } from './imageApiShared'
+import { bytesToDataUrl } from './imageBytes'
 import type { LegacyProductJob, LegacyStoryboardRecord } from './legacyProductHistory'
 import type { PlatformGenerationRow } from './platformGenerations'
 
@@ -321,8 +323,26 @@ export function deleteCachedGeneration(id: string): Promise<undefined> {
 
 // ===== Images =====
 
-export function getImage(id: string): Promise<StoredImage | undefined> {
+// IndexedDB 结构化克隆会保留整个底层缓冲区。只持久化有效字节，展示时再构造 Blob。
+type ImageRow = StoredImage | (Omit<StoredImage, 'dataUrl'> & DownloadedImage)
+
+export function getImageRow(id: string): Promise<ImageRow | undefined> {
   return dbTransaction(STORE_IMAGES, 'readonly', (s) => s.get(id))
+}
+
+function asStoredImage(row: ImageRow): StoredImage {
+  if ('dataUrl' in row) return row
+  const { bytes, mime, ...metadata } = row
+  return { ...metadata, dataUrl: bytesToDataUrl(bytes, mime) }
+}
+
+export function imageSourceOf(row: ImageRow): string | Blob {
+  return 'dataUrl' in row ? row.dataUrl : new Blob([row.bytes], { type: row.mime })
+}
+
+export async function getImage(id: string): Promise<StoredImage | undefined> {
+  const row = await getImageRow(id)
+  return row && asStoredImage(row)
 }
 
 export function getStoredImageThumbnail(id: string): Promise<StoredImageThumbnail | undefined> {
@@ -343,7 +363,7 @@ export function putImageThumbnail(thumbnail: StoredImageThumbnail): Promise<IDBV
 export async function getImageThumbnail(id: string): Promise<StoredImageThumbnail | undefined> {
   const existingThumbnail = await getStoredImageThumbnail(id)
   if (existingThumbnail?.thumbnailVersion === THUMBNAIL_VERSION) {
-    const image = await getImage(id)
+    const image = await getImageRow(id)
     if (
       image &&
       (!image.width || !image.height) &&
@@ -355,7 +375,7 @@ export async function getImageThumbnail(id: string): Promise<StoredImageThumbnai
     return existingThumbnail
   }
 
-  const image = await getImage(id)
+  const image = await getImageRow(id)
   if (!image) return undefined
   const legacyImage = image as StoredImage & Partial<StoredImageThumbnail>
   if (legacyImage.thumbnailDataUrl && legacyImage.thumbnailVersion === THUMBNAIL_VERSION) {
@@ -373,7 +393,7 @@ export async function getImageThumbnail(id: string): Promise<StoredImageThumbnai
     return thumbnail
   }
 
-  const metadata = await safeCreateImageThumbnail(image.dataUrl)
+  const metadata = await safeCreateImageThumbnail(imageSourceOf(image))
   if (!metadata.thumbnailDataUrl) return undefined
   const thumbnail: StoredImageThumbnail = {
     id,
@@ -400,8 +420,9 @@ export function hasImage(id: string): Promise<boolean> {
   )
 }
 
-export function getAllImages(): Promise<StoredImage[]> {
-  return dbTransaction(STORE_IMAGES, 'readonly', (s) => s.getAll())
+export async function getAllImages(): Promise<StoredImage[]> {
+  const rows = await dbTransaction<ImageRow[]>(STORE_IMAGES, 'readonly', (s) => s.getAll())
+  return rows.map(asStoredImage)
 }
 
 export function getAllImageIds(): Promise<string[]> {
@@ -470,7 +491,10 @@ export async function getReferencedImageIds(tasks: readonly TaskRecord[]): Promi
   return ids
 }
 
-export function putImage(image: StoredImage): Promise<IDBValidKey> {
+export function putImage(image: ImageRow): Promise<IDBValidKey> {
+  if ('bytes' in image && image.bytes.byteLength !== image.bytes.buffer.byteLength) {
+    image = { ...image, bytes: image.bytes.slice() }
+  }
   return dbTransaction(STORE_IMAGES, 'readwrite', (s) => s.put(image))
 }
 
@@ -507,7 +531,10 @@ export async function hashDataUrl(dataUrl: string): Promise<string> {
     return hashDataUrlFallback(dataUrl)
   }
 
-  const data = new TextEncoder().encode(dataUrl)
+  return hashBytes(new TextEncoder().encode(dataUrl))
+}
+
+async function hashBytes(data: Uint8Array<ArrayBuffer>): Promise<string> {
   const hashBuffer = await crypto.subtle.digest('SHA-256', data)
   return Array.from(new Uint8Array(hashBuffer))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -537,55 +564,49 @@ export async function storeImage(
   dataUrl: string,
   source: NonNullable<StoredImage['source']> = 'upload',
 ): Promise<string> {
+  return persistImage({ dataUrl }, source)
+}
+
+export function storeDownloadedImage(image: DownloadedImage): Promise<string> {
+  if (!globalThis.crypto?.subtle)
+    return storeImage(bytesToDataUrl(image.bytes, image.mime), 'generated')
+  return persistImage(image, 'generated')
+}
+
+async function persistImage(
+  payload: { dataUrl: string } | DownloadedImage,
+  source: NonNullable<StoredImage['source']>,
+): Promise<string> {
   const current = accountScope()
   const ensureCurrent = () => {
     if (!current()) throw new Error('account_changed')
   }
-  const id = await hashDataUrl(dataUrl)
+  const id =
+    'dataUrl' in payload ? await hashDataUrl(payload.dataUrl) : await hashBytes(payload.bytes)
   ensureCurrent()
-  const existing = await getImage(id)
+  const existing = await getImageRow(id)
   ensureCurrent()
-  if (!existing) {
-    const thumbnail = await safeCreateImageThumbnail(dataUrl)
+  if (existing && (await getStoredImageThumbnail(id))?.thumbnailVersion === THUMBNAIL_VERSION) {
     ensureCurrent()
-    await putImage({
+    return id
+  }
+  ensureCurrent()
+  const row: ImageRow = existing ?? { id, ...payload, createdAt: Date.now(), source }
+  const thumbnail = await safeCreateImageThumbnail(imageSourceOf(row))
+  ensureCurrent()
+  const { width, height, thumbnailDataUrl } = thumbnail
+  if (!existing || (width && height && (existing.width !== width || existing.height !== height))) {
+    await putImage({ ...row, width, height })
+  }
+  if (thumbnailDataUrl) {
+    ensureCurrent()
+    await putImageThumbnail({
       id,
-      dataUrl,
-      createdAt: Date.now(),
-      source,
-      width: thumbnail.width,
-      height: thumbnail.height,
+      thumbnailDataUrl,
+      width,
+      height,
+      thumbnailVersion: THUMBNAIL_VERSION,
     })
-    if (thumbnail.thumbnailDataUrl) {
-      ensureCurrent()
-      await putImageThumbnail({
-        id,
-        thumbnailDataUrl: thumbnail.thumbnailDataUrl,
-        width: thumbnail.width,
-        height: thumbnail.height,
-        thumbnailVersion: THUMBNAIL_VERSION,
-      })
-    }
-  } else if ((await getStoredImageThumbnail(id))?.thumbnailVersion !== THUMBNAIL_VERSION) {
-    const thumbnail = await safeCreateImageThumbnail(existing.dataUrl)
-    if (
-      thumbnail.width &&
-      thumbnail.height &&
-      (existing.width !== thumbnail.width || existing.height !== thumbnail.height)
-    ) {
-      ensureCurrent()
-      await putImage({ ...existing, width: thumbnail.width, height: thumbnail.height })
-    }
-    if (thumbnail.thumbnailDataUrl) {
-      ensureCurrent()
-      await putImageThumbnail({
-        id,
-        thumbnailDataUrl: thumbnail.thumbnailDataUrl,
-        width: thumbnail.width,
-        height: thumbnail.height,
-        thumbnailVersion: THUMBNAIL_VERSION,
-      })
-    }
   }
   ensureCurrent()
   return id
@@ -626,11 +647,16 @@ export async function createImageThumbnail(
 }
 
 async function safeCreateImageThumbnail(
-  dataUrl: string,
+  source: string | Blob,
 ): Promise<Partial<Omit<StoredImageThumbnail, 'id'>>> {
+  let url: string | undefined
   try {
-    return await createImageThumbnail(dataUrl)
+    if (typeof source === 'string') return await createImageThumbnail(source)
+    url = URL.createObjectURL(source)
+    return await createImageThumbnail(url)
   } catch {
     return {}
+  } finally {
+    if (url) URL.revokeObjectURL(url)
   }
 }
