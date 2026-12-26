@@ -292,3 +292,150 @@ it('reads only page result payloads while preserving global costs, cross-page de
     await db.execute(sql`DROP TABLE page_allowed_payloads`)
   }
 })
+
+it('tags batch image artifacts with the archived media of their owner', async () => {
+  const id = 'page-artifact-owner'
+  const now = Date.now()
+  await db.insert(schema.users).values(
+    [id, 'page-artifact-stranger'].map((user) => ({
+      id: user,
+      username: user,
+      password_hash: 'fixture',
+      status: 'active' as const,
+      created_at: now,
+      updated_at: now,
+    })),
+  )
+  const session = await db.transaction((tx) => createUserSession(id, tx))
+  await db
+    .insert(schema.agent_conversations)
+    .values({ id, user_id: id, title: 'artifacts', created_at: now, updated_at: now })
+  await db.insert(schema.agent_batches).values({
+    id,
+    user_id: id,
+    conversation_id: id,
+    origin_turn_id: 'origin',
+    tool_call_id: 'plan',
+    experience: 'chat',
+    status: 'running',
+    confirmed_version: 1,
+    created_at: now,
+    updated_at: now,
+  })
+  const quote = {
+    status: 'available' as const,
+    estimatedCredits: 0,
+    estimatedChargeCredits: 0,
+    snapshots: [],
+  }
+  const keys = ['archived', 'pending', 'foreign']
+  await db.insert(schema.agent_batch_plans).values({
+    batch_id: id,
+    version: 1,
+    title: 'artifacts',
+    rule: 'show results',
+    digest: 'b'.repeat(64),
+    item_count: keys.length,
+    estimate_snapshot: { analysis: quote, generation: quote },
+    created_at: now,
+  })
+  await db.insert(schema.agent_batch_items).values(
+    keys.map((key, ordinal) => ({
+      batch_id: id,
+      version: 1,
+      key,
+      ordinal,
+      kind: 'generation' as const,
+      inputs: [],
+      prompt: key,
+      params: { model: 'fixture', provider: 'openai-compat' as const },
+      dependencies: [],
+    })),
+  )
+  const artifact = (key: string) => ({
+    artifactId: `agent_${id}-${key}_0`,
+    media: 'image' as const,
+    taskId: `${id}-${key}`,
+    outputIndex: 0,
+    mime: 'image/png',
+  })
+  for (const key of keys) {
+    const taskId = `${id}-${key}`
+    await insertTestTasks(db, {
+      id: taskId,
+      user_id: id,
+      provider: 'openai-compat',
+      model: 'fixture',
+      status: 'completed',
+      request_payload: { device_id: 'fixture', prompt: key, n: 1 },
+      submitted_at: now,
+      completed_at: now,
+    })
+    await db.insert(schema.agent_batch_attempts).values({
+      batch_id: id,
+      version: 1,
+      item_key: key,
+      attempt: 1,
+      task_id: taskId,
+      reserved_credits: 0,
+      submitted_at: now,
+      terminal_snapshot: {
+        status: 'completed',
+        completedAt: now,
+        upstreamStatus: null,
+        actualCredits: 0,
+        artifacts: [artifact(key)],
+        errorCode: null,
+        message: null,
+      },
+    })
+    if (key === 'pending') continue
+    const owner = key === 'foreign' ? 'page-artifact-stranger' : id
+    await db.insert(schema.media_objects).values({
+      id: `media-${key}`,
+      user_id: owner,
+      sha256: `batch-${key}`,
+      bytes: 1,
+      content_type: 'image/png',
+      status: 'ready',
+      reserved_bytes: 1,
+      staging_key: `staging/batch-${key}`,
+      object_key: `media/batch-${key}`,
+      preview_key: `media/batch-${key}.webp`,
+      expires_at: now + 60_000,
+      created_at: now,
+      updated_at: now,
+    })
+    await db.insert(schema.generation_records).values({
+      id: taskId,
+      user_id: owner,
+      provider: 'openai',
+      model: 'fixture',
+      status: 'completed',
+      prompt: key,
+      created_at: now,
+      revision: 1n,
+      source: { kind: 'agent', conversationId: id, turnId: 'origin', projectId: null },
+    })
+    await db.insert(schema.generation_images).values({
+      generation_id: taskId,
+      role: 'output',
+      position: 0,
+      media_id: `media-${key}`,
+    })
+  }
+  const response = await app.handle(
+    new Request(`http://localhost/api/agent/batches/${id}`, {
+      headers: { cookie: `${USER_SESSION_COOKIE}=${session}` },
+    }),
+  )
+  expect(response.status).toBe(200)
+  const page = (await response.json()) as AgentBatchPage
+  const tagged = [
+    [{ ...artifact('archived'), mediaId: 'media-archived' }],
+    [artifact('pending')],
+    [artifact('foreign')],
+  ]
+  expect(page.items.map((item) => item.execution?.artifacts)).toEqual(tagged)
+  expect(page.items.map((item) => item.attempts?.[0]?.artifacts)).toEqual(tagged)
+})
