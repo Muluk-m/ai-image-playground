@@ -48,25 +48,30 @@ const smallPngAlt = await sharp({
   .png()
   .toBuffer()
 
-const largeRaw = Buffer.alloc(512 * 512 * 3)
-for (let y = 0; y < 512; y += 1) {
-  for (let x = 0; x < 512; x += 1) {
-    const offset = (y * 512 + x) * 3
+const largeRaw = Buffer.alloc(400 * 400 * 3)
+for (let y = 0; y < 400; y += 1) {
+  for (let x = 0; x < 400; x += 1) {
+    const offset = (y * 400 + x) * 3
     largeRaw[offset] = x % 256
     largeRaw[offset + 1] = y % 256
     largeRaw[offset + 2] = (x + y) % 256
   }
 }
-const largePng = await sharp(largeRaw, { raw: { width: 512, height: 512, channels: 3 } })
+const largePng = await sharp(largeRaw, { raw: { width: 400, height: 400, channels: 3 } })
   .png({ compressionLevel: 0 })
   .toBuffer()
-const largeMaskRaw = Buffer.alloc(512 * 512 * 4, 255)
-for (let y = 200; y < 260; y += 1) {
-  for (let x = 200; x < 260; x += 1) {
-    largeMaskRaw[(y * 512 + x) * 4 + 3] = 0
+const maskSourcePng = await sharp({
+  create: { width: 1024, height: 1024, channels: 4, background: '#6386a3' },
+})
+  .png()
+  .toBuffer()
+const maskRaw = Buffer.alloc(1024 * 1024 * 4, 255)
+for (let y = 400; y < 600; y += 1) {
+  for (let x = 400; x < 600; x += 1) {
+    maskRaw[(y * 1024 + x) * 4 + 3] = 0
   }
 }
-const largeMaskPng = await sharp(largeMaskRaw, { raw: { width: 512, height: 512, channels: 4 } })
+const maskPng = await sharp(maskRaw, { raw: { width: 1024, height: 1024, channels: 4 } })
   .png()
   .toBuffer()
 
@@ -410,12 +415,20 @@ describe('BFF zero-copy reference image submission (ADR 0037 Wave 2)', () => {
     expect(durable.objects.has(`${expiringTaskId}/in/0`)).toBe(true)
 
     // Masked submission -> never zero-copies so maskedInputPlugin receives data URL
+    const maskSourceId = '77777777-7777-4777-8777-777777777778'
+    await insertReadyMedia({
+      id: maskSourceId,
+      bytes: maskSourcePng,
+      objectKey: `objects/${userId}/${maskSourceId}/v1/original`,
+      attachmentManaged: true,
+      attachmentLeaseUntil: Date.now() + 30 * 60_000,
+    })
     durable.events.length = 0
     const maskedSubmit = await submitReq({
       prompt: 'masked-edit',
-      input_images: [`aip-media:${healthyId}`],
+      input_images: [`aip-media:${maskSourceId}`],
       exact_input_indices: [0],
-      mask: `data:image/png;base64,${largeMaskPng.toString('base64')}`,
+      mask: `data:image/png;base64,${maskPng.toString('base64')}`,
     })
     expect(maskedSubmit.status).toBe(200)
     const maskedTaskId = maskedSubmit.json.request_id as string
