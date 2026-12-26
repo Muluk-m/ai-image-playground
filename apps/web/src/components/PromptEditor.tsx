@@ -447,7 +447,6 @@ export function usePromptEditor(options: PromptEditorOptions): PromptEditorApi {
 
   const blur = useCallback(() => ref.current?.blur(), [])
 
-
   const onInput = (event: React.FormEvent<HTMLDivElement>) => {
     const el = event.currentTarget
     // 删掉最后一个字符后浏览器常留 <br> 或空 span，:empty 不再匹配 → placeholder 消失。

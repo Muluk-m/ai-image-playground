@@ -6,7 +6,11 @@ import { Icon } from '../../../components/ui/icon'
 import { useTranslation } from '../../../i18n'
 import { accountScope } from '../../../lib/authScope'
 import { invalidateMediaPreview, mediaIdentity } from '../../../lib/cloudMedia'
-import { localAttachmentFailure, localAttachmentIdentity, readAttachmentUpload } from '../../../lib/localAttachmentSources'
+import {
+  localAttachmentFailure,
+  localAttachmentIdentity,
+  readAttachmentUpload,
+} from '../../../lib/localAttachmentSources'
 import { bffBaseUrl } from '../../../lib/runtimeConfig'
 
 /**

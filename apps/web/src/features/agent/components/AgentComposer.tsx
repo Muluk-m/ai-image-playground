@@ -14,9 +14,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import {
-  AttachmentTile,
-} from '../../../components/assistant-ui/elements/attachment'
+import { AttachmentTile } from '../../../components/assistant-ui/elements/attachment'
 import { Composer, ComposerAttachments } from '../../../components/assistant-ui/elements/composer'
 import {
   CreationBody,
@@ -61,11 +59,7 @@ import {
 } from '../../../lib/channels/channelStore'
 import { isVideoModeAvailable } from '../../../lib/channels/videoChannels'
 import { getAttachmentLimits } from '../../../lib/clientCapabilities'
-import {
-  blobDataUrl,
-  mediaIdentity,
-  resolveMediaSource,
-} from '../../../lib/cloudMedia'
+import { blobDataUrl, mediaIdentity, resolveMediaSource } from '../../../lib/cloudMedia'
 import { confirmImageBatch } from '../../../lib/confirmImageBatch'
 import {
   acceptImageFiles,
@@ -75,10 +69,7 @@ import {
   prepareAcceptedImageFiles,
 } from '../../../lib/imageFiles'
 import { API_MAX_IMAGES, MAX_IMAGE_MB } from '../../../lib/inputImageLimit'
-import {
-  localAttachmentIdentity,
-  readLocalAttachment,
-} from '../../../lib/localAttachmentSources'
+import { localAttachmentIdentity, readLocalAttachment } from '../../../lib/localAttachmentSources'
 import { getAtImageQuery } from '../../../lib/promptImageMentions'
 import { useStore } from '../../../store'
 import CanvasVideoParams from '../../canvas/components/CanvasVideoParams'
@@ -179,12 +170,11 @@ import { useAttachmentStackProgress } from '../lib/useAttachmentStackProgress'
 import { useAgentStore } from '../store'
 import AgentConfirmationGate, { scrollToAgentMessage } from './AgentConfirmationGate'
 import AgentParamsChip, { AgentExecutionSettings } from './AgentParamsChip'
-import ComposerAttachmentThumb from './ComposerAttachmentThumb'
 import AgentSkillBadge from './AgentSkillBadge'
+import ComposerAttachmentThumb from './ComposerAttachmentThumb'
 import { useAssetSlots } from './useAssetSlots'
 
 const STRIP_THUMB = 'h-8 w-8 shrink-0 overflow-hidden rounded-md object-cover'
-
 
 /** 附件菜单贴在回形针上方：两条目加内边距的实测高度，越界的那点由 ContextMenu 夹回视口。 */
 const ATTACH_MENU_HEIGHT = 96

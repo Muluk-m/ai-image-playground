@@ -308,7 +308,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
   const activeView = useMemo(() => clientProfileToApiProfile(activeProfile), [activeProfile])
   const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
-  const slotVariants = useMemo(() => getSubmissionImageCount(prompt, slotValues, 1), [prompt, slotValues])
+  const slotVariants = useMemo(
+    () => getSubmissionImageCount(prompt, slotValues, 1),
+    [prompt, slotValues],
+  )
   const submitImageCount = slotVariants * Math.max(1, params.n)
   // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
   const createTarget = useStore((s) => s.createTarget)

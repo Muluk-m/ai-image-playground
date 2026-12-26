@@ -2011,12 +2011,16 @@ function Flow({
     )
   }
   const [litEdgeIds, setLitEdgeIds] = useState<ReadonlySet<string> | null>(null)
-  const highlightedEdges = useMemo(() => litEdgeIds ??
-    new Set(
-      snapshot.edges
-        .filter((edge) => edge.source === selectedId || edge.target === selectedId)
-        .map((edge) => edge.id),
-    ), [litEdgeIds,snapshot.edges,selectedId])
+  const highlightedEdges = useMemo(
+    () =>
+      litEdgeIds ??
+      new Set(
+        snapshot.edges
+          .filter((edge) => edge.source === selectedId || edge.target === selectedId)
+          .map((edge) => edge.id),
+      ),
+    [litEdgeIds, snapshot.edges, selectedId],
+  )
   const litRef = useRef(litEdgeIds)
   litRef.current = litEdgeIds
   const connectDrop = (
@@ -2073,13 +2077,29 @@ function Flow({
     }
     reset()
   }
-  const cutConnection = useCallback((edgeId: string) => {
-    disconnectCanvasNodes(canvas.doc, edgeId, canvas.origin)
-    setSelectedEdges([])
-    useStore.getState().showToast(t('nodes.connectionCut'), 'success')
-  },[canvas,t])
+  const cutConnection = useCallback(
+    (edgeId: string) => {
+      disconnectCanvasNodes(canvas.doc, edgeId, canvas.origin)
+      setSelectedEdges([])
+      useStore.getState().showToast(t('nodes.connectionCut'), 'success')
+    },
+    [canvas, t],
+  )
   const overview = viewportPlan.mode === 'overview'
-  const {displayedNodes,displayedEdges}=useFlowElements({nodes,snapshot,mountedIds:overview?viewportPlan.mountedIds:null,positions:arrangementActive?arrangement.positions:null,referencePick:!!referencePick,pickableIds,connectingFrom,connections,selectedEdges,highlightedEdges,cutLabel:t('nodes.cutConnection'),cutConnection})
+  const { displayedNodes, displayedEdges } = useFlowElements({
+    nodes,
+    snapshot,
+    mountedIds: overview ? viewportPlan.mountedIds : null,
+    positions: arrangementActive ? arrangement.positions : null,
+    referencePick: !!referencePick,
+    pickableIds,
+    connectingFrom,
+    connections,
+    selectedEdges,
+    highlightedEdges,
+    cutLabel: t('nodes.cutConnection'),
+    cutConnection,
+  })
   return (
     <NodeStoryboardContext.Provider value={{ canvas, snapshot, onRun: setBatchIds }}>
       <NodeTimelineContext.Provider
