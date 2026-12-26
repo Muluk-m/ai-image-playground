@@ -17,6 +17,7 @@ interface CompressedCacheEntry {
 const compressedCache = new Map<string, CompressedCacheEntry>()
 const compressedInFlight = new Map<string, Promise<string>>()
 let compressedCacheBytes = 0
+let compressedCacheGeneration = 0
 
 function evictCompressedCache(): void {
   while (
@@ -32,6 +33,7 @@ function evictCompressedCache(): void {
 }
 
 export function clearCompressedInputImageCache(): void {
+  compressedCacheGeneration += 1
   compressedCache.clear()
   compressedInFlight.clear()
   compressedCacheBytes = 0
@@ -104,6 +106,7 @@ async function compressOne(dataUrl: string): Promise<string> {
   const pending = compressedInFlight.get(key)
   if (pending) return pending
 
+  const generation = compressedCacheGeneration
   const task = (async () => {
     try {
       const image = await loadImage(dataUrl)
@@ -125,7 +128,7 @@ async function compressOne(dataUrl: string): Promise<string> {
       const output =
         foreign || getDataUrlDecodedByteSize(compressed) < originalBytes ? compressed : dataUrl
       const outputBytes = output.length
-      if (outputBytes <= MAX_COMPRESSED_CACHE_BYTES) {
+      if (generation === compressedCacheGeneration && outputBytes <= MAX_COMPRESSED_CACHE_BYTES) {
         const previous = compressedCache.get(key)
         if (previous) compressedCacheBytes = Math.max(0, compressedCacheBytes - previous.bytes)
         compressedCache.delete(key)

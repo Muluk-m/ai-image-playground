@@ -23,6 +23,7 @@ export const DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS = 30_000
 const MAX_CACHE_ENTRIES = 24
 const MAX_WARMUP_PER_BATCH = 4
 const MAX_WARMUP_IN_FLIGHT = 2
+const DEFAULT_UPLOAD_CONCURRENCY = 4
 const LEASE_SAFETY_MARGIN_MS = 5 * 60_000
 const DEFAULT_CACHE_TTL_MS = 10 * 60_000
 const DIRECT_SUBMIT_HEADER_RE = /^data:(image\/(?:jpeg|png|webp));base64$/
@@ -36,6 +37,7 @@ interface CachedDirectMedia {
 interface InFlightDirectMedia {
   readonly controller: AbortController
   readonly promise: Promise<CachedDirectMedia | null>
+  readonly generation: number
   waiters: number
   background: boolean
   backgroundTimer?: ReturnType<typeof setTimeout>
@@ -48,6 +50,7 @@ export interface DirectSubmitMediaResolution {
 }
 
 let cacheScope: string | null = null
+let cacheGeneration = 0
 let backgroundWarmupsInFlight = 0
 const cached = new Map<string, CachedDirectMedia>()
 const inFlight = new Map<string, InFlightDirectMedia>()
@@ -65,6 +68,31 @@ function syncCacheScope(): void {
   if (next === cacheScope) return
   clearDirectSubmitMediaCache()
   cacheScope = next
+}
+
+/**
+ * 依据服务端下发的附件上传并发度计算后台预热配额，始终至少为前台提交/附件留出 1 路并发；
+ * 限制为 1 时禁用后台预热，防止慢网下前台请求被后台预热阻塞。
+ */
+function warmupConcurrencyBudget(): number {
+  const configured = getAttachmentLimits()?.uploadConcurrency
+  const effectiveLimit =
+    typeof configured === 'number' && Number.isFinite(configured) && configured >= 1
+      ? Math.floor(configured)
+      : DEFAULT_UPLOAD_CONCURRENCY
+  return Math.min(MAX_WARMUP_IN_FLIGHT, Math.max(0, effectiveLimit - 1))
+}
+
+function acquireBackgroundSlot(generation: number): boolean {
+  if (generation !== cacheGeneration) return false
+  if (backgroundWarmupsInFlight >= warmupConcurrencyBudget()) return false
+  backgroundWarmupsInFlight += 1
+  return true
+}
+
+function releaseBackgroundSlot(generation: number): void {
+  if (generation !== cacheGeneration) return
+  backgroundWarmupsInFlight = Math.max(0, backgroundWarmupsInFlight - 1)
 }
 
 /**
@@ -152,26 +180,35 @@ function clearBackgroundTimer(entry: InFlightDirectMedia): void {
   }
 }
 
-function startUpload(key: string, url: string, background: boolean): InFlightDirectMedia {
+function releaseEntryBackground(entry: InFlightDirectMedia): void {
+  if (!entry.background) return
+  entry.background = false
+  releaseBackgroundSlot(entry.generation)
+}
+
+/**
+ * 启动一次直传。若 `background === true`，调用方已提前通过 `acquireBackgroundSlot(generation)`
+ * 占好后台槽位，所有权移交给本条目（结束/超时/清缓存时释放）。
+ */
+function startUpload(
+  key: string,
+  url: string,
+  background: boolean,
+  generation: number,
+): InFlightDirectMedia {
   const sameAccount = accountScope()
   const expectedScope = cacheScope ?? currentCacheScope()
   const controller = new AbortController()
-  if (background) backgroundWarmupsInFlight += 1
-
-  const releaseBackgroundSlot = () => {
-    if (!entry.background) return
-    entry.background = false
-    backgroundWarmupsInFlight = Math.max(0, backgroundWarmupsInFlight - 1)
-  }
 
   const cleanup = () => {
     clearBackgroundTimer(entry)
-    releaseBackgroundSlot()
+    releaseEntryBackground(entry)
     if (inFlight.get(key) === entry) inFlight.delete(key)
   }
 
   const entry: InFlightDirectMedia = {
     controller,
+    generation,
     waiters: 0,
     background,
     promise: uploadMediaSource(url, {
@@ -180,7 +217,12 @@ function startUpload(key: string, url: string, background: boolean): InFlightDir
     }).then(
       (uploaded): CachedDirectMedia | null => {
         cleanup()
-        if (!uploaded?.id || !sameAccount() || currentCacheScope() !== expectedScope) {
+        if (
+          generation !== cacheGeneration ||
+          !uploaded?.id ||
+          !sameAccount() ||
+          currentCacheScope() !== expectedScope
+        ) {
           return null
         }
         const now = Date.now()
@@ -213,7 +255,7 @@ function startUpload(key: string, url: string, background: boolean): InFlightDir
     entry.backgroundTimer = setTimeout(() => {
       entry.backgroundTimer = undefined
       if (entry.waiters > 0) return
-      releaseBackgroundSlot()
+      releaseEntryBackground(entry)
       if (inFlight.get(key) === entry) inFlight.delete(key)
       controller.abort()
     }, DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS)
@@ -225,8 +267,8 @@ function startUpload(key: string, url: string, background: boolean): InFlightDir
 
 /**
  * 附参考图时在后台静默预传到对象存储并写入会话缓存，把点击发送时的直传 RTT 提前到打字阶段。
- * 默认先走与 `callImageApi` 同一套压缩（并共享压缩结果缓存），避免提交时因压缩图字节不同而未命中；
- * 单批超 4 张或在途预热满 2 张时跳过，避免挤占全局 `slots(4)` 上传队列。
+ * 容量准入位于压缩之前：按 `uploadConcurrency - 1` 共享有界后台配额（压缩与上传共用同一槽位），
+ * 满载、单批超 4 张或并发限制为 1 时直接跳过，避免触发多余的 Canvas 解码编码或挤占前台上传槽位。
  */
 export function warmDirectSubmitMedia(
   urls: readonly string[],
@@ -234,35 +276,68 @@ export function warmDirectSubmitMedia(
 ): void {
   syncCacheScope()
   if (!urls.length || urls.length > MAX_WARMUP_PER_BATCH || !canUseDirectSubmitUpload()) return
+  const budget = warmupConcurrencyBudget()
+  if (budget <= 0) return
+  const generation = cacheGeneration
   const sameAccount = accountScope()
   const expectedScope = cacheScope ?? currentCacheScope()
   const unique = [...new Set(urls)].filter((url) => url.startsWith('data:image/'))
   if (!unique.length) return
   const compress = options?.compress !== false
 
-  const enqueue = (preparedUrl: string) => {
-    if (!sameAccount() || currentCacheScope() !== expectedScope) return
-    if (backgroundWarmupsInFlight >= MAX_WARMUP_IN_FLIGHT) return
-    if (!isEligibleDataUrl(preparedUrl)) return
+  const startPreparedWithSlot = (preparedUrl: string): boolean => {
+    if (generation !== cacheGeneration || !sameAccount() || currentCacheScope() !== expectedScope) {
+      return false
+    }
+    if (!isEligibleDataUrl(preparedUrl)) return false
     const key = fingerprintDataUrl(preparedUrl)
-    const now = Date.now()
-    if (readCached(key, now)) return
+    if (readCached(key)) return false
     const existing = inFlight.get(key)
-    if (existing && !existing.controller.signal.aborted) return
-    startUpload(key, preparedUrl, true)
+    if (existing && !existing.controller.signal.aborted) return false
+    startUpload(key, preparedUrl, true, generation)
+    return true
   }
 
   if (!compress) {
-    for (const url of unique) enqueue(url)
+    for (const url of unique) {
+      if (!acquireBackgroundSlot(generation)) break
+      if (!startPreparedWithSlot(url)) releaseBackgroundSlot(generation)
+    }
     return
   }
 
+  // 在压缩前逐张申请后台配额，避免在槽位已满时仍做昂贵的图片解码与 Canvas 编码。
+  const admitted: string[] = []
+  for (const url of unique) {
+    if (!acquireBackgroundSlot(generation)) break
+    admitted.push(url)
+  }
+  if (!admitted.length) return
+
   void (async () => {
+    let remainingSlots = admitted.length
     try {
-      const prepared = await compressInputImageDataUrls(unique)
-      for (const url of prepared) enqueue(url)
+      for (const rawUrl of admitted) {
+        if (
+          generation !== cacheGeneration ||
+          !sameAccount() ||
+          currentCacheScope() !== expectedScope
+        ) {
+          break
+        }
+        const [preparedUrl] = await compressInputImageDataUrls([rawUrl])
+        remainingSlots -= 1
+        if (!preparedUrl || !startPreparedWithSlot(preparedUrl)) {
+          releaseBackgroundSlot(generation)
+        }
+      }
     } catch {
       // 后台预热失败一律静默忽略。
+    } finally {
+      while (remainingSlots > 0) {
+        remainingSlots -= 1
+        releaseBackgroundSlot(generation)
+      }
     }
   })()
 }
@@ -291,7 +366,7 @@ export function resolveDirectSubmitMedia(
   const candidate = inFlight.get(key)
   const existing = candidate && !candidate.controller.signal.aborted ? candidate : undefined
   const reused = existing !== undefined
-  const entry = existing ?? startUpload(key, url, false)
+  const entry = existing ?? startUpload(key, url, false, cacheGeneration)
   // 前台提交接管后立即取消后台预热短超时，避免提交过程中被后台计时器提前掐断。
   clearBackgroundTimer(entry)
   entry.waiters += 1
@@ -305,10 +380,7 @@ export function resolveDirectSubmitMedia(
       entry.waiters = Math.max(0, entry.waiters - 1)
       if (timedOut && entry.waiters === 0) {
         clearBackgroundTimer(entry)
-        if (entry.background) {
-          entry.background = false
-          backgroundWarmupsInFlight = Math.max(0, backgroundWarmupsInFlight - 1)
-        }
+        releaseEntryBackground(entry)
         if (inFlight.get(key) === entry) inFlight.delete(key)
         entry.controller.abort()
       }
@@ -338,8 +410,10 @@ export function evictDirectSubmitMedia(urls: readonly string[]): void {
 }
 
 export function clearDirectSubmitMediaCache(): void {
+  cacheGeneration += 1
   for (const entry of inFlight.values()) {
     clearBackgroundTimer(entry)
+    entry.background = false
     entry.controller.abort()
   }
   inFlight.clear()

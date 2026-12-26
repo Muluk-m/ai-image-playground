@@ -843,4 +843,135 @@ describe('预签名直传输入图（PR-5.5）', () => {
     expect(result).toEqual({ inputs: [largeDataUrl], exactIndices: [] })
     expect(observedSignal?.aborted).toBe(true)
   })
+
+  it('缓存命中的 aip-media 遇 BFF 400 invalid_input_image 时淘汰缓存并沿用原幂等键内联重试一次', async () => {
+    const uploadSpy = vi.fn().mockResolvedValue({
+      id: '33333333-4444-4555-8666-777777777777',
+      sha256: 'ghi',
+    })
+    const { callQueueChannelApi, prepareDirectSubmitInputs } = await enableDirectUpload(uploadSpy)
+    // 先预热写入会话缓存，使随后提交命中缓存（uploadCacheHits = 1）。
+    await prepareDirectSubmitInputs([largeDataUrl])
+    expect(uploadSpy).toHaveBeenCalledTimes(1)
+
+    let submitCount = 0
+    const submitBodies: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/submit')) {
+        submitCount += 1
+        submitBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+        if (submitCount === 1) {
+          return new Response(
+            JSON.stringify({ error: 'invalid_input_image', message: '输入图片不存在' }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify({ request_id: 'rid-retried-1', status: 'queued' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          request_id: 'rid-retried-1',
+          status: 'failed',
+          submitted_at: Date.now(),
+          error: { message: 'stop-after-retry', type: 'unknown' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    await expect(
+      callQueueChannelApi(
+        {
+          ...mockOpts(),
+          clientRequestId: 'req-cache-400-1',
+          inputImageDataUrls: [largeDataUrl],
+        },
+        mockProfile('openai-compat'),
+        mockChannel('openai-compat'),
+      ),
+    ).rejects.toThrow('stop-after-retry')
+
+    expect(submitCount).toBe(2)
+    expect(submitBodies[0]?.input_images).toEqual([
+      'aip-media:33333333-4444-4555-8666-777777777777',
+    ])
+    expect(submitBodies[0]?.exact_input_indices).toEqual([0])
+    expect(submitBodies[1]?.client_request_id).toBe('req-cache-400-1')
+    expect(submitBodies[1]?.input_images).toEqual([largeDataUrl])
+    expect(submitBodies[1]?.exact_input_indices).toBeUndefined()
+
+    // 缓存已被淘汰：再次准备同一张图会重新触发上传。
+    await prepareDirectSubmitInputs([largeDataUrl])
+    expect(uploadSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('非缓存命中直传遇 BFF 400 invalid_input_image 时直接抛错不重复内联重试', async () => {
+    const uploadSpy = vi.fn().mockResolvedValue({
+      id: '44444444-5555-4666-8777-888888888888',
+      sha256: 'jkl',
+    })
+    const { callQueueChannelApi } = await enableDirectUpload(uploadSpy)
+    let submitCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/submit')) submitCount += 1
+      return new Response(
+        JSON.stringify({ error: 'invalid_input_image', message: '输入图片无效' }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    await expect(
+      callQueueChannelApi(
+        {
+          ...mockOpts(),
+          clientRequestId: 'req-fresh-400-1',
+          inputImageDataUrls: [largeDataUrl],
+        },
+        mockProfile('openai-compat'),
+        mockChannel('openai-compat'),
+      ),
+    ).rejects.toThrow()
+
+    expect(submitCount).toBe(1)
+  })
+
+  it('缓存命中提交遇 400 期间若已切账号则中止，禁止将旧账号图片重发到新账号', async () => {
+    const uploadSpy = vi.fn().mockResolvedValue({
+      id: '55555555-6666-4777-8888-999999999999',
+      sha256: 'mno',
+    })
+    const { callQueueChannelApi, prepareDirectSubmitInputs } = await enableDirectUpload(uploadSpy)
+    const { setClientStorageScope } = await import('../../../lib/authScope')
+    await prepareDirectSubmitInputs([largeDataUrl])
+
+    let submitCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/submit')) {
+        submitCount += 1
+        setClientStorageScope('other-user-after-submit')
+      }
+      return new Response(JSON.stringify({ error: 'invalid_input_image', message: '无权访问' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    await expect(
+      callQueueChannelApi(
+        {
+          ...mockOpts(),
+          clientRequestId: 'req-scope-400-1',
+          inputImageDataUrls: [largeDataUrl],
+        },
+        mockProfile('openai-compat'),
+        mockChannel('openai-compat'),
+      ),
+    ).rejects.toThrow('media_scope_changed')
+
+    expect(submitCount).toBe(1)
+  })
 })

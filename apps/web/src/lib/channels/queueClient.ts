@@ -179,6 +179,7 @@ export async function callQueueChannelApi(
   if (!provider) {
     throw new UserFacingError(i18next.t('dispatch.unsupportedModel', { ns: 'lib' }))
   }
+  const sameAccount = accountScope()
   let uploadCacheHits = 0
   const prepared = await prepareDirectSubmitInputs(opts.inputImageDataUrls, {
     onMetrics: (metrics) => {
@@ -208,6 +209,8 @@ export async function callQueueChannelApi(
   } catch (error) {
     if (prepared.exactIndices.length > 0 && submitErrorCodeOf(error) === 'invalid_input_image') {
       evictDirectSubmitMedia(opts.inputImageDataUrls)
+      // 首次提交等待期间若已切账号，禁止把旧账号的图片与提示词重发到新账号。
+      if (!sameAccount()) throw new Error('media_scope_changed')
       // 缓存命中的媒体可能因客户端时钟偏差在服务端提前过期：淘汰缓存后用原始内联字节原样重试一次，
       // 沿用同一个 clientRequestId（上次 400 未建任务，不会双扣费）。
       if (uploadCacheHits > 0) {
@@ -531,6 +534,7 @@ export async function submitVideoRequest(input: VideoSubmitInput): Promise<strin
       i18next.t('queue.unsupportedKindVideo', { ns: 'lib', kind: input.channel.kind }),
     )
   }
+  const sameAccount = accountScope()
   let uploadCacheHits = 0
   const prepared = await prepareDirectSubmitInputs(input.inputImageDataUrls, {
     onMetrics: (metrics) => {
@@ -562,6 +566,7 @@ export async function submitVideoRequest(input: VideoSubmitInput): Promise<strin
   } catch (error) {
     if (prepared.exactIndices.length > 0 && submitErrorCodeOf(error) === 'invalid_input_image') {
       evictDirectSubmitMedia(input.inputImageDataUrls)
+      if (!sameAccount()) throw new Error('media_scope_changed')
       if (uploadCacheHits > 0) {
         assertImageInputPayloadSize(
           input.inputImageDataUrls.reduce((sum, url) => sum + getDataUrlEncodedByteSize(url), 0),

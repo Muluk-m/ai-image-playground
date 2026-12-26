@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   directExact: true,
   syncCap: true,
   attachCap: true,
+  uploadConcurrency: undefined as number | undefined,
   storageScope: 'media:user-a',
   backend: 'https://api.muvloom.online',
   scopeVersion: 0,
@@ -47,7 +48,10 @@ vi.mock('../../lib/compressInputImage', async (importOriginal) => {
 })
 
 vi.mock('../../lib/clientCapabilities', () => ({
-  getAttachmentLimits: () => undefined,
+  getAttachmentLimits: () =>
+    state.uploadConcurrency !== undefined
+      ? { uploadConcurrency: state.uploadConcurrency }
+      : undefined,
   getMediaLimits: () => undefined,
   isClientCapabilityEnabled: (name: string) =>
     name === 'accounts:sync'
@@ -92,6 +96,7 @@ describe('directSubmitMediaCache', () => {
     state.directExact = true
     state.syncCap = true
     state.attachCap = true
+    state.uploadConcurrency = undefined
     state.storageScope = 'media:user-a'
     state.backend = 'https://api.muvloom.online'
     state.scopeVersion += 1
@@ -289,5 +294,58 @@ describe('directSubmitMediaCache', () => {
     const result = await resolveDirectSubmitMedia(dataUrl, { timeoutMs: 20 })
     expect(result).toEqual({ url: dataUrl, promoted: false, cacheHit: false })
     expect(observedSignal?.aborted).toBe(true)
+  })
+
+  it('respects server uploadConcurrency budget and gates compression when full', async () => {
+    state.uploadSpy.mockImplementation(() => new Promise(() => {}))
+    const urls = [1, 2, 3].map((i) => makeLargePngDataUrl(80 + i))
+
+    // uploadConcurrency = 1 disables background warmup completely (leaves the sole slot for foreground).
+    state.uploadConcurrency = 1
+    warmDirectSubmitMedia([urls[0]!])
+    expect(state.compressSpy).not.toHaveBeenCalled()
+    expect(state.uploadSpy).not.toHaveBeenCalled()
+
+    // uploadConcurrency = 2 allows only 1 background warmup slot and skips compressing excess items.
+    state.uploadConcurrency = 2
+    warmDirectSubmitMedia([urls[0]!, urls[1]!])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state.compressSpy).toHaveBeenCalledTimes(1)
+    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+
+    // Subsequent warmup while full must not start extra compression.
+    warmDirectSubmitMedia([urls[2]!])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(state.compressSpy).toHaveBeenCalledTimes(1)
+    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not undercount new generation warmup budget when old aborted upload settles late', async () => {
+    let rejectOld!: (err: Error) => void
+    state.uploadSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectOld = reject
+          }),
+      )
+      .mockImplementation(() => new Promise(() => {}))
+
+    const [a, b, c, d] = [1, 2, 3, 4].map((i) => makeLargePngDataUrl(90 + i))
+    warmDirectSubmitMedia([a!], { compress: false })
+    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+
+    // Switch account while old warmup promise is still unsettled.
+    switchScope('media:user-b')
+    warmDirectSubmitMedia([b!, c!], { compress: false })
+    expect(state.uploadSpy).toHaveBeenCalledTimes(3)
+
+    // Old warmup settles late; must NOT decrement new generation's in-flight counter.
+    rejectOld(new Error('aborted'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // New generation is still at MAX_WARMUP_IN_FLIGHT (2), so a 3rd warmup must be rejected.
+    warmDirectSubmitMedia([d!], { compress: false })
+    expect(state.uploadSpy).toHaveBeenCalledTimes(3)
   })
 })
