@@ -21,6 +21,7 @@ import { type BffTransaction, loadMeteringPort } from '../../../../lib/billing-p
 import { isCapabilityEnabled } from '../../../../lib/capabilities'
 import { queueTaskOutcome } from '../../../execution'
 import { type AgentToolContext, AgentToolError, queueArtifacts } from '../../contracts'
+import { artifactMediaAttacher } from '../../conversation/artifact-media'
 import { lockConversation } from '../../conversation/generation-drafts'
 import { prepareBatchAnalysis } from './analysis-preparation'
 import { readBatchAnalysisSummary, readBatchSourceSummary } from './analysis-summary'
@@ -765,17 +766,26 @@ export async function readAgentBatchPlan(
     if (rows.length < 100) break
     afterTaskId = rows[rows.length - 1]!.taskId
   }
-  const withCredits = (entry: AgentBatchItemExecution): AgentBatchItemExecution => {
+  // 归档在任务完成之后，快照里没有媒体 id；每次读取现补，缩略图才不必下载原图。
+  const attachMedia = await artifactMediaAttacher(
+    userId,
+    page.items.flatMap((item) => (item.attempts ?? []).flatMap((one) => one.artifacts ?? [])),
+  )
+  const settled = (entry: AgentBatchItemExecution): AgentBatchItemExecution => {
     const value = pageCredits.get(entry.taskId)
-    return value === undefined || entry.analysis ? entry : { ...entry, actualCredits: value }
+    return {
+      ...entry,
+      ...(value === undefined || entry.analysis ? {} : { actualCredits: value }),
+      ...(attachMedia && entry.artifacts ? { artifacts: entry.artifacts.map(attachMedia) } : {}),
+    }
   }
   return {
     ...page,
     batch: { ...page.batch, actualCredits },
     items: page.items.map((item) => ({
       ...item,
-      ...(item.execution ? { execution: withCredits(item.execution) } : {}),
-      ...(item.attempts ? { attempts: item.attempts.map(withCredits) } : {}),
+      ...(item.execution ? { execution: settled(item.execution) } : {}),
+      ...(item.attempts ? { attempts: item.attempts.map(settled) } : {}),
     })),
   }
 }
