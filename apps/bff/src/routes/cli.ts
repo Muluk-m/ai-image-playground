@@ -59,7 +59,7 @@ import {
   videoCapabilities,
 } from '../lib/cli/videos'
 import { log } from '../lib/logger'
-import { resolveMediaInputs } from '../lib/mediaInputs'
+import { resolveSubmissionMediaInputs } from '../lib/mediaInputs'
 import { requireUser } from '../lib/user-auth'
 import { sessionClientFromRequest } from '../lib/user-session'
 import { type CreateQueueTaskOutcome, createQueueTask } from '../modules/execution'
@@ -537,10 +537,11 @@ export const cliApiRoutes = new Elysia()
       const prepared = await prepareImageRequest(cli.user.id, body)
       await assertReferenceMedia(cli.user.id, prepared.normalized.reference_media_ids)
       const submit = toSubmitRequest(prepared)
-      const inputImages = await withMediaErrors(() =>
-        resolveMediaInputs(cli.user.id, submit.input_images, {
+      const { inputImages, preArchived } = await withMediaErrors(() =>
+        resolveSubmissionMediaInputs(cli.user.id, submit.input_images, {
           masked: false,
           signal: request.signal,
+          allowZeroCopy: isCapabilityEnabled('accounts:sync'),
         }),
       )
       const outcome = await createQueueTask({
@@ -551,6 +552,7 @@ export const cliApiRoutes = new Elysia()
         strictImageRequest: true,
         promptShaping: { originalPrompt: prepared.normalized.prompt },
         ...(body.max_credits === undefined ? {} : { maxCredits: body.max_credits }),
+        ...(preArchived?.size ? { preArchivedInputs: preArchived } : {}),
         request: {
           ...submit,
           ...(inputImages ? { input_images: inputImages } : {}),
@@ -614,10 +616,11 @@ export const cliApiRoutes = new Elysia()
       const rawInputs = prepared.inputMediaIds.length
         ? prepared.inputMediaIds.map((id) => `aip-media:${id}`)
         : undefined
-      const inputImages = await withMediaErrors(() =>
-        resolveMediaInputs(cli.user.id, rawInputs, {
+      const { inputImages, preArchived } = await withMediaErrors(() =>
+        resolveSubmissionMediaInputs(cli.user.id, rawInputs, {
           masked: false,
           signal: request.signal,
+          allowZeroCopy: isCapabilityEnabled('accounts:sync'),
         }),
       )
       const outcome = await createQueueTask({
@@ -628,6 +631,7 @@ export const cliApiRoutes = new Elysia()
         strictImageRequest: true,
         video: prepared.video,
         ...(body.max_credits === undefined ? {} : { maxCredits: body.max_credits }),
+        ...(preArchived?.size ? { preArchivedInputs: preArchived } : {}),
         request: {
           prompt: prepared.normalized.prompt,
           n: 1,

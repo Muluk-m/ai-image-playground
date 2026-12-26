@@ -1,3 +1,4 @@
+import type { PreArchivedInputImage } from '@image-playground/shared'
 import { and, eq, inArray, isNotNull, like } from 'drizzle-orm'
 import sharp from 'sharp'
 import { config } from '../config'
@@ -9,6 +10,9 @@ import { ObjectStoreHttpError, objectStore } from './objectStore'
 /** 提交里按云媒体身份给的输入图：`aip-media:<media_objects.id>`。 */
 export const MEDIA_INPUT_PATTERN = '^aip-media:[0-9a-f-]{36}$'
 const MEDIA_INPUT = /^aip-media:([0-9a-f-]{36})$/i
+const SHA256_HEX = /^[a-f0-9]{64}$/
+/** 附件直传零拷贝要求剩余租约至少覆盖提交窗口，避免落库前被过期附件清理撞上。 */
+const ZERO_COPY_ATTACHMENT_LEASE_MARGIN_MS = 5 * 60_000
 
 // 与前端 `compressInputImage` 同一口径：长边 2048，小于 256KB 且上游认得的格式原样放行。
 const MAX_EDGE = 2048
@@ -58,23 +62,39 @@ async function compressed(bytes: Uint8Array, contentType: string): Promise<strin
   return dataUrl(bytes, contentType)
 }
 
+export interface ResolvedSubmissionMediaInputs {
+  /** 传给队列请求的输入图列表：零拷贝项保留 `aip-media:<id>` 占位，其余为 data URL。 */
+  readonly inputImages: string[] | undefined
+  /** 零拷贝命中的输入下标 → 已落盘的 durable 对象引用与内容 sha256。 */
+  readonly preArchived?: ReadonlyMap<number, PreArchivedInputImage>
+}
+
+export interface ResolveSubmissionMediaOptions {
+  readonly masked: boolean
+  /** 仅对这些输入下标保持原字节不二次压缩（工作台预签名直传的本地图），避免影响同请求内既有云媒体。 */
+  readonly exactIndices?: ReadonlySet<number>
+  /** 请求自己的取消信号：客户端断开后不再替它等对象存储。 */
+  readonly signal?: AbortSignal
+  /** 仅当 `accounts:sync` 开启（任务输入落 durable store）时允许零拷贝直通。 */
+  readonly allowZeroCopy?: boolean
+  /** 画布候选任务不写 `generation` 引用，统一禁零拷贝以保任务 30 天期内提升/查看仍可读到输入图。 */
+  readonly candidate?: boolean
+}
+
 /**
- * 把按媒体身份给的输入图在服务端换成 data URL，后面的归档、计价、上游调用一概不变。
- * 字节从对象存储直接读，不再经浏览器下载一遍再整份 base64 传上来。媒体必须属于这个用户、
- * 已就绪且是图片。带遮罩时不缩放：原生遮罩要求与主图同尺寸。
+ * 解析提交中的 `aip-media:<id>` 输入图：
+ * - 满足零拷贝条件（非遮罩、durable、上游原生格式、真实 sha256、exact 或 <=256KB、非候选临时附件且租约充裕）
+ *   的项直接返回 `preArchived` 引用，提交链路不再从对象存储下载也不再复制到 `${taskId}/in/${index}`；
+ * - 其余项照旧按并发上限读取并按需压缩为 data URL。
  */
-export async function resolveMediaInputs(
+export async function resolveSubmissionMediaInputs(
   userId: string | null,
   inputs: readonly string[] | undefined,
-  options: {
-    readonly masked: boolean
-    /** 仅对这些输入下标保持原字节不二次压缩（工作台预签名直传的本地图），避免影响同请求内既有云媒体。 */
-    readonly exactIndices?: ReadonlySet<number>
-    /** 请求自己的取消信号：客户端断开后不再替它等对象存储。 */
-    readonly signal?: AbortSignal
-  },
-): Promise<string[] | undefined> {
-  if (!inputs?.some((input) => MEDIA_INPUT.test(input))) return inputs ? [...inputs] : inputs
+  options: ResolveSubmissionMediaOptions,
+): Promise<ResolvedSubmissionMediaInputs> {
+  if (!inputs?.some((input) => MEDIA_INPUT.test(input))) {
+    return { inputImages: inputs ? [...inputs] : inputs }
+  }
   if (!userId) throw new MediaInputError('按媒体引用输入图需要登录')
   const indexedIds = inputs.map((input) => MEDIA_INPUT.exec(input)?.[1]?.toLowerCase() ?? null)
   const ids = [...new Set(indexedIds.filter((id): id is string => id !== null))]
@@ -85,6 +105,9 @@ export async function resolveMediaInputs(
       storageScope: schema.media_objects.storage_scope,
       contentType: schema.media_objects.content_type,
       bytes: schema.media_objects.bytes,
+      sha256: schema.media_objects.sha256,
+      attachmentManaged: schema.media_objects.attachment_managed,
+      attachmentLeaseUntil: schema.media_objects.attachment_lease_until,
     })
     .from(schema.media_objects)
     .where(
@@ -104,33 +127,96 @@ export async function resolveMediaInputs(
     if (row.bytes > config.operator.quotas['sync:asset-image-bytes'])
       throw new MediaInputError('输入图片过大')
   }
+
+  const now = Date.now()
+  const preArchived = new Map<number, PreArchivedInputImage>()
   const needExact = new Set<string>()
   const needCompressed = new Set<string>()
   for (let index = 0; index < indexedIds.length; index += 1) {
     const id = indexedIds[index]
     if (!id) continue
-    if (options.masked || options.exactIndices?.has(index)) needExact.add(id)
+    const row = found.get(id)!
+    const wantExact = options.masked || Boolean(options.exactIndices?.has(index))
+    const passthrough = wantExact || row.bytes <= PASSTHROUGH_BYTES
+    const attachmentSafe =
+      !row.attachmentManaged ||
+      (row.attachmentLeaseUntil !== null &&
+        row.attachmentLeaseUntil > now + ZERO_COPY_ATTACHMENT_LEASE_MARGIN_MS)
+    const canZeroCopy =
+      Boolean(options.allowZeroCopy) &&
+      !options.masked &&
+      !options.candidate &&
+      passthrough &&
+      row.storageScope === 'durable' &&
+      UPSTREAM_TYPES.has(row.contentType) &&
+      SHA256_HEX.test(row.sha256) &&
+      attachmentSafe
+    if (canZeroCopy) {
+      preArchived.set(index, {
+        ref: {
+          store: 'durable',
+          object: row.key!,
+          mime: row.contentType,
+          media_id: row.id,
+        },
+        sha256: row.sha256,
+      })
+      continue
+    }
+    if (wantExact) needExact.add(id)
     else needCompressed.add(id)
   }
-  // 按媒体 ID 调度并在单次读取内产出该 ID 所需的精确/压缩变体，完成后立即释放原图字节，
-  // 将在途原图内存峰值严格限制在 LOAD_CONCURRENCY（3 张）以内。
+
+  // 仅读取未命中零拷贝的媒体 ID：全量命中零拷贝时 0 次对象存储往返。
+  const toRead = ids.filter((id) => needExact.has(id) || needCompressed.has(id))
   const resolved = new Map<string, string>()
-  const queue = [...ids]
-  const worker = async () => {
-    for (let id = queue.shift(); id; id = queue.shift()) {
-      const row = found.get(id)!
-      const bytes = await readInput(id, row.key!, row.storageScope, options.signal)
-      if (needExact.has(id)) resolved.set(`${id}:1`, await exact(bytes, row.contentType))
-      if (needCompressed.has(id)) resolved.set(`${id}:0`, await compressed(bytes, row.contentType))
+  if (toRead.length > 0) {
+    const queue = [...toRead]
+    const worker = async () => {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        const row = found.get(id)!
+        const bytes = await readInput(id, row.key!, row.storageScope, options.signal)
+        if (needExact.has(id)) resolved.set(`${id}:1`, await exact(bytes, row.contentType))
+        if (needCompressed.has(id))
+          resolved.set(`${id}:0`, await compressed(bytes, row.contentType))
+      }
     }
+    await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, queue.length) }, worker))
   }
-  await Promise.all(Array.from({ length: Math.min(LOAD_CONCURRENCY, queue.length) }, worker))
-  return inputs.map((input, index) => {
+  const inputImages = inputs.map((input, index) => {
     const id = indexedIds[index]
     if (!id) return input
+    if (preArchived.has(index)) return `aip-media:${id}`
     const wantExact = options.masked || Boolean(options.exactIndices?.has(index))
     return resolved.get(`${id}:${wantExact ? 1 : 0}`)!
   })
+  return {
+    inputImages,
+    ...(preArchived.size > 0 ? { preArchived } : {}),
+  }
+}
+
+/**
+ * 把按媒体身份给的输入图在服务端换成 data URL，后面的归档、计价、上游调用一概不变。
+ * 字节从对象存储直接读，不再经浏览器下载一遍再整份 base64 传上来。媒体必须属于这个用户、
+ * 已就绪且是图片。带遮罩时不缩放：原生遮罩要求与主图同尺寸。
+ */
+export async function resolveMediaInputs(
+  userId: string | null,
+  inputs: readonly string[] | undefined,
+  options: {
+    readonly masked: boolean
+    /** 仅对这些输入下标保持原字节不二次压缩（工作台预签名直传的本地图），避免影响同请求内既有云媒体。 */
+    readonly exactIndices?: ReadonlySet<number>
+    /** 请求自己的取消信号：客户端断开后不再替它等对象存储。 */
+    readonly signal?: AbortSignal
+  },
+): Promise<string[] | undefined> {
+  const { inputImages } = await resolveSubmissionMediaInputs(userId, inputs, {
+    ...options,
+    allowZeroCopy: false,
+  })
+  return inputImages
 }
 
 function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {

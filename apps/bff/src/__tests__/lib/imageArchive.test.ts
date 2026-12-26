@@ -203,6 +203,56 @@ describe('durable input lifecycle', () => {
     expect(await durableGenerationInputs(request)).toBe(request)
     expect([...durable.events, ...store.events]).toEqual([])
   })
+
+  it('skips pending marker and object writes when all durable inputs are pre-archived', async () => {
+    const preRef = {
+      store: 'durable' as const,
+      object: 'objects/u1/m1/v1/original',
+      mime: 'image/jpeg',
+      media_id: 'm1',
+    }
+    const jpegBytes = Buffer.from(JPEG_8X8_BASE64, 'base64')
+    await durable.write(preRef.object, new Uint8Array(jpegBytes), 'image/jpeg')
+    durable.events.length = 0
+
+    const archived = await archiveInputImages(
+      'task-zc',
+      { prompt: 'p', input_images: ['aip-media:m1'] },
+      {
+        durable: true,
+        preArchivedInputs: new Map([[0, { ref: preRef, sha256: 'a'.repeat(64) }]]),
+      },
+    )
+    expect(archived.input_images).toEqual([preRef])
+    expect(durable.events).toEqual([])
+    expect(store.events).toEqual([])
+
+    const hydrated = await hydrateInputImages(archived)
+    expect(hydrated.input_images).toEqual([image])
+  })
+
+  it('archives only non-pre-archived inputs in mixed requests while preserving index order', async () => {
+    const preRef = {
+      store: 'durable' as const,
+      object: 'objects/u1/m2/v1/original',
+      mime: 'image/png',
+      media_id: 'm2',
+    }
+    const archived = await archiveInputImages(
+      'task-mixed',
+      { prompt: 'p', input_images: ['aip-media:m2', image] },
+      {
+        durable: true,
+        preArchivedInputs: new Map([[0, { ref: preRef, sha256: 'b'.repeat(64) }]]),
+      },
+    )
+    expect(archived.input_images).toEqual([
+      preRef,
+      { object: 'task-mixed/in/1', mime: 'image/jpeg', store: 'durable' },
+    ])
+    expect(durable.events).toEqual(['write:pending-inputs/task-mixed', 'write:task-mixed/in/1'])
+    expect(durable.objects.has('task-mixed/in/0')).toBe(false)
+  })
 })
 
 describe('archiveOutputImages openai-compat', () => {

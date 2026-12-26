@@ -4,6 +4,7 @@ import type {
   ImageTierEntry,
   PersistedSubmitRequest,
   PersistedVideoRequest,
+  PreArchivedInputImage,
   QueueProvider,
   StageAuthorizationSubmission,
   SubmitRequest,
@@ -19,8 +20,10 @@ export interface CreateQueueTaskInput {
   readonly stageAuthorization?: StageAuthorizationSubmission
   readonly provider: QueueProvider
   readonly model: string
-  /** 输入图仍是 data URL，落库前在这里归档进对象存储。 */
+  /** 输入图仍是 data URL，落库前在这里归档进对象存储；命中零拷贝的下标另由 `preArchivedInputs` 给出。 */
   readonly request: Omit<SubmitRequest, 'video'>
+  /** 下标 → 已落盘的 durable 云媒体引用与 sha256（跳过归档写与幂等读字节）。 */
+  readonly preArchivedInputs?: ReadonlyMap<number, PreArchivedInputImage>
   readonly video?: PersistedVideoRequest
   /** Original prompt and capability decision used to build the persisted queue prompt. */
   readonly promptShaping?: {

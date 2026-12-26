@@ -1,6 +1,6 @@
 # 0037：高频核心链路耗时治理与 PostHog 埋点持续演进
 
-日期：2026-12-26。状态：实施中（Wave 1 已落地）。关联：[ADR 0033](0033-observability-on-opentelemetry.md)、[ADR 0034](0034-modular-monolith-and-single-repo.md)、[ADR 0036](0036-codebase-de-entropification-and-agent-parallelism.md)。
+日期：2026-12-26。状态：实施中（Wave 1 已上线，Wave 2 BFF 零拷贝参考图实施中）。关联：[ADR 0033](0033-observability-on-opentelemetry.md)、[ADR 0034](0034-modular-monolith-and-single-repo.md)、[ADR 0036](0036-codebase-de-entropification-and-agent-parallelism.md)。
 
 ## 背景
 
@@ -25,8 +25,8 @@
    - 在 `packages/shared/src/analytics.ts` 的 `generation_accepted` / `generation_unacknowledged` 补充只读标量字段 `upload_ms`、`upload_cache_hits`、`upload_promoted`，上线后可直接量化预热前后 `submit_ms` 收益。
    - 消除 `InputBar` 打字卡顿：`store/persistence.ts` 按引用缓存 `normalizeSettings` 与 `recentCreationTargets`；`lib/authScope.ts` 新增 `deferredScopedLocalStorage`（浏览器态 200ms 合并写盘，读/删/切账号/切后台/离开页面同步冲刷，测试态保持同步）；`InputBar.tsx` 合并重复高度监听并将 `adjustTextareaHeight` 合并到单帧 `requestAnimationFrame`，移出离散键盘输入帧。
 2. **Wave 2 — BFF 侧参考图零二次搬运与结果图去 Base64 直出**：
-   - 当 `submit` 收到已落盘的 `aip-media:<id>` 且 `exact_input_indices` 命中时，评估直接复用 `media_objects` 的对象键（配合 `media_references` 生命周期绑定与 `sha256` 幂等键兼容），消除 BFF 侧二次 R2 读+写。
-   - 将 `queueClient.fetchImageDataUrl` 与本地 `imageCache` 逐步从 Base64 `data:` URL 迁至 `Blob` / `ObjectURL`（对齐 `#2147` 的 `cloudMedia` 模式），并缩短 `generation_completed` 到首图渲染的 5.3s 延迟。
+   - **Wave 2a（本 PR）**：当 `submit` / CLI 收到已就绪的 `durable` 云媒体 `aip-media:<id>` 且满足零拷贝条件（非遮罩、非画布 `candidate`、上游原生格式、`exact_input_indices` 命中或体积 `<= 256 KiB`、真实 `sha256`、`accounts:sync` 开启、附件租约余量 `> 5min`）时，`resolveSubmissionMediaInputs` 直接透传 `StoredImageRef`（携带 `media_id`）与 `sha256`；提交事务内严格按 `users FOR KEY SHARE -> media_objects FOR SHARE` 锁序复核就绪状态与附件租约（并同步在 `purgeExpiredAttachmentMedia` 补齐 `FOR UPDATE` 行锁堵住 EPQ 竞态）；`archiveTaskInputs` 跳过 R2 下载、`pending-inputs/` 标记与 `${taskId}/in/${index}` 二次写入；`commandHash` 统一按输入图字节 `sha256` 归一化（单次预计算并保留滚动发布期旧 data URL 幂等回执回退），保证零拷贝提交与内联 data URL 回退重放幂等等价；`archiveGenerationOutputs` 直接按 `media_id` 复用账本记录。对于以临时附件（`attachment_managed=true`）零拷贝提交但最终 `failed`/`cancelled` 的普通任务，附件仍按租约自然过期不再保留 30 天副本，`/v1/queue/requests/:id/input-image/:index` 遇 `NoSuchKey` 返回 `404 image_not_found`。
+   - **Wave 2b（后续）**：将 `queueClient.fetchImageDataUrl` 与本地 `imageCache` 逐步从 Base64 `data:` URL 迁至 `Blob` / `ObjectURL`（对齐 `#2147` 的 `cloudMedia` 模式），并缩短 `generation_completed` 到首图渲染的 5.3s 延迟。
 3. **Wave 3 — `NodeCanvas` / `InputBar` / `AgentComposer` 模块拆解与观测收尾**：
    - 按交互层 / 渲染层 / 云同步层拆解 `NodeCanvas.tsx`（3,188 行）与 `cloudNodeProjects.ts`（1,580 行），收紧 `/p/*` 画布 INP。
    - 统一清理重复下载事件口径（收敛 `output_downloaded` / `work_downloaded` 语义）并补齐 CI `POSTHOG_CLI_API_KEY` / `POSTHOG_CLI_PROJECT_ID` 密钥配置以激活生产 Source Map 符号化。

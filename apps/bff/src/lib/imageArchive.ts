@@ -1,6 +1,7 @@
 import type {
   PersistedSubmitRequest,
   PersistedVideoRequest,
+  PreArchivedInputImage,
   QueueProvider,
   StoredImageRef,
   SubmitRequest,
@@ -102,36 +103,60 @@ const pendingInputsKey = (taskId: string) => `${PENDING_INPUTS_ROOT}${taskId}`
 /**
  * 提交时把输入原件写进对象存储，请求里换成引用。
  * `durable`：直接写进长期存储，执行器就不必在调模型之前再复制一遍。
+ * `preArchivedInputs`：已就绪且通过归属与体积校验的 `durable` 云媒体引用，直接透传不再重复上传。
  */
 export async function archiveInputImages(
   taskId: string,
   request: SubmitRequest,
-  options: { durable?: boolean } = {},
+  options: {
+    durable?: boolean
+    preArchivedInputs?: ReadonlyMap<number, PreArchivedInputImage>
+  } = {},
 ): Promise<PersistedSubmitRequest> {
   const archived = { ...request } as PersistedSubmitRequest
   const inputs = request.input_images ?? []
   const sources = request.mask ? [...inputs, request.mask] : inputs
   if (sources.length === 0) return archived
 
-  if (options.durable) {
-    // 归档结果时会按同一上限校验输入；在这里拦下，别等花钱生成完才发现存不了。只看长度，不解码。
-    const limit = config.operator.quotas['sync:asset-image-bytes']
-    if (sources.some((source) => dataUrlByteLength(source) > limit))
-      throw new TypeError(`input image exceeds ${limit} bytes`)
+  const preArchived = options.preArchivedInputs
+  const refs = new Array<StoredImageRef>(sources.length)
+  const uploads: Array<{ readonly index: number; readonly source: string }> = []
+  for (let index = 0; index < sources.length; index += 1) {
+    const existing = index < inputs.length ? preArchived?.get(index) : undefined
+    if (existing) {
+      refs[index] = existing.ref
+    } else {
+      uploads.push({ index, source: sources[index]! })
+    }
   }
 
-  const store = options.durable ? durableMediaStore() : objectStore()
-  // 标记先落盘再写图：之后无论在哪一步中断，写进去的图都找得回来。
-  if (options.durable)
-    await writeWithRetry(pendingInputsKey(taskId), new Uint8Array([1]), 'text/plain', store)
-  // 解码放在受限的并发里：一单最多十几张，全部解开会同时占住内存。
-  const refs = await mapInputImages(sources, async (source, index): Promise<StoredImageRef> => {
-    const { bytes, mime: declared } = decodeDataUrl(source)
-    const mime = inputImageMime(bytes, declared)
-    const object = `${taskId}/in/${index}`
-    await writeWithRetry(object, bytes, mime, store)
-    return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
-  })
+  if (uploads.length > 0) {
+    if (options.durable) {
+      // 归档结果时会按同一上限校验输入；在这里拦下，别等花钱生成完才发现存不了。只看长度，不解码。
+      const limit = config.operator.quotas['sync:asset-image-bytes']
+      if (uploads.some(({ source }) => dataUrlByteLength(source) > limit))
+        throw new TypeError(`input image exceeds ${limit} bytes`)
+    }
+
+    const store = options.durable ? durableMediaStore() : objectStore()
+    // 标记先落盘再写图：之后无论在哪一步中断，写进去的图都找得回来。
+    if (options.durable)
+      await writeWithRetry(pendingInputsKey(taskId), new Uint8Array([1]), 'text/plain', store)
+    // 解码放在受限的并发里：一单最多十几张，全部解开会同时占住内存。
+    const uploadedRefs = await mapInputImages(
+      uploads,
+      async ({ index, source }): Promise<StoredImageRef> => {
+        const { bytes, mime: declared } = decodeDataUrl(source)
+        const mime = inputImageMime(bytes, declared)
+        const object = `${taskId}/in/${index}`
+        await writeWithRetry(object, bytes, mime, store)
+        return { object, mime, ...(options.durable ? { store: 'durable' as const } : {}) }
+      },
+    )
+    for (let i = 0; i < uploads.length; i += 1) {
+      refs[uploads[i]!.index] = uploadedRefs[i]!
+    }
+  }
   if (inputs.length) archived.input_images = refs.slice(0, inputs.length)
   if (request.mask) archived.mask = refs[inputs.length]!
   return archived
@@ -142,9 +167,11 @@ export function archiveTaskInputs(
   taskId: string,
   request: SubmitRequest,
   userId: string | null | undefined,
+  preArchivedInputs?: ReadonlyMap<number, PreArchivedInputImage>,
 ): Promise<PersistedSubmitRequest> {
   return archiveInputImages(taskId, request, {
     durable: Boolean(userId && isCapabilityEnabled('accounts:sync')),
+    preArchivedInputs,
   })
 }
 

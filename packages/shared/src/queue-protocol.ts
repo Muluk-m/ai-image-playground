@@ -44,6 +44,17 @@ export interface StoredImageRef {
   store?: 'durable'
   object: string
   mime: string
+  /** 零拷贝复用既有云媒体时携带对应的 `media_objects.id`，便于归档时直接复用账本记录。 */
+  media_id?: string
+}
+
+/**
+ * BFF-only pre-archived reference resolved from an already-ready `media_objects` row.
+ * Lets queue submission skip R2 read + re-upload while keeping byte-level `sha256` idempotency parity.
+ */
+export interface PreArchivedInputImage {
+  readonly ref: StoredImageRef & { readonly store: 'durable'; readonly media_id: string }
+  readonly sha256: string
 }
 
 /**
