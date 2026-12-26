@@ -1104,10 +1104,13 @@ export async function purgeExpiredAttachmentMedia(now = Date.now()): Promise<num
     const count = await withMediaObjectLock(candidate.id, async (database) => {
       const claimed = await database.transaction(async (tx) => {
         await lockMediaOwner(tx, candidate.userId)
+        // 先拿行级排他锁再复核 protection：与 submitQueueTask 的 FOR SHARE 互斥，
+        // 避免提交事务已插入非终态任务而这里基于旧快照仍把媒体标成 deleting（EPQ 竞态）。
         const [row] = await tx
           .select()
           .from(media)
           .where(and(eq(media.id, candidate.id), expired))
+          .for('update')
         if (!row) return null
         if (row.status === 'deleting') return row
         // Deleted conversations can still have unsettled work. Until task-owned media references

@@ -1,6 +1,6 @@
 import { isBlankPrompt, isGptImage26Model } from '@image-playground/shared'
 import { trace } from '@opentelemetry/api'
-import { sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { db, schema } from '../../db/client'
 import { publishGenerations } from '../../db/generation-events'
 import { isCapabilityEnabled } from '../../lib/capabilities'
@@ -16,12 +16,12 @@ import {
 } from './submission-admission'
 import {
   adoptLegacyCommand,
-  commandHash,
+  commandIdentityHashes,
   dedupesRecentSubmission,
   findRecentDuplicate,
-  legacyCommandHashes,
   lookupRecentDuplicate,
   replayCommand,
+  replayPreArchivedLegacyCommand,
 } from './submission-idempotency'
 import {
   discardArchivedInputs,
@@ -71,7 +71,7 @@ export async function submitPrepared<T>(
   const discardExcept = (kept: ReadonlySet<string>) =>
     Promise.all(
       prepared
-        .filter((one) => !kept.has(one.taskId))
+        .filter((one) => one.hasOwnedArchivedInputs && !kept.has(one.taskId))
         .map((one) => discardArchivedInputs(one.taskId)),
     )
   try {
@@ -189,16 +189,35 @@ async function submitQueueTask(
   const commandId = input.request.client_request_id
   // 预先准备的哈希在准备时就按降级前的请求钉死。提交时不能按现在的会员身份重算，
   // 否则会员中途变化会把同一条准备好的提交判成另一个请求。
-  const hash = prepared ? prepared.requestHash : commandHash(identityAligned!.input)
-  const legacyHashes = prepared ? [] : legacyCommandHashes(identityAligned!.input)
+  const identityHashes = prepared
+    ? { hash: prepared.requestHash, legacyHashes: [] as string[] }
+    : commandIdentityHashes(identityAligned!.input)
+  const { hash, legacyHashes } = identityHashes
+  const resolveLegacyPreArchivedMismatch = async (
+    candidate: CreateQueueTaskOutcome,
+  ): Promise<CreateQueueTaskOutcome> => {
+    if (
+      candidate.kind !== 'idempotency_mismatch' ||
+      !input.userId ||
+      !commandId ||
+      input.tx ||
+      !identityAligned?.input.preArchivedInputs?.size
+    ) {
+      return candidate
+    }
+    return (
+      (await replayPreArchivedLegacyCommand(db, input.userId, commandId, identityAligned.input)) ??
+      candidate
+    )
+  }
   // 外部事务在场时不走历史命令认领：它自己要开一个事务，握着连接的调用方会因此卡在连接池上。
   // 确认生成用的是新建的命令 id，没有历史任务可认领。
   if (input.userId && commandId) {
     const replay = await replayCommand(input.tx ?? db, input.userId, commandId, hash, legacyHashes)
-    if (replay) return replay
+    if (replay) return resolveLegacyPreArchivedMismatch(replay)
     if (!input.tx) {
       const legacy = await adoptLegacyCommand(input.userId, commandId, hash, legacyHashes)
-      if (legacy) return legacy
+      if (legacy) return resolveLegacyPreArchivedMismatch(legacy)
     }
   }
   // 内容指纹按归档前的请求算。先查近期重复，命中就不必再把参考图写进对象存储。
@@ -209,9 +228,9 @@ async function submitQueueTask(
   }
   const preparation = prepared
     ? { kind: 'prepared' as const, prepared }
-    : await prepareAlignedQueueTask(aligned, identityAligned!.input)
+    : await prepareAlignedQueueTask(aligned, identityAligned!.input, hash)
   if (preparation.kind !== 'prepared') return preparation
-  const { taskId: id, requestPayload, requestHash } = preparation.prepared
+  const { taskId: id, requestPayload, requestHash, hasOwnedArchivedInputs } = preparation.prepared
   // 同一份冻结的对齐结果算出来的，不相等只能是 module 内部的 bug。
   if (requestHash !== hash) throw new TypeError('prepared_queue_request_mismatch')
 
@@ -234,6 +253,51 @@ async function submitQueueTask(
     if (dedupesRecentSubmission(input)) {
       const duplicate = await findRecentDuplicate(tx, input.userId, hash)
       if (duplicate) return { kind: 'duplicate_submission' as const, taskId: duplicate.taskId }
+    }
+    const zeroCopyMediaIds = input.userId
+      ? [
+          ...new Set(
+            (requestPayload.input_images ?? [])
+              .map((ref) => ref.media_id)
+              .filter(
+                (mediaId): mediaId is string => typeof mediaId === 'string' && mediaId.length > 0,
+              ),
+          ),
+        ].sort()
+      : []
+    if (input.userId && zeroCopyMediaIds.length > 0) {
+      // 严格遵守全局锁序 users -> media_objects：FOR KEY SHARE 与 lockMediaOwner 的 FOR NO KEY UPDATE 兼容，
+      // 不串行化同账号并发提交，同时避免与账号注销（users FOR UPDATE -> 级联删 media_objects）死锁。
+      await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, input.userId))
+        .for('key share')
+      // 事务内对最终生效的零拷贝媒体加行级共享锁复核就绪状态与附件租约，堵住解析与任务入库之间与媒体回收的竞态；
+      // 配合 purgeExpiredAttachmentMedia 的 FOR UPDATE，一旦下方任务行提交，回收扫描必能看到非终态任务。
+      const ownedReady = await tx
+        .select({ id: schema.media_objects.id })
+        .from(schema.media_objects)
+        .where(
+          and(
+            inArray(schema.media_objects.id, zeroCopyMediaIds),
+            eq(schema.media_objects.user_id, input.userId),
+            eq(schema.media_objects.status, 'ready'),
+            isNotNull(schema.media_objects.object_key),
+            or(
+              eq(schema.media_objects.attachment_managed, false),
+              and(
+                isNotNull(schema.media_objects.attachment_lease_until),
+                gt(schema.media_objects.attachment_lease_until, now),
+              ),
+            ),
+          ),
+        )
+        .orderBy(asc(schema.media_objects.id))
+        .for('share')
+      if (ownedReady.length !== zeroCopyMediaIds.length) {
+        return { kind: 'invalid_input_image' as const, message: '输入图片不存在或无权访问' }
+      }
     }
     const admission = await resolveSubmissionMetering(tx, input, aligned, pricing, taskHooks)
     if (admission.kind === 'refused') return admission.outcome
@@ -308,7 +372,7 @@ async function submitQueueTask(
   try {
     outcome = input.tx ? await submit(input.tx) : await db.transaction(submit)
   } catch (error) {
-    if (!prepared) await discardArchivedInputs(id)
+    if (!prepared && hasOwnedArchivedInputs) await discardArchivedInputs(id)
     if (error instanceof MaxCreditsExceeded && !input.tx)
       return {
         kind: 'max_credits_exceeded',
@@ -318,10 +382,14 @@ async function submitQueueTask(
     throw error
   }
 
-  if (!prepared && (outcome.kind !== 'created' || outcome.taskId !== id))
+  if (!prepared && hasOwnedArchivedInputs && (outcome.kind !== 'created' || outcome.taskId !== id))
     await discardArchivedInputs(id)
+  if (outcome.kind === 'idempotency_mismatch') {
+    return resolveLegacyPreArchivedMismatch(outcome)
+  }
   if (outcome.kind === 'idempotency_conflict' && input.userId && commandId && !input.tx) {
-    return (await adoptLegacyCommand(input.userId, commandId, hash, legacyHashes)) ?? outcome
+    const adopted = await adoptLegacyCommand(input.userId, commandId, hash, legacyHashes)
+    return adopted ? resolveLegacyPreArchivedMismatch(adopted) : outcome
   }
   return outcome
 }

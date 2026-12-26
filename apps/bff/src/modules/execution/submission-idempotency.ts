@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { SubmitRequest } from '@image-playground/shared'
+import type { PreArchivedInputImage, SubmitRequest } from '@image-playground/shared'
 import {
   applyPromptRewriteGuard,
   DEFAULT_IMAGE_MODERATION,
@@ -34,11 +34,43 @@ export async function findTaskByIdempotencyKey(clientRequestId: string, userId: 
   return task
 }
 
-export function commandHash(input: Omit<CreateQueueTaskInput, 'entry'>): string {
+const DATA_URL_BASE64 = /^data:[^;,]+;base64,(.+)$/i
+
+function canonicalInputImage(
+  value: string,
+  preArchived: PreArchivedInputImage | undefined,
+): string {
+  if (preArchived) return `sha256:${preArchived.sha256}`
+  const match = DATA_URL_BASE64.exec(value)
+  if (!match) return value
+  const digest = createHash('sha256').update(Buffer.from(match[1]!, 'base64')).digest('hex')
+  return `sha256:${digest}`
+}
+
+function canonicalizeInputImages(
+  inputImages: readonly string[] | undefined,
+  preArchivedInputs: ReadonlyMap<number, PreArchivedInputImage> | undefined,
+): string[] | undefined {
+  return inputImages?.map((value, index) =>
+    canonicalInputImage(value, preArchivedInputs?.get(index)),
+  )
+}
+
+function hashSubmissionCommand(
+  input: Omit<CreateQueueTaskInput, 'entry'>,
+  mode: 'canonical-media' | 'raw-input-images',
+  precomputedCanonicalImages?: readonly string[],
+): string {
   const { device_id: _device, client_request_id: _command, ...request } = input.request
   const prompt = input.promptShaping?.originalPrompt ?? request.prompt
+  const inputImages =
+    mode === 'canonical-media' && request.input_images
+      ? (precomputedCanonicalImages ??
+        canonicalizeInputImages(request.input_images, input.preArchivedInputs))
+      : request.input_images
   const identityRequest = {
     ...request,
+    ...(inputImages !== undefined ? { input_images: inputImages } : {}),
     prompt,
     n: request.n ?? 1,
     ...(!input.video && input.provider === 'openai-compat'
@@ -73,10 +105,16 @@ export function commandHash(input: Omit<CreateQueueTaskInput, 'entry'>): string 
     .digest('hex')
 }
 
+export function commandHash(input: Omit<CreateQueueTaskInput, 'entry'>): string {
+  return hashSubmissionCommand(input, 'canonical-media')
+}
+
 function pushNoRewriteHashes(
   hashes: string[],
   input: CreateQueueTaskInput,
   request: SubmitRequest,
+  mode: 'canonical-media' | 'raw-input-images',
+  precomputedCanonicalImages?: readonly string[],
 ): void {
   if (request.no_rewrite === undefined) return
   const { no_rewrite, ...withoutOption } = request
@@ -92,34 +130,61 @@ function pushNoRewriteHashes(
     },
   })
   const legacyRequest = { ...withoutOption, prompt: legacyPrompt }
-  hashes.push(commandHash({ ...input, promptShaping: undefined, request: legacyRequest }))
+  hashes.push(
+    hashSubmissionCommand(
+      { ...input, promptShaping: undefined, request: legacyRequest },
+      mode,
+      precomputedCanonicalImages,
+    ),
+  )
   if (no_rewrite && input.provider !== 'gemini')
     hashes.push(
-      commandHash({
-        ...input,
-        promptShaping: undefined,
-        request: { ...legacyRequest, prompt: applyPromptRewriteGuard(legacyPrompt) },
-      }),
+      hashSubmissionCommand(
+        {
+          ...input,
+          promptShaping: undefined,
+          request: { ...legacyRequest, prompt: applyPromptRewriteGuard(legacyPrompt) },
+        },
+        mode,
+        precomputedCanonicalImages,
+      ),
     )
   const optionedLegacyRequest = { ...legacyRequest, no_rewrite }
-  hashes.push(commandHash({ ...input, promptShaping: undefined, request: optionedLegacyRequest }))
+  hashes.push(
+    hashSubmissionCommand(
+      { ...input, promptShaping: undefined, request: optionedLegacyRequest },
+      mode,
+      precomputedCanonicalImages,
+    ),
+  )
   if (no_rewrite && input.provider !== 'gemini')
     hashes.push(
-      commandHash({
-        ...input,
-        promptShaping: undefined,
-        request: { ...optionedLegacyRequest, prompt: applyPromptRewriteGuard(legacyPrompt) },
-      }),
+      hashSubmissionCommand(
+        {
+          ...input,
+          promptShaping: undefined,
+          request: { ...optionedLegacyRequest, prompt: applyPromptRewriteGuard(legacyPrompt) },
+        },
+        mode,
+        precomputedCanonicalImages,
+      ),
     )
 }
 
-/**
- * 旧任务的幂等哈希。默认 GIF 时长以前没写进载荷；no_rewrite 的几种提示词形态也要能认回。
- * 两者叠在同一单上时，缺时长的那份也要带上 no_rewrite 的每一种形态。
- */
-export function legacyCommandHashes(input: CreateQueueTaskInput): string[] {
+function collectLegacyHashes(
+  input: CreateQueueTaskInput,
+  mode: 'canonical-media' | 'raw-input-images',
+  includeCurrentInMode: boolean,
+  precomputedCanonicalImages?: readonly string[],
+): string[] {
+  const canonicalImages =
+    mode === 'canonical-media'
+      ? (precomputedCanonicalImages ??
+        canonicalizeInputImages(input.request.input_images, input.preArchivedInputs))
+      : undefined
   const hashes: string[] = []
   const requests = [input.request]
+  if (includeCurrentInMode) hashes.push(hashSubmissionCommand(input, mode, canonicalImages))
   if (
     isGptImage26Model(input.model) &&
     input.request.output_format === 'gif' &&
@@ -127,10 +192,42 @@ export function legacyCommandHashes(input: CreateQueueTaskInput): string[] {
   ) {
     const { frame_duration_ms: _duration, ...withoutDuration } = input.request
     requests.push(withoutDuration)
-    hashes.push(commandHash({ ...input, request: withoutDuration }))
+    hashes.push(
+      hashSubmissionCommand({ ...input, request: withoutDuration }, mode, canonicalImages),
+    )
   }
-  for (const request of requests) pushNoRewriteHashes(hashes, input, request)
+  for (const request of requests) pushNoRewriteHashes(hashes, input, request, mode, canonicalImages)
   return hashes
+}
+
+/**
+ * 一次性算出当前命令哈希与全部兼容旧哈希，避免对内联大图重复做 base64 解码与 SHA-256。
+ */
+export function commandIdentityHashes(input: CreateQueueTaskInput): {
+  readonly hash: string
+  readonly legacyHashes: string[]
+} {
+  const canonicalImages = canonicalizeInputImages(
+    input.request.input_images,
+    input.preArchivedInputs,
+  )
+  const hash = hashSubmissionCommand(input, 'canonical-media', canonicalImages)
+  const legacyHashes = collectLegacyHashes(input, 'canonical-media', false, canonicalImages)
+  if (
+    !input.preArchivedInputs?.size &&
+    input.request.input_images?.some((value) => DATA_URL_BASE64.test(value))
+  ) {
+    legacyHashes.push(...collectLegacyHashes(input, 'raw-input-images', true))
+  }
+  return { hash, legacyHashes }
+}
+
+/**
+ * 旧任务的幂等哈希。默认 GIF 时长以前没写进载荷；no_rewrite 的几种提示词形态也要能认回；
+ * 零拷贝上线前，带内联 data URL 输入图的旧回执按原字符串哈希，滚动发布期间一并兼容。
+ */
+export function legacyCommandHashes(input: CreateQueueTaskInput): string[] {
+  return commandIdentityHashes(input).legacyHashes
 }
 
 /**
@@ -203,6 +300,59 @@ export async function replayCommand(
   return matches
     ? { kind: 'created' as const, taskId: receipt.task_id, submittedAt: receipt.submitted_at }
     : { kind: 'idempotency_mismatch' as const }
+}
+
+/**
+ * 仅在滚动发布窗口内出现「零拷贝提交撞上旧版按原始 data URL 落库的幂等回执」时触发：
+ * 按需从对象存储补读零拷贝输入并按旧格式复核哈希；正常提交路径不会走到这里。
+ */
+export async function replayPreArchivedLegacyCommand(
+  database: Pick<typeof db, 'select'>,
+  userId: string,
+  commandId: string,
+  input: CreateQueueTaskInput,
+): Promise<CreateQueueTaskOutcome | null> {
+  if (!input.preArchivedInputs?.size || !input.request.input_images?.length) return null
+  const [receipt] = await database
+    .select()
+    .from(schema.generation_commands)
+    .where(
+      and(
+        eq(schema.generation_commands.user_id, userId),
+        eq(schema.generation_commands.command_id, commandId),
+      ),
+    )
+  if (!receipt) return null
+  const refsToHydrate: Array<{
+    readonly index: number
+    readonly ref: PreArchivedInputImage['ref']
+  }> = []
+  for (const [index, entry] of input.preArchivedInputs.entries()) {
+    if (index < input.request.input_images.length) refsToHydrate.push({ index, ref: entry.ref })
+  }
+  if (!refsToHydrate.length) return { kind: 'idempotency_mismatch' }
+  let hydrated: { input_images?: string[] }
+  try {
+    hydrated = await hydrateInputImages({
+      prompt: input.request.prompt,
+      input_images: refsToHydrate.map((item) => item.ref),
+    })
+  } catch {
+    return { kind: 'object_storage_error', message: 'Original task inputs could not be read' }
+  }
+  const materialized = [...input.request.input_images]
+  for (let i = 0; i < refsToHydrate.length; i += 1) {
+    materialized[refsToHydrate[i]!.index] = hydrated.input_images![i]!
+  }
+  const materializedInput: CreateQueueTaskInput = {
+    ...input,
+    preArchivedInputs: undefined,
+    request: { ...input.request, input_images: materialized },
+  }
+  const rawHashes = collectLegacyHashes(materializedInput, 'raw-input-images', true)
+  return rawHashes.includes(receipt.request_hash)
+    ? { kind: 'created', taskId: receipt.task_id, submittedAt: receipt.submitted_at }
+    : { kind: 'idempotency_mismatch' }
 }
 
 export async function adoptLegacyCommand(

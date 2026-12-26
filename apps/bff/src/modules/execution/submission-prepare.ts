@@ -1,4 +1,4 @@
-import type { PersistedSubmitRequest } from '@image-playground/shared'
+import type { PersistedSubmitRequest, PreArchivedInputImage } from '@image-playground/shared'
 import { DEFAULT_IMAGE_MODERATION, shapeQueuePrompt } from '@image-playground/shared'
 import { modelCapabilities } from '../../lib/channels'
 import {
@@ -30,6 +30,7 @@ export interface PreparedQueueTask {
   readonly requestHash: string
   readonly requestPayload: PersistedSubmitRequest
   readonly alignment: ImageTierAlignment
+  readonly hasOwnedArchivedInputs: boolean
 }
 
 /**
@@ -46,16 +47,31 @@ export async function prepareQueueTask(input: CreateQueueTaskInput) {
 export async function prepareAlignedQueueTask(
   alignment: ImageTierAlignment,
   identity?: CreateQueueTaskInput,
+  knownRequestHash?: string,
 ) {
   const { input } = alignment
   if (input.request.mask && !input.video) {
     assertTaskSubmissionPluginRegistered('masked-input')
+    if (input.preArchivedInputs?.size) {
+      throw new TypeError('masked submission cannot use pre-archived inputs')
+    }
   }
   const id = crypto.randomUUID()
   let requestPayload: PersistedSubmitRequest
+  let mayHaveOwnedInputs = true
   try {
     const transformed = await transformSubmissionInput(input)
     const baseRequest = transformed.request
+    // 按元素保留未被插件改写的零拷贝引用：即使插件浅拷贝了数组或只改写部分下标，其余下标仍保持零拷贝。
+    let preArchivedInputs: Map<number, PreArchivedInputImage> | undefined
+    if (input.preArchivedInputs?.size && baseRequest.input_images?.length) {
+      for (const [index, entry] of input.preArchivedInputs.entries()) {
+        if (baseRequest.input_images[index] === input.request.input_images?.[index]) {
+          preArchivedInputs ??= new Map()
+          preArchivedInputs.set(index, entry)
+        }
+      }
+    }
     const capabilities = modelCapabilities(input.model)
     const shaping =
       input.promptShaping && !input.video
@@ -78,8 +94,12 @@ export async function prepareAlignedQueueTask(
           prompt: shapeQueuePrompt({ prompt: baseRequest.prompt, facts: shaping }),
         }
       : baseRequest
+    const totalInputs = request.input_images?.length ?? 0
+    mayHaveOwnedInputs =
+      Boolean(request.mask) ||
+      (totalInputs > 0 && (!preArchivedInputs || preArchivedInputs.size < totalInputs))
     requestPayload = {
-      ...(await archiveTaskInputs(id, request, input.userId)),
+      ...(await archiveTaskInputs(id, request, input.userId, preArchivedInputs)),
       ...(input.video ? { video: input.video } : {}),
       ...transformed.facts,
       ...(shaping ? { prompt_shaping: shaping } : {}),
@@ -88,7 +108,7 @@ export async function prepareAlignedQueueTask(
     delete requestPayload.strict_image_request
     if (input.strictImageRequest) requestPayload.strict_image_request = true
   } catch (error) {
-    await discardArchivedInputs(id)
+    if (mayHaveOwnedInputs) await discardArchivedInputs(id)
     if (error instanceof MissingTaskSubmissionPluginError) throw error
     if (error instanceof TypeError) {
       return { kind: 'invalid_input_image' as const, message: error.message }
@@ -102,14 +122,18 @@ export async function prepareAlignedQueueTask(
   if (input.provider === 'openai-compat' && !input.video) {
     requestPayload.moderation ??= DEFAULT_IMAGE_MODERATION
   }
+  const hasOwnedArchivedInputs =
+    Boolean(requestPayload.mask) ||
+    Boolean(requestPayload.input_images?.some((ref) => ref.object.startsWith(`${id}/in/`)))
 
   return {
     kind: 'prepared' as const,
     prepared: {
       taskId: id,
-      requestHash: commandHash(identity ?? input),
+      requestHash: knownRequestHash ?? commandHash(identity ?? input),
       requestPayload,
       alignment,
+      hasOwnedArchivedInputs,
     },
   }
 }

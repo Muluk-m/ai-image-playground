@@ -157,7 +157,7 @@ async function settleWithConcurrency<T, R>(
   return results
 }
 
-type StoredRef = { object: string; mime: string; store?: string }
+type StoredRef = { object: string; mime: string; store?: string; media_id?: string }
 
 export type { GenerationMediaLink }
 
@@ -509,6 +509,23 @@ export async function archiveGenerationOutputs(
         const media = await archiveVideoObjectRef(userId, ref)
         known?.forget(ref.store === 'durable' ? 'durable' : 'object', ref.object)
         return { role, position, mediaId: media.id } satisfies GenerationMediaLink
+      }
+      if (role === 'input' && ref.media_id) {
+        const [existing] = await db
+          .select({ id: schema.media_objects.id })
+          .from(schema.media_objects)
+          .where(
+            and(
+              eq(schema.media_objects.id, ref.media_id),
+              eq(schema.media_objects.user_id, userId),
+              eq(schema.media_objects.status, 'ready'),
+            ),
+          )
+          .limit(1)
+        if (existing) {
+          known?.forget(ref.store === 'durable' ? 'durable' : 'object', ref.object)
+          return { role, position, mediaId: existing.id } satisfies GenerationMediaLink
+        }
       }
       const store = ref.store === 'durable' ? 'durable' : 'object'
       const remembered = known?.get(store, ref.object)
