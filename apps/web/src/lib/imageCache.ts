@@ -4,10 +4,14 @@ import { compressInputImageDataUrls } from './compressInputImage'
 import {
   CURRENT_THUMBNAIL_VERSION,
   getImage,
+  getImageRow,
   getImageThumbnail,
   getStoredFreshImageThumbnail,
+  storeDownloadedImage,
   storeImage,
 } from './db'
+import type { DownloadedImage } from './imageApiShared'
+import { bytesToDataUrl } from './imageBytes'
 import { compressUploadFiles } from './imageFiles'
 import { removeKeyedBackgroundFromDataUrl } from './transparentImage'
 
@@ -66,22 +70,27 @@ export function cacheImage(id: string, dataUrl: string) {
 
 interface StoredGeneratedImagesResult {
   outputIds: string[]
-  outputDataUrls: string[]
   transparentOriginalImageIds?: string[]
 }
 
-/** 生成成功路径共用：输出图逐张写 image store 并回填内存缓存。 */
+/** 生成成功路径共用：二进制结果直接落盘，仅透明抠图需要原图字符串。 */
 export async function storeGeneratedImages(
-  images: string[],
+  images: readonly (string | DownloadedImage)[],
   task?: Pick<TaskRecord, 'transparentOutput'>,
   current?: () => boolean,
 ): Promise<StoredGeneratedImagesResult> {
   const outputIds: string[] = []
-  const outputDataUrls: string[] = []
   const transparentOriginalImageIds: string[] = []
 
-  for (const dataUrl of images) {
+  for (const image of images) {
     if (current && !current()) throw new Error('account_changed')
+    if (typeof image !== 'string' && !task?.transparentOutput) {
+      const id = await storeDownloadedImage(image)
+      if (current && !current()) throw new Error('account_changed')
+      outputIds.push(id)
+      continue
+    }
+    const dataUrl = typeof image === 'string' ? image : bytesToDataUrl(image.bytes, image.mime)
     let outputDataUrl = dataUrl
 
     if (task?.transparentOutput) {
@@ -93,7 +102,6 @@ export async function storeGeneratedImages(
       } catch (err) {
         console.warn('transparent background post-processing failed, kept the raw output', err)
         outputIds.push(originalId)
-        outputDataUrls.push(dataUrl)
         transparentOriginalImageIds.push('')
         continue
       }
@@ -103,12 +111,10 @@ export async function storeGeneratedImages(
     if (current && !current()) throw new Error('account_changed')
     cacheImage(imgId, outputDataUrl)
     outputIds.push(imgId)
-    outputDataUrls.push(outputDataUrl)
   }
 
   return {
     outputIds,
-    outputDataUrls,
     transparentOriginalImageIds: transparentOriginalImageIds.length
       ? transparentOriginalImageIds
       : undefined,
@@ -249,7 +255,7 @@ async function getNextThumbnailBackfillBatch() {
 
   const sizes = await Promise.all(
     candidates.map(async (id) => {
-      const image = await getImage(id)
+      const image = await getImageRow(id)
       return { width: image?.width, height: image?.height }
     }),
   )

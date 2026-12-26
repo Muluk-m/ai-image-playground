@@ -2,7 +2,6 @@ import {
   AGENT_USER_MESSAGE_MAX_CHARS,
   gifSpriteExceedsLimit,
   isBlankPrompt,
-  isGptDirectModel,
   isGptImage26Model,
   parseImageSize,
   SYNC_PROMPT_MAX_LENGTH,
@@ -12,7 +11,6 @@ import {
 } from '@image-playground/shared'
 import {
   memo,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -22,8 +20,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import AgentParamsChip from '../features/agent/components/AgentParamsChip'
-import AgentSkillBadge from '../features/agent/components/AgentSkillBadge'
-import { useAssetSlots } from '../features/agent/components/useAssetSlots'
 import { getLeadingAgentSkill } from '../features/agent/lib/agentSkillMentions'
 import {
   attachmentUploadErrorMessage,
@@ -41,7 +37,6 @@ import {
   retryAttachmentUploads,
   subscribeAttachmentUploads,
 } from '../features/agent/lib/attachmentUploads'
-import { agentComposerFillPrompt, useComposerFillTarget } from '../features/agent/lib/composerFill'
 import { startCanvasFromComposer } from '../features/agent/lib/heroHandoff'
 import type { AgentDraft } from '../features/agent/lib/references'
 import { useAgentSkills } from '../features/agent/lib/useAgentSkills'
@@ -49,19 +44,13 @@ import { useAttachmentStackProgress } from '../features/agent/lib/useAttachmentS
 import CanvasVideoParams from '../features/canvas/components/CanvasVideoParams'
 import NodeAssetPicker from '../features/canvas/components/NodeAssetPicker'
 import { useActiveLook } from '../features/library/lib/activeLook'
-import {
-  type AtMentionValue,
-  buildAtMentionGroups,
-  buildBatchAtMentionGroups,
-  getAssetNamesByImageId,
-} from '../features/library/lib/assetMentions'
+import { getAssetNamesByImageId } from '../features/library/lib/assetMentions'
 import {
   cancelLookSubmission,
   checkLookSubmission,
   submitWithLook,
   useLookSubmission,
 } from '../features/library/lib/lookSubmit'
-import { buildTemplateMenuGroups, getSlashTemplateQuery } from '../features/library/lib/templates'
 import { useLibraryStore } from '../features/library/store'
 import { videoRejectionText } from '../features/video/lib/labels'
 import { useVideoStore } from '../features/video/store'
@@ -72,7 +61,6 @@ import { clientProfileToApiProfile, getActiveApiProfile } from '../lib/apiProfil
 import {
   BATCH_GENERATE_MAX,
   batchCredits,
-  batchMentionReferenceIds,
   batchSharedAdmission,
   batchSharedMax,
   createBatchMentionLabels,
@@ -84,10 +72,9 @@ import { createMaskPreviewDataUrl } from '../lib/canvasImage'
 import { getStoredChannels, subscribeChannels } from '../lib/channels/channelStore'
 import { getPublicChannels } from '../lib/channels/publicChannels'
 import { videoModelOptions } from '../lib/channels/videoChannels'
-import { getAttachmentLimits, isClientCapabilityEnabled } from '../lib/clientCapabilities'
+import { getAttachmentLimits } from '../lib/clientCapabilities'
 import { confirmImageBatch } from '../lib/confirmImageBatch'
 import { getSafeBoundingClientRect } from '../lib/domRect'
-import { downloadImagesByIds } from '../lib/downloadImages'
 import { useGptPremiumLocked } from '../lib/gptPremium'
 import { image26DegradeNoticeKey, quotedGptMultiplier, quotedImage26Degrade } from '../lib/gptQuote'
 import { directAvailableForModel } from '../lib/imageCharge'
@@ -105,20 +92,16 @@ import {
 } from '../lib/paramCompatibility'
 import { trackEvent } from '../lib/posthog'
 import { usePrivateSubmissionGuard } from '../lib/privateOverlay'
-import { syncMentionTagSelection } from '../lib/promptEditorDom'
-import { computePromptHeight } from '../lib/promptHeight'
 import {
   createMentionLabels,
-  getAtImageQuery,
   getSelectedImageMentionLabel,
   getVisiblePrompt,
   type MentionLabelResolver,
   replaceImageMentionsForApi,
 } from '../lib/promptImageMentions'
-import { getPromptSlotNames, getSubmissionImageCount } from '../lib/promptSlots'
+import { getSubmissionImageCount } from '../lib/promptSlots'
 import {
   CANVAS_HANDOFF_ADMISSION,
-  type ReferenceDraft,
   referenceAdmission,
   referenceRefusal,
   referenceRefusalMessage,
@@ -127,14 +110,7 @@ import {
 import { videoRequestFromMeta } from '../lib/taskVideo'
 import { useUnusableReferences } from '../lib/unusableReferences'
 import { cn } from '../lib/utils'
-import {
-  removeMultipleTasks,
-  storeImageFromFile,
-  submitTask,
-  submitVideoTask,
-  updateTaskInStore,
-  useStore,
-} from '../store'
+import { storeImageFromFile, submitTask, submitVideoTask, useStore } from '../store'
 import type { InputImage } from '../types'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
 import { BatchDualZone } from './creation/BatchDualZone'
@@ -151,15 +127,21 @@ import HomeTargetPicker from './creation/HomeTargetPicker'
 import { MultiSceneHint } from './creation/MultiSceneHint'
 import { useReferenceDisplay } from './creation/referenceDisplay'
 import { LookCapsule } from './LookChips'
-import MediaImage from './MediaImage'
 import ParamControls from './ParamControls'
-import PromptEditor, { usePromptEditor } from './PromptEditor'
+import type { PromptEditorApi } from './PromptEditor'
 import ContextMenu, { ContextMenuItem } from './patterns/ContextMenu'
-import SlotValuePopover from './SlotValuePopover'
 import SubmissionBillingAction from './SubmissionBillingAction'
-import SuggestionMenu, { useSuggestionMenu } from './SuggestionMenu'
 import { Button } from './ui/button'
 import { Icon } from './ui/icon'
+import { WorkbenchPrompt } from './WorkbenchPrompt'
+
+function DraftSceneHint(props: {
+  imageCount: number
+  creationMode: ReturnType<typeof creationModeOf>
+}) {
+  const prompt = useStore((s) => s.prompt)
+  return <MultiSceneHint {...props} prompt={prompt} />
+}
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 640)
@@ -214,7 +196,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     'store',
     'video',
   ])
-  const prompt = useStore((s) => s.prompt)
+  const editorRef = useRef<PromptEditorApi>(null)
   const setPrompt = useStore((s) => s.setPrompt)
   const inputImages = useStore((s) => s.inputImages)
   const removeInputImage = useStore((s) => s.removeInputImage)
@@ -227,12 +209,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const startNamingAsset = useLibraryStore((s) => s.startNaming)
   const assets = useLibraryStore((s) => s.assets)
   const loadAssets = useLibraryStore((s) => s.loadAssets)
-  const attachAsset = useLibraryStore((s) => s.attachAsset)
-  const templates = useLibraryStore((s) => s.templates)
   const loadTemplates = useLibraryStore((s) => s.loadTemplates)
-  const applyTemplate = useLibraryStore((s) => s.applyTemplate)
-  const slotValues = useStore((s) => s.slotValues)
-  const setSlotValues = useStore((s) => s.setSlotValues)
   const maskDraft = useStore((s) => s.maskDraft)
   const clearMaskDraft = useStore((s) => s.clearMaskDraft)
   const setMaskEditorImageId = useStore((s) => s.setMaskEditorImageId)
@@ -243,7 +220,6 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const folderInputRef = useRef<HTMLInputElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
   const imagesRef = useRef<HTMLDivElement>(null)
-  const prevHeightRef = useRef(42)
 
   const [isDragging, setIsDragging] = useState(false)
   const [compressionHintVisible, setCompressionHintVisible] = useState(false)
@@ -296,7 +272,6 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   useEffect(() => () => thumbLongPress.cancel(), [thumbLongPress])
   const imageHintLockedRef = useRef(false)
   const imageHintReleaseRef = useRef<(() => void) | null>(null)
-  const [openSlot, setOpenSlot] = useState<{ name: string; left: number } | null>(null)
   const maskConflictNoticeShownRef = useRef(false)
   const compressionHintTimerRef = useRef<number | null>(null)
   const sizeHintTimerRef = useRef<number | null>(null)
@@ -308,10 +283,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const activeProfile = useMemo(() => getActiveApiProfile(settings), [settings])
   const activeView = useMemo(() => clientProfileToApiProfile(activeProfile), [activeProfile])
   const storedChannels = useSyncExternalStore(subscribeChannels, getStoredChannels)
-  const slotVariants = useMemo(
-    () => getSubmissionImageCount(prompt, slotValues, 1),
-    [prompt, slotValues],
-  )
+  const slotVariants = useStore((s) => getSubmissionImageCount(s.prompt, s.slotValues, 1))
   const submitImageCount = slotVariants * Math.max(1, params.n)
   // 首屏「智能创作 / 画布创作」档交给新建项目第一轮（走智能体）；图片生成、批量生图、视频生成留在首页直出。
   const createTarget = useStore((s) => s.createTarget)
@@ -358,6 +330,11 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     !maskDraft &&
     !activeLook &&
     inputImages.length > batchMergeLimit
+  const videoPromptNotice = useStore((s) => {
+    if (!isVideoMode || !videoOption || isBlankPrompt(s.prompt)) return null
+    const rejection = videoPromptRejection(videoOption.modelId, s.prompt.trim())
+    return rejection ? videoRejectionText(rejection) : null
+  })
   const videoNotice = useMemo(() => {
     if (!isVideoMode) return null
     if (!videoOption) return t('video:error.noModel')
@@ -371,11 +348,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       },
       inputImages.length,
     )
-    const rejection =
-      videoRequestRejection(videoOption.modelId, req, inputImages.length) ??
-      (isBlankPrompt(prompt) ? null : videoPromptRejection(videoOption.modelId, prompt.trim()))
-    return rejection ? videoRejectionText(rejection) : null
-  }, [isVideoMode, videoOption, inputImages.length, videoDraft, prompt, t])
+    const rejection = videoRequestRejection(videoOption.modelId, req, inputImages.length)
+    return rejection ? videoRejectionText(rejection) : videoPromptNotice
+  }, [isVideoMode, videoOption, inputImages.length, videoDraft, videoPromptNotice, t])
   // 逐张生成每张遍历原图按 n=1 出图，提示词槽展开几条就再乘几条，与实际发出的任务数一致。
   const batchImageCount = batchActive ? inputImages.length * slotVariants : 0
   const batchTaskCountOverflow = batchActive && batchImageCount > BATCH_GENERATE_MAX
@@ -536,14 +511,17 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     [activeLook, inputImages, libraryAssets],
   )
   const lookBody = activeLook?.record?.body ?? activeLook?.skill?.template?.body ?? ''
-  const promptBlank = isBlankPrompt(prompt)
+  const promptBlank = useStore((s) => isBlankPrompt(s.prompt))
   // 画布里这句话会作为智能体消息发出，上限更紧；生成档以云端历史能存下的长度为准。快到上限才显示字数。
   const promptMax = toCanvas ? AGENT_USER_MESSAGE_MAX_CHARS : SYNC_PROMPT_MAX_LENGTH
   // 画布发出去的是图片胶囊换成 `[image N]` 之后的文字，按发送时的样子计数。
   // 带模板时模板正文要到发送那一刻才组装好，这里只数输入的部分，超长由服务端拒绝。
-  const promptLength = toCanvas
-    ? replaceImageMentionsForApi(prompt, inputImages.length).trim().length
-    : prompt.length
+  const promptLength = useStore((s) => {
+    const length = toCanvas
+      ? replaceImageMentionsForApi(s.prompt, s.inputImages.length).trim().length
+      : s.prompt.length
+    return length >= promptMax * 0.8 ? length : 0
+  })
   const promptTooLong = promptLength > promptMax
   const showPromptCount = promptLength >= promptMax * 0.8
   const gifSize = image26 && params.output_format === 'gif' ? parseImageSize(params.size) : null
@@ -627,8 +605,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   }, [apiReady])
   // 技能只有画布里的智能体认得。生成档开头挂着 `/技能` 时不提交：否则这行命令会被当成提示词直接拿去出图。
   const skills = useAgentSkills(agentModeOf(creationMode))
-  const leadingSkill = useMemo(() => getLeadingAgentSkill(prompt, skills), [prompt, skills])
-  const skillNeedsCanvas = Boolean(leadingSkill) && !toCanvas
+  const skillNeedsCanvas = useStore(
+    (s) => !toCanvas && Boolean(getLeadingAgentSkill(s.prompt, skills)),
+  )
   // 模板准备中按钮变成停止：只有点按钮才取消，回车不取消、也不发新的一条。
   const submitReady =
     !lookSubmitting &&
@@ -806,131 +785,23 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         : createMentionLabels(inputImages, getAssetNamesByImageId(assets)),
     [isBatchMode, batchSharedImages, inputImages, assets, i18n.language],
   )
-  const mentionReferenceIds = useMemo(
-    () =>
-      isBatchMode
-        ? batchMentionReferenceIds(batchSharedImages)
-        : inputImages.map((image) => image.id),
-    [isBatchMode, batchSharedImages, inputImages],
-  )
-  const renderBatchMention = useCallback(
-    (imageIndex: number, label: string): ReactNode => {
-      if (!isBatchMode || imageIndex === 0) return null
-      const shared = batchSharedImages[imageIndex - 1]
-      if (!shared) return null
-      return (
-        <span className="creation-batch-mention-shared">
-          <MediaImage src={shared.dataUrl} alt="" />
-          <span>{label}</span>
-        </span>
-      )
-    },
-    [isBatchMode, batchSharedImages],
-  )
-  // 开头的 `/技能` 要变成带图标的胶囊，与画布输入框同一种呈现——用户从资产页「用智能体创建」
-  // 跳过来看到的不该是一行裸文本。名字还在打的时候不提升，否则菜单会被胶囊关在外面。
-  const skillInvocation = toCanvas ? leadingSkill : null
-  const skillCommand = skillInvocation?.rest ? skillInvocation.command : null
-  // 菜单要用编辑器报的查询，编辑器的按键又要先问菜单——这一环用 ref 断开。
-  const menusRef = useRef<{
-    open: () => void
-    handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => boolean
-  }>({ open: () => {}, handleKeyDown: () => false })
-  // 素材位只出现在对话 / 画布档：起手句只往智能体的第一轮里填。
-  const admissionRef = useRef(admission)
-  admissionRef.current = admission
-  const assetNames = useMemo(() => getAssetNamesByImageId(assets), [assets])
-  const renderSlot = useAssetSlots<ReferenceDraft>({
-    read: () => {
-      const state = useStore.getState()
-      return { prompt: state.prompt, references: state.inputImages }
-    },
-    write: (draft) =>
-      useStore.setState({ prompt: draft.prompt, inputImages: [...draft.references] }),
-    admission: () => admissionRef.current,
-    refusalMessage: referenceRefusalMessage,
-    fromAsset: (image) => image,
-    fromFiles: async (files) => {
-      const fitted = await compressUploadFiles(
-        files,
-        toCanvas ? referenceImageLimit().imageBytes : MAX_IMAGE_BYTES,
-      )
-      const images: InputImage[] = []
-      for (const file of fitted) images.push(await storeImageFromFile(file))
-      return images
-    },
-    imageName: (image) => assetNames[image.id],
-    // 批量生图采用「0=当前图，1..k=共用参考」双区坐标系，禁止普通单区素材位写入覆盖。
-    accepting: () => useStore.getState().createTarget !== 'batch',
-  })
-
-  const promptEditor = usePromptEditor({
-    value: prompt,
-    labels: mentionLabels,
-    // 引用的序号由条的顺序定义，所以这份 id 必须与 `mentionLabels` 同一条参考图列表、同一个顺序。
-    referenceIds: mentionReferenceIds,
-    onChange: setPrompt,
-    slotValues,
-    command: skillCommand,
-    commandLabel: skillInvocation?.skill.title,
-    commandChip: skillInvocation && <AgentSkillBadge skill={skillInvocation.skill} />,
-    parseCommand: getSlashTemplateQuery,
-    renderMention: isBatchMode ? renderBatchMention : undefined,
-    renderSlot: isBatchMode ? undefined : renderSlot,
-    onEdit: () => menusRef.current.open(),
-    onKeyDown: (event) => {
-      if (menusRef.current.handleKeyDown(event)) return
-      if (event.key !== 'Enter') return
-      const isModifier = event.ctrlKey || event.metaKey
-      if (settings.enterSubmit) {
-        if (event.shiftKey) promptEditor.insertText('\n')
-        else if (submitReady) submit()
-        return
-      }
-      if (isModifier) {
-        if (submitReady) submit()
-        return
-      }
-      promptEditor.insertText('\n')
-    },
-    onPaste: (event) => {
-      // 图片走 usePasteImageFiles 那条路，别让它再往提示词里塞一份。
-      if (Array.from(event.clipboardData.items ?? []).some((one) => one.type.startsWith('image/')))
-        event.preventDefault()
-    },
-  })
-  const atMentionGroups =
-    promptEditor.query?.kind === 'mention'
-      ? isBatchMode
-        ? buildBatchAtMentionGroups({
-            query: promptEditor.query.query,
-            loopImages: inputImages,
-            sharedImages: batchSharedImages,
-            canPromote: batchSharedImages.length < batchSharedMax(batchMergeLimit),
-          })
-        : buildAtMentionGroups({
-            query: promptEditor.query.query,
-            inputImages,
-            assets,
-            canAttachAssets: acceptsReferences,
-          })
-      : []
-  const templateMenuGroups =
-    promptEditor.query?.kind === 'command'
-      ? buildTemplateMenuGroups({ query: promptEditor.query.query, templates })
-      : []
   const replaceRangeWithImageMention = useCallback(
     (start: number, end: number, imageIndex: number, nextLabelFor?: MentionLabelResolver) => {
-      promptEditor.replaceRange(start, end, getSelectedImageMentionLabel(imageIndex), nextLabelFor)
+      editorRef.current?.replaceRange(
+        start,
+        end,
+        getSelectedImageMentionLabel(imageIndex),
+        nextLabelFor,
+      )
     },
-    [promptEditor.replaceRange],
+    [],
   )
   const insertImageMentionAtCursor = useCallback(
     (imageIndex: number, nextLabelFor?: MentionLabelResolver) => {
-      const cursor = promptEditor.cursor()
-      replaceRangeWithImageMention(cursor, cursor, imageIndex, nextLabelFor)
+      const cursor = editorRef.current?.cursor()
+      if (cursor != null) replaceRangeWithImageMention(cursor, cursor, imageIndex, nextLabelFor)
     },
-    [promptEditor.cursor, replaceRangeWithImageMention],
+    [replaceRangeWithImageMention],
   )
   const handlePromoteLoopToShared = useCallback(
     (loopIndex: number, insertMention: boolean, replaceRange?: { start: number; end: number }) => {
@@ -982,107 +853,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     },
     [t],
   )
-  const selectAtMentionOption = useCallback(
-    async (value: AtMentionValue) => {
-      // 选中的这一刻重新问一次光标：菜单开着的时候用户还可能移动它。
-      const cursor = promptEditor.cursor()
-      const query = getAtImageQuery(promptEditor.visible, cursor)
-      if (!query) return
-
-      if (value.type === 'image') {
-        replaceRangeWithImageMention(query.start, cursor, value.index)
-        return
-      }
-      if (value.type === 'batchCurrent') {
-        replaceRangeWithImageMention(query.start, cursor, 0)
-        return
-      }
-      if (value.type === 'batchShared') {
-        replaceRangeWithImageMention(query.start, cursor, value.index + 1)
-        return
-      }
-      if (value.type === 'batchPromoteLoop') {
-        handlePromoteLoopToShared(value.index, true, { start: query.start, end: cursor })
-        return
-      }
-
-      const imageIndex = await attachAsset(value.id, admission)
-      if (imageIndex == null) return
-      // 附加后参考图与素材的最近使用都变了，胶囊标签得按新状态算，否则光标落错位置。
-      const nextLabels = createMentionLabels(
-        useStore.getState().inputImages,
-        getAssetNamesByImageId(useLibraryStore.getState().assets),
-      )
-      replaceRangeWithImageMention(query.start, cursor, imageIndex, nextLabels)
-    },
-    [
-      admission,
-      attachAsset,
-      handlePromoteLoopToShared,
-      promptEditor.cursor,
-      promptEditor.visible,
-      replaceRangeWithImageMention,
-    ],
-  )
-
-  const atImageMenu = useSuggestionMenu({
-    groups: atMentionGroups,
-    onSelect: (value: AtMentionValue) => void selectAtMentionOption(value),
-    onClose: promptEditor.blur,
-  })
-
-  const selectTemplateOption = useCallback(
-    (id: string) => {
-      const cursor = promptEditor.cursor()
-      const query = getSlashTemplateQuery(promptEditor.visible, cursor)
-      if (!query) return
-
-      // 先抹掉 `/关键词`，否则套用会把它当成未保存的输入而弹覆盖确认框。
-      promptEditor.replaceRange(query.start, cursor, '')
-      void applyTemplate(id)
-    },
-    [applyTemplate, promptEditor.cursor, promptEditor.replaceRange, promptEditor.visible],
-  )
-
-  const templateMenu = useSuggestionMenu({
-    groups: templateMenuGroups,
-    onSelect: selectTemplateOption,
-    onClose: promptEditor.blur,
-  })
-
-  menusRef.current = {
-    open: () => {
-      atImageMenu.open()
-      templateMenu.open()
-    },
-    handleKeyDown: (event) => atImageMenu.handleKeyDown(event) || templateMenu.handleKeyDown(event),
-  }
-
-  // 首页对话 / 画布档的输入框就是智能体的第一轮：起手句点进来，技能变成开头的胶囊，示例词选中。
   const attachmentRevision = useRef(0)
-  useComposerFillTarget(
-    {
-      read: () => useStore.getState().prompt,
-      write: (content) => {
-        const { prompt, selection } = agentComposerFillPrompt(content)
-        if (content.clearReferences) {
-          attachmentRevision.current += 1
-          useStore.getState().clearInputImages()
-        }
-        setPrompt(prompt)
-        promptEditor.select(selection.start, selection.end)
-        return prompt
-      },
-    },
-    toCanvas,
-  )
-
-  const handleClearPrompt = useCallback(() => {
-    setPrompt('')
-    atImageMenu.dismiss()
-    templateMenu.dismiss()
-    promptEditor.focusAt(0)
-  }, [atImageMenu.dismiss, templateMenu.dismiss, promptEditor.focusAt, setPrompt])
 
   useEffect(() => {
     if (!justMovedSharedId) return
@@ -1393,103 +1164,11 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     }
   }, [dragActive])
 
-  const adjustTextareaHeight = useCallback(() => {
-    const el = promptEditor.ref.current
-    if (!el) return
-
-    // 卡片内除 textarea 外的固定占用（图片 thumbs + 参数行 + padding 等），用于把
-    // textarea 上限限制到「视口 40% 减开销」。
-    const stacked = el.closest('.creation-body')?.getBoundingClientRect().width
-      ? getComputedStyle(el.closest('.creation-body')!).flexDirection === 'column'
-      : false
-    const imagesHeight = stacked ? (imagesRef.current?.offsetHeight ?? 0) : 0
-    const fixedOverhead = imagesHeight + 140
-
-    // 参考图展开时，样式把提示词收到一行。测量前先去掉 min-height，
-    // 否则 scrollHeight 仍是收起时那块空写区，行内 height 会把它锁回去。
-    const referencesOpen = Boolean(
-      el
-        .closest('.creation-body')
-        ?.querySelector('.creation-reference-stack[data-expanded="true"]'),
-    )
-    // 1. 关闭过渡动画，设高度为 0 以获取真实的文本内容高度
-    el.style.transition = 'none'
-    el.style.height = '0'
-    if (referencesOpen) el.style.minHeight = '0'
-    el.style.overflowY = 'hidden'
-    const { targetH, scroll } = computePromptHeight({
-      scrollH: el.scrollHeight,
-      innerHeight: window.innerHeight,
-      fixedOverhead,
-      ...(referencesOpen ? { minH: 0 } : {}),
-    })
-    if (referencesOpen) el.style.minHeight = ''
-
-    // A second layout is only needed to start an actual height transition.
-    if (targetH !== prevHeightRef.current) {
-      el.style.height = prevHeightRef.current + 'px'
-      void el.offsetHeight
-    }
-
-    // 3. 恢复平滑过渡，并设置目标高度
-    el.style.transition =
-      targetH === prevHeightRef.current
-        ? 'border-color 200ms, box-shadow 200ms'
-        : 'height 150ms ease, border-color 200ms, box-shadow 200ms'
-    el.style.height = targetH + 'px'
-    el.style.overflowY = scroll ? 'auto' : 'hidden'
-
-    prevHeightRef.current = targetH
-  }, [promptEditor.ref])
-
-  const heightRafRef = useRef<number | null>(null)
-  const scheduleTextareaHeight = useCallback(() => {
-    if (typeof requestAnimationFrame !== 'function') {
-      adjustTextareaHeight()
-      return
-    }
-    if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current)
-    heightRafRef.current = requestAnimationFrame(() => {
-      heightRafRef.current = null
-      adjustTextareaHeight()
-    })
-  }, [adjustTextareaHeight])
-
-  useEffect(() => {
-    scheduleTextareaHeight()
-  }, [
-    prompt,
-    inputImages,
-    referencesExpanded,
-    Boolean(maskDraft),
-    maskPreviewUrl,
-    scheduleTextareaHeight,
-  ])
-
-  useEffect(
-    () => () => {
-      if (heightRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(heightRafRef.current)
-        heightRafRef.current = null
-      }
-    },
-    [],
-  )
-
-  useEffect(() => {
-    if (openSlot && !getPromptSlotNames(prompt).includes(openSlot.name)) setOpenSlot(null)
-  }, [prompt, openSlot])
-
   // 素材名要参与 `@` 候选与胶囊标签、模板名要参与 `/` 候选，不能等到用户打开面板才读。
   useEffect(() => {
     void loadAssets()
     void loadTemplates()
   }, [loadAssets, loadTemplates])
-
-  useEffect(() => {
-    window.addEventListener('resize', adjustTextareaHeight)
-    return () => window.removeEventListener('resize', adjustTextareaHeight)
-  }, [adjustTextareaHeight])
 
   const getTouchDropIndex = (touch: React.Touch) => {
     const target = document
@@ -2142,97 +1821,25 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
                 onRemove={() => useActiveLook.getState().set(null)}
               />
             )}
-            <div className="relative">
-              {openSlot && (
-                <SlotValuePopover
-                  key={openSlot.name}
-                  name={openSlot.name}
-                  values={slotValues[openSlot.name] ?? []}
-                  offsetLeft={openSlot.left}
-                  onChange={(values) => setSlotValues(openSlot.name, values)}
-                  onClose={() => setOpenSlot(null)}
-                />
-              )}
-              {atImageMenu.visible && (
-                <SuggestionMenu
-                  groups={atMentionGroups}
-                  activeIndex={atImageMenu.activeIndex}
-                  offsetLeft={promptEditor.query?.left ?? 0}
-                  onActiveIndexChange={atImageMenu.setActiveIndex}
-                  onSelect={atImageMenu.select}
-                />
-              )}
-              {templateMenu.visible && (
-                <SuggestionMenu
-                  groups={templateMenuGroups}
-                  activeIndex={templateMenu.activeIndex}
-                  offsetLeft={promptEditor.query?.left ?? 0}
-                  onActiveIndexChange={templateMenu.setActiveIndex}
-                  onSelect={templateMenu.select}
-                />
-              )}
-              <PromptEditor
-                editor={promptEditor}
-                placeholder={
-                  isBatchMode
-                    ? t('studio.placeholders.batch')
-                    : t(`studio.placeholders.${creationMode}`)
-                }
-                className={
-                  prompt.length > 0 ? 'creation-prompt creation-prompt-filled' : 'creation-prompt'
-                }
-                style={{ maxHeight: 'none' }}
-                role="textbox"
-                aria-label={t('studio.prompt')}
-                onClick={(e) => {
-                  const el = e.currentTarget
-                  const target = e.target as HTMLElement
-                  const slotTag = target.closest<HTMLElement>('.slot-tag')
-                  if (slotTag?.dataset.slotName) {
-                    const name = slotTag.dataset.slotName
-                    const chipRect = getSafeBoundingClientRect(slotTag)
-                    const editorRect = getSafeBoundingClientRect(el)
-                    setOpenSlot(
-                      openSlot?.name === name || !chipRect || !editorRect
-                        ? null
-                        : { name, left: chipRect.left - editorRect.left },
-                    )
-                    return
-                  }
-                  const mentionTag = target.closest<HTMLElement>('.mention-tag')
-                  if (mentionTag) {
-                    const sel = window.getSelection()
-                    if (sel) {
-                      const range = document.createRange()
-                      range.selectNode(mentionTag)
-                      sel.removeAllRanges()
-                      sel.addRange(range)
-                      syncMentionTagSelection(el)
-                    }
-                    return
-                  }
-
-                  syncMentionTagSelection(el)
-                }}
-              />
-              {prompt.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleClearPrompt}
-                  className="absolute right-1 top-1 text-muted-foreground"
-                  title={t('editor.clearPrompt')}
-                  aria-label={t('editor.clearPrompt')}
-                >
-                  <Icon name="close" />
-                </Button>
-              )}
-            </div>
+            <WorkbenchPrompt
+              editorRef={editorRef}
+              imagesRef={imagesRef}
+              attachmentRevision={attachmentRevision}
+              creationMode={creationMode}
+              skills={skills}
+              mentionLabels={mentionLabels}
+              admission={admission}
+              batchMergeLimit={batchMergeLimit}
+              maskPreviewUrl={maskPreviewUrl}
+              referencesExpanded={referencesExpanded}
+              isBatchMode={isBatchMode}
+              toCanvas={toCanvas}
+              submitReady={submitReady}
+              submit={submit}
+              handlePromoteLoopToShared={handlePromoteLoopToShared}
+            />
           </CreationBody>
-          <MultiSceneHint
-            prompt={prompt}
+          <DraftSceneHint
             imageCount={batchActive ? batchImageCount : submitImageCount}
             creationMode={creationMode}
           />
@@ -2341,7 +1948,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
                     totalCredits={batchImageCount > 0 ? batchTotalCredits : undefined}
                     onApplyPrompt={(nextPrompt) => {
                       setPrompt(nextPrompt)
-                      promptEditor.focusAt(getVisiblePrompt(nextPrompt, mentionLabels).length)
+                      editorRef.current?.focusAt(getVisiblePrompt(nextPrompt, mentionLabels).length)
                     }}
                   />
                 )}

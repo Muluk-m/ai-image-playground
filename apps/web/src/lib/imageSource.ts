@@ -1,5 +1,14 @@
 import { mediaIdentity, resolveMediaSource } from './cloudMedia'
-import { ensureImageCached, ensureImageThumbnailCached } from './imageCache'
+import { getImageRow, imageSourceOf } from './db'
+import { ensureImageCached, ensureImageThumbnailCached, getCachedImage } from './imageCache'
+
+/** 本机原图按存储形态读出；查看器负责创建和释放临时 URL。 */
+export async function loadLocalOriginal(id: string): Promise<string | Blob | undefined> {
+  const cached = getCachedImage(id)
+  if (cached) return cached
+  const row = await getImageRow(id)
+  return row && imageSourceOf(row)
+}
 
 export interface ImagePreview {
   url: string

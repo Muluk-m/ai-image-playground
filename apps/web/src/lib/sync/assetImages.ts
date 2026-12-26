@@ -6,7 +6,7 @@
 import { assetStore } from '../../features/library/lib/assetStore'
 import { lookImageIds, lookStore } from '../../features/library/lib/lookStore'
 import { accountScope, scopedStorageName } from '../authScope'
-import { getImage, hasImage, putImage } from '../db'
+import { getImageRow, hasImage, imageSourceOf, putImage } from '../db'
 import { blobToDataUrl, refreshImageThumbnail } from '../imageCache'
 import {
   clearImageUnsynced,
@@ -68,9 +68,10 @@ export function ensureAssetImage(imageId: string): Promise<boolean> {
 
 async function upload(imageId: string, current: () => boolean): Promise<AssetImageUpload> {
   try {
-    const image = await getImage(imageId)
+    const image = await getImageRow(imageId)
     if (!current()) return 'failed'
-    const blob = image && toBlob(image.dataUrl)
+    const source = image && imageSourceOf(image)
+    const blob = typeof source === 'string' ? toBlob(source) : source
     if (!blob) return 'imageless'
 
     const result = await putAssetImage(imageId, blob)

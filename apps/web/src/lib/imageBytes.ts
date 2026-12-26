@@ -1,4 +1,23 @@
 /**
+ * Uint8Array / ArrayBuffer → data URL。chunked btoa 避免 `String.fromCharCode(...bytes)`
+ * 在大图（几 MB+）触发 stack overflow（参数展开数量上限）。
+ *
+ * 不用 FileReader：vitest 默认 node 环境缺；浏览器侧表现一致。
+ */
+export function bytesToDataUrl(bytes: Uint8Array | ArrayBuffer, mime: string): string {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  if ('toBase64' in u8 && typeof u8.toBase64 === 'function') {
+    return `data:${mime};base64,${u8.toBase64()}`
+  }
+  const CHUNK = 0x8000
+  let binary = ''
+  for (let i = 0; i < u8.length; i += CHUNK) {
+    binary += String.fromCharCode(...u8.subarray(i, i + CHUNK))
+  }
+  return `data:${mime};base64,${btoa(binary)}`
+}
+
+/**
  * 这段字节到底是什么图，按文件头判，不看谁在旁边写了什么。
  *
  * 画布上的原图是 data URL，那行 `data:image/png` 只是写上去的一句话：产出它的那条路

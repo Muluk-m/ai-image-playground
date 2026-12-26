@@ -39,6 +39,11 @@ vi.mock('../../lib/imageCache', async (importOriginal) => {
   }
 })
 
+vi.mock('../../lib/imageSource', async (original) => ({
+  ...(await original<typeof import('../../lib/imageSource')>()),
+  loadLocalOriginal: ensureImageCached,
+}))
+
 vi.mock('../../lib/downloadImages', () => ({ downloadBlob }))
 
 let host: HTMLDivElement

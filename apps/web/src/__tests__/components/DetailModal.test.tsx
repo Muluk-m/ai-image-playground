@@ -16,15 +16,15 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const THUMBNAIL = 'data:image/webp;base64,dGh1bWI='
 const ORIGINAL = 'data:image/png;base64,b3JpZ2luYWw='
 
-const { loadImageOriginal, loadImagePreview, copyTextToClipboard } = vi.hoisted(() => ({
-  loadImageOriginal: vi.fn(),
+const { loadLocalOriginal, loadImagePreview, copyTextToClipboard } = vi.hoisted(() => ({
+  loadLocalOriginal: vi.fn(),
   loadImagePreview: vi.fn(),
   copyTextToClipboard: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../lib/imageSource', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/imageSource')>()),
-  loadImageOriginal,
+  loadLocalOriginal,
   loadImagePreview,
 }))
 
@@ -56,7 +56,7 @@ beforeEach(() => {
   setChannels([])
   loadImagePreview.mockResolvedValue({ url: THUMBNAIL, width: 4000, height: 3000 })
   // 原图读多久由测试自己决定：这段时间就是用户盯着面板的那段时间。
-  loadImageOriginal.mockImplementation(
+  loadLocalOriginal.mockImplementation(
     () =>
       new Promise<string>((resolve) => {
         releaseOriginal = resolve
