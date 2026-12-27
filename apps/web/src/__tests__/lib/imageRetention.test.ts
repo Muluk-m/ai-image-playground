@@ -124,7 +124,8 @@ describe('shared image ownership', () => {
     const read = vi.spyOn(IDBObjectStore.prototype, 'get')
     try {
       await initStore()
-      for (const callback of idle.splice(0)) callback({ didTimeout: false, timeRemaining: () => 50 })
+      for (const callback of idle.splice(0))
+        callback({ didTimeout: false, timeRemaining: () => 50 })
       // 等同一数据库中已排队的读事务启动，再检查空闲期有没有去读未展示的原图。
       await getImage('orphan')
       const readIds = read.mock.calls.map(([key]) => key)

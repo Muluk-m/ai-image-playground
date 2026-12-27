@@ -86,8 +86,14 @@ export function CanvasOverview({
         const source = boxes.get(edge.source)
         const target = boxes.get(edge.target)
         if (!source || !target) continue
-        ctx.moveTo((source.x + source.width / 2) * zoom + panX, (source.y + source.height / 2) * zoom + panY)
-        ctx.lineTo((target.x + target.width / 2) * zoom + panX, (target.y + target.height / 2) * zoom + panY)
+        ctx.moveTo(
+          (source.x + source.width / 2) * zoom + panX,
+          (source.y + source.height / 2) * zoom + panY,
+        )
+        ctx.lineTo(
+          (target.x + target.width / 2) * zoom + panX,
+          (target.y + target.height / 2) * zoom + panY,
+        )
       }
       ctx.stroke()
       const pinned = new Set(mountedIds)

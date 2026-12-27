@@ -56,7 +56,9 @@ it('首次预览缺图时，订阅卡片能收到排队期间写入的缩略图'
     })
     const [run] = vi.mocked(window.requestIdleCallback).mock.calls[0]!
     run({ didTimeout: false, timeRemaining: () => 50 })
-    await vi.waitFor(() => expect(update).toHaveBeenCalledWith({ dataUrl: THUMB, width: 512, height: 512 }))
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ dataUrl: THUMB, width: 512, height: 512 }),
+    )
   } finally {
     unsubscribe()
   }

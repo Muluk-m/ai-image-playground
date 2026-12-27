@@ -58,7 +58,10 @@ function intersects(
   return box.x < right && box.x + box.width > left && box.y < bottom && box.y + box.height > top
 }
 
-function cappedPins(pinnedIds: readonly string[], items: readonly CanvasViewportBox[]): readonly string[] {
+function cappedPins(
+  pinnedIds: readonly string[],
+  items: readonly CanvasViewportBox[],
+): readonly string[] {
   if (!pinnedIds.length) return pinnedIds
   const known = new Set<string>()
   for (const item of items) if (finiteBox(item)) known.add(item.id)

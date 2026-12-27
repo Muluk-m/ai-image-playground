@@ -9,7 +9,11 @@ const renders = vi.hoisted(() => [] as string[])
 vi.mock('../../components/TaskCard', () => ({
   default: ({ task, isSelected }: { task: { id: string }; isSelected: boolean }) => {
     renders.push(task.id)
-    return <div className="task-card" data-selected={isSelected}>{task.id}</div>
+    return (
+      <div className="task-card" data-selected={isSelected}>
+        {task.id}
+      </div>
+    )
   },
 }))
 vi.mock('../../lib/legacyProductHistory', async (original) => ({
@@ -132,7 +136,9 @@ it('keeps selection across preview expansion and only refreshes the selected car
   await act(async () => useStore.setState({ selectedTaskIds: ['task-1', 'task-7'] }))
   expect(renders).toEqual(['task-1'])
   await act(async () => root.render(<TaskGrid hero />))
-  expect(host.querySelector('[data-task-id="task-7"] .task-card')?.getAttribute('data-selected')).toBe('true')
+  expect(
+    host.querySelector('[data-task-id="task-7"] .task-card')?.getAttribute('data-selected'),
+  ).toBe('true')
 })
 
 it('re-renders only the card whose task changed', async () => {

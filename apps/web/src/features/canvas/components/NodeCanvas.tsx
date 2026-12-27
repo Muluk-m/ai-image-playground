@@ -1145,7 +1145,8 @@ function Flow({
     return positions
   }, [overview, nodes])
   const overviewItems = useMemo(
-    () => livePositions ? withLivePositions(viewportPlan.painted, livePositions) : viewportPlan.painted,
+    () =>
+      livePositions ? withLivePositions(viewportPlan.painted, livePositions) : viewportPlan.painted,
     [viewportPlan.painted, livePositions],
   )
   const framing = useRef<number | null>(null)
