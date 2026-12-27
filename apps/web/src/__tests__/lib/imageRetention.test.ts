@@ -1,4 +1,4 @@
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   dbTransaction,
@@ -119,7 +119,20 @@ describe('shared image ownership', () => {
       }),
     )
 
-    await initStore()
+    const idle: IdleRequestCallback[] = []
+    vi.mocked(window.requestIdleCallback).mockImplementation((callback) => idle.push(callback))
+    const read = vi.spyOn(IDBObjectStore.prototype, 'get')
+    try {
+      await initStore()
+      for (const callback of idle.splice(0))
+        callback({ didTimeout: false, timeRemaining: () => 50 })
+      // 等同一数据库中已排队的读事务启动，再检查空闲期有没有去读未展示的原图。
+      await getImage('orphan')
+      const readIds = read.mock.calls.map(([key]) => key)
+      for (const id of retained) expect(readIds).not.toContain(id)
+    } finally {
+      read.mockRestore()
+    }
 
     for (const id of retained) expect(await getImage(id), id).toBeDefined()
     expect(await getImage('orphan')).toBeUndefined()

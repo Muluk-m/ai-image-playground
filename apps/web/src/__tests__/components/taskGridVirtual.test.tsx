@@ -7,9 +7,13 @@ import { markHistoryReady } from '../../lib/historyReady'
 
 const renders = vi.hoisted(() => [] as string[])
 vi.mock('../../components/TaskCard', () => ({
-  default: ({ task }: { task: { id: string } }) => {
+  default: ({ task, isSelected }: { task: { id: string }; isSelected: boolean }) => {
     renders.push(task.id)
-    return <div className="task-card">{task.id}</div>
+    return (
+      <div className="task-card" data-selected={isSelected}>
+        {task.id}
+      </div>
+    )
   },
 }))
 vi.mock('../../lib/legacyProductHistory', async (original) => ({
@@ -123,6 +127,18 @@ it('virtualizes the home page immediately and ignores filters from the library',
   expect(mounted().length).toBeLessThan(40)
   expect(mounted()[0]?.dataset.taskId).toBe('task-0')
   expect(host.querySelector('[data-task-id="task-299"]')).toBeNull()
+})
+
+it('keeps selection across preview expansion and only refreshes the selected card', async () => {
+  await act(async () => root.render(<TaskGrid hero preview />))
+  expect(mounted()).toHaveLength(6)
+  renders.length = 0
+  await act(async () => useStore.setState({ selectedTaskIds: ['task-1', 'task-7'] }))
+  expect(renders).toEqual(['task-1'])
+  await act(async () => root.render(<TaskGrid hero />))
+  expect(
+    host.querySelector('[data-task-id="task-7"] .task-card')?.getAttribute('data-selected'),
+  ).toBe('true')
 })
 
 it('re-renders only the card whose task changed', async () => {

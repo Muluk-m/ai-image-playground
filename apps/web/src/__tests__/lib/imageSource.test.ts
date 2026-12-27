@@ -3,6 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setClientStorageScope } from '../../lib/authScope'
 import { CURRENT_THUMBNAIL_VERSION, putImage, putImageThumbnail } from '../../lib/db'
+import { subscribeImageThumbnail } from '../../lib/imageCache'
 import { isMediaRef, loadImageOriginal, loadImagePreview } from '../../lib/imageSource'
 
 const THUMB = 'data:image/webp;base64,dGh1bWI='
@@ -37,6 +38,30 @@ it('本机 id 读本机缩略图与原图，一次网络都不发', async () => 
   expect(await loadImagePreview(id)).toEqual({ url: THUMB, width: 1024, height: 1536 })
   expect(await loadImageOriginal(id)).toBe(ORIGINAL)
   expect(fetchSpy).not.toHaveBeenCalled()
+})
+
+it('首次预览缺图时，订阅卡片能收到排队期间写入的缩略图', async () => {
+  const id = `local-${crypto.randomUUID()}`
+  await putImage({ id, dataUrl: ORIGINAL, createdAt: 1, width: 512, height: 512 })
+  const update = vi.fn()
+  const unsubscribe = subscribeImageThumbnail(id, update)
+  try {
+    expect(await loadImagePreview(id)).toBeNull()
+    await putImageThumbnail({
+      id,
+      thumbnailDataUrl: THUMB,
+      width: 512,
+      height: 512,
+      thumbnailVersion: CURRENT_THUMBNAIL_VERSION,
+    })
+    const [run] = vi.mocked(window.requestIdleCallback).mock.calls[0]!
+    run({ didTimeout: false, timeRemaining: () => 50 })
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ dataUrl: THUMB, width: 512, height: 512 }),
+    )
+  } finally {
+    unsubscribe()
+  }
 })
 
 it('aip-media 引用按变体取云媒体：预览走 preview，要像素走 original', async () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   type CanvasViewportBox,
-  type CanvasViewportLink,
   planCanvasViewport,
   withLivePositions,
 } from '../../../../features/canvas/lib/canvasViewport'
@@ -28,26 +27,16 @@ function grid(): CanvasViewportBox[] {
   return items
 }
 
-/** 4000 条连续边：n[i] → n[i+1]，超出节点数后绕回。 */
-function chain(): CanvasViewportLink[] {
-  return Array.from({ length: 4000 }, (_, index) => ({
-    id: `e${index}`,
-    source: `n${index % NODE_COUNT}`,
-    target: `n${(index + 1) % NODE_COUNT}`,
-  }))
-}
-
 const items = grid()
-const edges = chain()
 
 it('总览平移复用固定节点，删除节点后不再挂载它', () => {
   const pinnedIds = ['n0', 'n1']
   const frame = { width: 1200, height: 900, x: 0, y: 0, zoom: 0.1 }
-  const before = planCanvasViewport({ items, edges, frame, pinnedIds })
-  const moved = planCanvasViewport({ items, edges, frame: { ...frame, x: -100 }, pinnedIds })
+  const before = planCanvasViewport({ items, frame, pinnedIds })
+  const moved = planCanvasViewport({ items, frame: { ...frame, x: -100 }, pinnedIds })
   expect(moved.mode).toBe('overview')
   expect(moved.mountedIds).toBe(before.mountedIds)
-  const removed = planCanvasViewport({ items: items.slice(1), edges, frame, pinnedIds })
+  const removed = planCanvasViewport({ items: items.slice(1), frame, pinnedIds })
   expect(removed.mountedIds).toEqual(['n1'])
 })
 
@@ -81,12 +70,10 @@ describe('planCanvasViewport', () => {
     const started = performance.now()
     const near = planCanvasViewport({
       items,
-      edges,
       frame: { x: 0, y: 0, zoom: 1, width: 1280, height: 800 },
     })
     const far = planCanvasViewport({
       items,
-      edges,
       frame: { x: 0, y: 0, zoom: 0.05, width: 1280, height: 800 },
     })
     const elapsed = performance.now() - started
@@ -110,56 +97,26 @@ describe('planCanvasViewport', () => {
       'n182',
       'n183',
     ])
-    expect(near.visibleEdgeIds).toEqual([
-      'e0',
-      'e1',
-      'e2',
-      'e60',
-      'e61',
-      'e62',
-      'e120',
-      'e121',
-      'e122',
-      'e180',
-      'e181',
-      'e182',
-      'e3000',
-      'e3001',
-      'e3002',
-      'e3060',
-      'e3061',
-      'e3062',
-      'e3120',
-      'e3121',
-      'e3122',
-      'e3180',
-      'e3181',
-      'e3182',
-    ])
     expect(far.mode).toBe('overview')
     expect(far.mountedIds).toEqual([])
     expect(far.painted.map((box) => box.id)).toHaveLength(NODE_COUNT)
-    expect(far.visibleEdgeIds).toHaveLength(4000)
     expect(elapsed).toBeLessThan(100)
   })
 
   it('uses a title card below half scale, and an overview before the viewport is measured', () => {
     const few = items.slice(0, 4)
     const frame = { x: 0, y: 0, zoom: 0.4, width: 1280, height: 800 }
-    const card = planCanvasViewport({ items: few, edges: [], frame })
+    const card = planCanvasViewport({ items: few, frame })
     const detail = planCanvasViewport({
       items: few,
-      edges: [],
       frame: { ...frame, zoom: 0.5 },
     })
     const unmeasured = planCanvasViewport({
       items,
-      edges,
       frame: { x: 0, y: 0, zoom: 1, width: 0, height: 0 },
     })
     const pinned = planCanvasViewport({
       items,
-      edges,
       frame: { x: 0, y: 0, zoom: 0.05, width: 1280, height: 800 },
       pinnedIds: ['missing', ...Array.from({ length: 90 }, (_, index) => `n${index}`), 'n0'],
     })
@@ -174,12 +131,10 @@ describe('planCanvasViewport', () => {
           height: 160,
         })),
       ],
-      edges: [],
       frame: { x: 0, y: 0, zoom: 1, width: 1280, height: 800 },
     })
     const focused = planCanvasViewport({
       items,
-      edges: [],
       frame: { x: 0, y: 0, zoom: 1, width: 1280, height: 800 },
       pinnedIds: ['n500'],
     })

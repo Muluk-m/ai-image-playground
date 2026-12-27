@@ -64,8 +64,10 @@ export function CanvasOverview({
     if (width <= 0 || height <= 0) return
     const draw = () => {
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.floor(width * dpr))
-      canvas.height = Math.max(1, Math.floor(height * dpr))
+      const pixelWidth = Math.max(1, Math.floor(width * dpr))
+      const pixelHeight = Math.max(1, Math.floor(height * dpr))
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -76,21 +78,22 @@ export function CanvasOverview({
       ctx.fillStyle = foreground ? `hsl(${foreground} / 0.18)` : 'rgba(255,255,255,0.18)'
       ctx.strokeStyle = muted ? `hsl(${muted} / 0.45)` : 'rgba(255,255,255,0.45)'
       ctx.lineWidth = 1
-      const boxes = new Map(items.map((item) => [item.id, item]))
+      const boxes = new Map<string, CanvasViewportBox>()
+      for (const item of items) boxes.set(item.id, item)
       const { x: panX, y: panY, zoom } = frame
-      const point = (item: CanvasViewportBox) => ({
-        x: (item.x + item.width / 2) * zoom + panX,
-        y: (item.y + item.height / 2) * zoom + panY,
-      })
       ctx.beginPath()
       for (const edge of edges) {
         const source = boxes.get(edge.source)
         const target = boxes.get(edge.target)
         if (!source || !target) continue
-        const from = point(source)
-        const to = point(target)
-        ctx.moveTo(from.x, from.y)
-        ctx.lineTo(to.x, to.y)
+        ctx.moveTo(
+          (source.x + source.width / 2) * zoom + panX,
+          (source.y + source.height / 2) * zoom + panY,
+        )
+        ctx.lineTo(
+          (target.x + target.width / 2) * zoom + panX,
+          (target.y + target.height / 2) * zoom + panY,
+        )
       }
       ctx.stroke()
       const pinned = new Set(mountedIds)
