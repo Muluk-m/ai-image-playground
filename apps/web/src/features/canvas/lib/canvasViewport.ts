@@ -37,12 +37,15 @@ export interface CanvasViewportPlan {
   mountedIds: readonly string[]
   /** 总览画布要画的盒子。细看和标题块模式为空，节点交给 React Flow。 */
   painted: readonly CanvasViewportBox[]
-  /** 两端都落在当前绘制集合里的边。 */
-  visibleEdgeIds: readonly string[]
 }
 
 function finiteBox(box: CanvasViewportBox): boolean {
-  return [box.x, box.y, box.width, box.height].every(Number.isFinite)
+  return (
+    Number.isFinite(box.x) &&
+    Number.isFinite(box.y) &&
+    Number.isFinite(box.width) &&
+    Number.isFinite(box.height)
+  )
 }
 
 function intersects(
@@ -55,16 +58,10 @@ function intersects(
   return box.x < right && box.x + box.width > left && box.y < bottom && box.y + box.height > top
 }
 
-function edgeIds(edges: readonly CanvasViewportLink[], ids: ReadonlySet<string>): string[] {
-  const visible: string[] = []
-  for (const edge of edges) {
-    if (ids.has(edge.source) && ids.has(edge.target)) visible.push(edge.id)
-  }
-  return visible
-}
-
-function cappedPins(pinnedIds: readonly string[], known: ReadonlySet<string>): readonly string[] {
+function cappedPins(pinnedIds: readonly string[], items: readonly CanvasViewportBox[]): readonly string[] {
   if (!pinnedIds.length) return pinnedIds
+  const known = new Set<string>()
+  for (const item of items) if (finiteBox(item)) known.add(item.id)
   const mounted: string[] = []
   const seen = new Set<string>()
   for (const id of pinnedIds) {
@@ -85,24 +82,14 @@ export function withLivePositions(
   items: readonly CanvasViewportBox[],
   positions: ReadonlyMap<string, { x: number; y: number }>,
 ): readonly CanvasViewportBox[] {
-  let changed = false
-  const next = items.map((item) => {
+  let next: CanvasViewportBox[] | undefined
+  for (const [index, item] of items.entries()) {
     const position = positions.get(item.id)
-    if (!position || (position.x === item.x && position.y === item.y)) return item
-    changed = true
-    return { ...item, x: position.x, y: position.y }
-  })
-  return changed ? next : items
-}
-
-function plan(
-  mode: CanvasLodMode,
-  mountedIds: readonly string[],
-  painted: readonly CanvasViewportBox[],
-  edges: readonly CanvasViewportLink[],
-  connected: ReadonlySet<string>,
-): CanvasViewportPlan {
-  return { mode, mountedIds, painted, visibleEdgeIds: edgeIds(edges, connected) }
+    if (!position || (position.x === item.x && position.y === item.y)) continue
+    next ??= items.slice()
+    next[index] = { ...item, x: position.x, y: position.y }
+  }
+  return next ?? items
 }
 
 /**
@@ -113,30 +100,20 @@ function plan(
  */
 export function planCanvasViewport(input: {
   items: readonly CanvasViewportBox[]
-  edges: readonly CanvasViewportLink[]
   frame: CanvasViewportFrame
   pinnedIds?: readonly string[]
 }): CanvasViewportPlan {
-  const { items, edges, frame } = input
+  const { items, frame } = input
   const pinnedIds = input.pinnedIds ?? []
   const zoom = frame.zoom
   const unmeasured =
     !(frame.width > 0) || !(frame.height > 0) || !(zoom > 0) || !Number.isFinite(zoom)
   if (unmeasured) {
     if (items.length > CANVAS_LOD_MOUNT_LIMIT) {
-      const known = new Set(items.filter(finiteBox).map((item) => item.id))
-      return plan('overview', cappedPins(pinnedIds, known), [], edges, new Set())
+      return { mode: 'overview', mountedIds: cappedPins(pinnedIds, items), painted: [] }
     }
-    const visible = items.filter(finiteBox)
-    const ids = new Set(visible.map((item) => item.id))
     const mode = zoom >= CANVAS_LOD_DETAIL_ZOOM ? 'detail' : 'card'
-    return plan(
-      mode,
-      visible.map((item) => item.id),
-      [],
-      edges,
-      ids,
-    )
+    return { mode, mountedIds: items.filter(finiteBox).map((item) => item.id), painted: [] }
   }
 
   const margin = VIEW_MARGIN / zoom
@@ -149,12 +126,9 @@ export function planCanvasViewport(input: {
     if (finiteBox(item) && intersects(item, left, top, right, bottom)) visible.push(item)
   }
   if (visible.length > CANVAS_LOD_MOUNT_LIMIT) {
-    const known = new Set<string>()
-    for (const item of items) if (finiteBox(item)) known.add(item.id)
-    const paintedIds = new Set(visible.map((item) => item.id))
-    return plan('overview', cappedPins(pinnedIds, known), visible, edges, paintedIds)
+    return { mode: 'overview', mountedIds: cappedPins(pinnedIds, items), painted: visible }
   }
   const ids = visible.map((item) => item.id)
   const mode = zoom >= CANVAS_LOD_DETAIL_ZOOM ? 'detail' : 'card'
-  return plan(mode, ids, [], edges, new Set(ids))
+  return { mode, mountedIds: ids, painted: [] }
 }
