@@ -1,7 +1,6 @@
 import {
   memo,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
   type TouchEvent as ReactTouchEvent,
   useCallback,
   useEffect,
@@ -27,7 +26,7 @@ import {
   readLegacyProductJobs,
   readLegacyStoryboardTitles,
 } from '../lib/legacyProductHistory'
-import { groupTasksBySet } from '../lib/setHistory'
+import { groupTasksBySet, type HistoryItem } from '../lib/setHistory'
 import {
   revealSubmittedCard,
   submittedTaskServerSnapshot,
@@ -70,13 +69,44 @@ function useGridColumns(): number {
   )
 }
 
-interface GridItem {
-  readonly key: string
-  readonly taskId?: string
-  /** 一套折起来的卡里装着的任务，新发送的一批要滚到这张卡上。 */
-  readonly taskIds?: readonly string[]
-  readonly node: ReactNode
+function itemKey(item: HistoryItem): string {
+  return item.kind === 'task' ? item.task.id : `set-${item.setId}`
 }
+
+const SetGridItem = memo(function SetGridItem({
+  item,
+  expanded,
+  toggle,
+  submittedIds,
+  storyboardTitles,
+  productShotJobs,
+  batchHandlers,
+}: {
+  item: Extract<HistoryItem, { kind: 'set' }>
+  expanded: boolean
+  toggle: (id: string) => void
+  submittedIds: readonly string[]
+  storyboardTitles: ReadonlyMap<string, string>
+  productShotJobs: readonly LegacyProductJob[]
+  batchHandlers: BatchItemHandlers
+}) {
+  const { t } = useTranslation('task')
+  const batch = item.tasks[0]?.origin?.kind === 'batch'
+  const title = batch ? item.tasks[0]?.prompt : storyboardTitles.get(item.setId)
+  const job = title ? undefined : productShotJobs.find((e) => e.id === item.setId)
+  return (
+    <SetHistoryCard
+      name={title ?? job?.name ?? setFallbackName(item.tasks[0])}
+      actions={batch ? [t('set.batchTag')] : legacyActionLabels(job)}
+      tasks={item.tasks}
+      batch={batch}
+      itemHandlers={batch ? batchHandlers : undefined}
+      attended={batch && item.tasks.some((task) => submittedIds.includes(task.id))}
+      expanded={expanded}
+      onToggle={() => toggle(item.setId)}
+    />
+  )
+})
 
 interface TaskHandlers {
   open(task: TaskRecord, event: ReactMouseEvent | ReactTouchEvent): void
@@ -262,101 +292,38 @@ export default function TaskGrid({
     [handlers, clearSelection, setDetailTaskId],
   )
   const selectedSet = useMemo(() => new Set(selectedTaskIds), [selectedTaskIds])
-  // 列表只在任务、展开状态或选中态变化时重建；纯滚动的更新只处理可见行。
+  const toggleSet = useCallback((id: string) => {
+    setExpandedSetIds((ids) => (ids.includes(id) ? ids.filter((one) => one !== id) : [...ids, id]))
+  }, [])
+  // 分组保留了最新任务的位置。只展开需要单独显示的卡片，选中与高亮不改变布局。
   const items = useMemo(() => {
-    const renderTask = (task: (typeof tasks)[0]): GridItem => ({
-      key: task.id,
-      taskId: task.id,
-      node: (
-        <TaskGridItem
-          key={task.id}
-          task={task}
-          attended={submittedIds.includes(task.id)}
-          selected={selectedSet.has(task.id)}
-          handlers={handlers}
-        />
-      ),
-    })
-
-    // 两边的卡按同一条时间轴排；套折成一条，落在它最新那条任务的位置上。
-    const rows: { at: number; nodes: GridItem[] }[] = historyItems.map((item) => {
-      if (item.kind === 'task') return { at: item.task.createdAt, nodes: [renderTask(item.task)] }
-      const expanded = expandedSetIds.includes(item.setId)
-      // 逐张生成的一组以那句提示词为名，标一个「逐张生成」。
+    if (!expandedSetIds.length) return historyItems
+    const expanded: HistoryItem[] = []
+    for (const item of historyItems) {
+      expanded.push(item)
+      if (item.kind !== 'set' || !expandedSetIds.includes(item.setId)) continue
+      // 逐张生成的成功项已在套卡里列出，只有失败和取消项另开作品卡。
       const batch = item.tasks[0]?.origin?.kind === 'batch'
-      const title = batch ? item.tasks[0]?.prompt : storyboardTitles.get(item.setId)
-      const job = title ? undefined : productShotJobs.find((e) => e.id === item.setId)
-      return {
-        at: item.tasks.reduce(
-          (latest, task) => Math.max(latest, task.createdAt),
-          Number.NEGATIVE_INFINITY,
-        ),
-        nodes: [
-          {
-            key: `set-${item.setId}`,
-            taskIds: item.tasks.map((task) => task.id),
-            node: (
-              <SetHistoryCard
-                key={`set-${item.setId}`}
-                name={title ?? job?.name ?? setFallbackName(item.tasks[0])}
-                actions={batch ? [t('set.batchTag')] : legacyActionLabels(job)}
-                tasks={item.tasks}
-                batch={batch}
-                itemHandlers={batch ? batchHandlers : undefined}
-                attended={batch && item.tasks.some((task) => submittedIds.includes(task.id))}
-                expanded={expanded}
-                onToggle={() =>
-                  setExpandedSetIds((ids) =>
-                    ids.includes(item.setId)
-                      ? ids.filter((id) => id !== item.setId)
-                      : [...ids, item.setId],
-                  )
-                }
-              />
-            ),
-          },
-          // 逐张生成的一组：出了图的在卡里逐张列出（见 SetHistoryCard），失败/取消的那几张仍展开成作品卡，
-          // 好打开详情看原因、复制诊断或删除；其余的套整套展开成单张作品卡。
-          ...(expanded
-            ? (batch ? item.tasks.filter((task) => task.status === 'error') : item.tasks).map(
-                renderTask,
-              )
-            : []),
-        ],
+      for (const task of item.tasks) {
+        if (!batch || task.status === 'error') expanded.push({ kind: 'task', task })
       }
-    })
+    }
+    return expanded
+  }, [historyItems, expandedSetIds])
 
-    rows.sort((a, b) => b.at - a.at)
-    return rows.flatMap((row) => row.nodes)
-  }, [
-    historyItems,
-    expandedSetIds,
-    storyboardTitles,
-    productShotJobs,
-    submittedIds,
-    selectedSet,
-    handlers,
-    batchHandlers,
-  ])
-
-  // 按当前列数分行，只渲染视口附近的几行。
   const columns = useGridColumns()
-  const allRows = useMemo(() => {
-    const chunks: GridItem[][] = []
-    for (let index = 0; index < items.length; index += columns)
+  const itemRows = useMemo(() => {
+    const chunks: HistoryItem[][] = []
+    const limit = preview ? Math.min(items.length, columns * HOME_WORK_ROWS) : items.length
+    for (let index = 0; index < limit; index += columns)
       chunks.push(items.slice(index, index + columns))
     return chunks
-  }, [items, columns])
-  // 首页先预览最近两行，展开后才是完整时间线。
-  const itemRows = useMemo(
-    () => (preview ? allRows.slice(0, HOME_WORK_ROWS) : allRows),
-    [allRows, preview],
-  )
+  }, [items, columns, preview])
   const canShowAll =
-    preview && Boolean(onShowAll) && (allRows.length > HOME_WORK_ROWS || moreAvailable)
+    preview && Boolean(onShowAll) && (items.length > columns * HOME_WORK_ROWS || moreAvailable)
   const [scrollMargin, setScrollMargin] = useState(0)
   const getItemKey = useCallback(
-    (index: number) => itemRows[index]?.map((item) => item.key).join('|') ?? index,
+    (index: number) => itemRows[index]?.map(itemKey).join('|') ?? index,
     [itemRows],
   )
   const virtualizer = useWindowVirtualizer({
@@ -377,7 +344,10 @@ export default function TaskGrid({
   // 任务新增、删除、筛选或展开套卡时，留在网格里的相邻卡片平滑补位；
   // 虚拟列表滚动切行时仅刷新可见行快照，不触发补位动画。
   const virtualItems = virtualizer.getVirtualItems()
-  const flipOrderKey = useMemo(() => items.map((item) => item.key).join(','), [items])
+  const flipOrderKey = useMemo(
+    () => (preview ? items.slice(0, columns * HOME_WORK_ROWS) : items).map(itemKey).join(','),
+    [items, preview, columns],
+  )
   const flipSnapshotKey = virtualItems.map((row) => row.key).join(',')
   useFlipList(gridRef, '[data-task-id]', 'data-task-id', flipOrderKey, flipSnapshotKey)
   // 框选按布局算卡片位置：滚出视口而未挂载的卡也照样参与选择。
@@ -392,10 +362,10 @@ export default function TaskGrid({
       const position = measured[rowIndex]
       if (!position) return []
       return row.flatMap((item, column) =>
-        item.taskId
+        item.kind === 'task'
           ? [
               {
-                taskId: item.taskId,
+                taskId: item.task.id,
                 left: left + column * (width + GRID_GAP),
                 right: left + column * (width + GRID_GAP) + width,
                 top: position.start,
@@ -436,10 +406,10 @@ export default function TaskGrid({
       // 新作品排在最前；列表已往下滚、首行没挂载时先回到网格顶部，挂上后再高亮。
       // 只为确实在列表里的新作品回滚；被筛掉或收在套里的不去打断用户滚动。
       if (
-        items.some(
-          (item) =>
-            (item.taskId && pending.includes(item.taskId)) ||
-            item.taskIds?.some((id) => pending.includes(id)),
+        items.some((item) =>
+          item.kind === 'task'
+            ? pending.includes(item.task.id)
+            : item.tasks.some((task) => pending.includes(task.id)),
         )
       )
         window.scrollTo({ top: Math.max(0, scrollMargin - 96) })
@@ -498,7 +468,28 @@ export default function TaskGrid({
               className="absolute left-0 top-0 grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
               style={{ transform: `translateY(${row.start - scrollMargin}px)` }}
             >
-              {itemRows[row.index]?.map((item) => item.node)}
+              {itemRows[row.index]?.map((item) =>
+                item.kind === 'task' ? (
+                  <TaskGridItem
+                    key={item.task.id}
+                    task={item.task}
+                    attended={submittedIds.includes(item.task.id)}
+                    selected={selectedSet.has(item.task.id)}
+                    handlers={handlers}
+                  />
+                ) : (
+                  <SetGridItem
+                    key={itemKey(item)}
+                    item={item}
+                    expanded={expandedSetIds.includes(item.setId)}
+                    toggle={toggleSet}
+                    submittedIds={submittedIds}
+                    storyboardTitles={storyboardTitles}
+                    productShotJobs={productShotJobs}
+                    batchHandlers={batchHandlers}
+                  />
+                ),
+              )}
             </div>
           ))}
         </div>

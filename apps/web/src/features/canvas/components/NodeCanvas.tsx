@@ -1131,20 +1131,23 @@ function Flow({
     () =>
       planCanvasViewport({
         items: viewportItems,
-        edges: snapshot.edges,
         frame,
         pinnedIds,
       }),
-    [viewportItems, snapshot.edges, frame, pinnedIds],
+    [viewportItems, frame, pinnedIds],
   )
   // 总览不挂组成员。拖组时状态里的坐标已经跟着走，画布要用这份，不能等松手写回文档。
+  const overview = viewportPlan.mode === 'overview'
+  const livePositions = useMemo(() => {
+    if (!overview) return null
+    const positions = new Map<string, FlowNode['position']>()
+    for (const node of nodes) positions.set(node.id, node.position)
+    return positions
+  }, [overview, nodes])
   const overviewItems = useMemo(
     () =>
-      withLivePositions(
-        viewportPlan.painted,
-        new Map(nodes.map((node) => [node.id, node.position])),
-      ),
-    [viewportPlan.painted, nodes],
+      livePositions ? withLivePositions(viewportPlan.painted, livePositions) : viewportPlan.painted,
+    [viewportPlan.painted, livePositions],
   )
   const framing = useRef<number | null>(null)
   const showFrame = (
@@ -2085,7 +2088,6 @@ function Flow({
     },
     [canvas, t],
   )
-  const overview = viewportPlan.mode === 'overview'
   const { displayedNodes, displayedEdges } = useFlowElements({
     nodes,
     snapshot,
@@ -2247,12 +2249,14 @@ function Flow({
                                       change.type !== 'remove' && change.type !== 'select',
                                   )
                                 : changes
+                              if (!applicable.length) return current
                               const next = applyNodeChanges(applicable, current)
                               const changed = new Set(
                                 applicable
                                   .filter((change) => change.type === 'position')
                                   .map((change) => change.id),
                               )
+                              if (!changed.size) return next
                               const shifts = new Map<string, { x: number; y: number }>()
                               for (const group of next.filter(
                                 (node) => node.data.group && changed.has(node.id),
@@ -2265,6 +2269,7 @@ function Flow({
                                     y: group.position.y - previous.position.y,
                                   })
                               }
+                              if (!shifts.size) return next
                               return next.map((node) => {
                                 const shift = shifts.get(node.id)
                                 return shift && !changed.has(node.id)

@@ -52,7 +52,6 @@ import {
   deleteCachedImage,
   ensureImageCached,
   mapActualParamsByImage,
-  scheduleThumbnailBackfill,
   storeGeneratedImages,
 } from '../lib/imageCache'
 import { orderInputImagesForMask } from '../lib/mask'
@@ -135,15 +134,10 @@ export async function initStore() {
 
   // 只枚举 key 清理孤立图片，避免启动时把所有 4K 原图读进内存。
   const imageIds = await getAllImageIds()
-  const referencedImageIds: string[] = []
+  // 缺失的缩略图由卡片读取预览时排队。全库补图即使命中缩略图也会读原图探测尺寸。
   for (const imgId of imageIds) {
-    if (referencedIds.has(imgId)) {
-      referencedImageIds.push(imgId)
-    } else {
-      await deleteImage(imgId)
-    }
+    if (!referencedIds.has(imgId)) await deleteImage(imgId)
   }
-  scheduleThumbnailBackfill(referencedImageIds)
 
   const hydrateList = async (list: readonly InputImage[]) => {
     const restored: InputImage[] = []
