@@ -27,7 +27,10 @@ import { CreationReferencePreview } from '../../../components/creation/CreationR
 import { CreationReferenceStack } from '../../../components/creation/CreationReferenceStack'
 import { agentModeOf, creationModeOf } from '../../../components/creation/composerMode'
 import { useReferenceDisplay } from '../../../components/creation/referenceDisplay'
-import PromptEditor, { handleComposerEnter, usePromptEditor } from '../../../components/PromptEditor'
+import PromptEditor, {
+  handleComposerEnter,
+  usePromptEditor,
+} from '../../../components/PromptEditor'
 import ContextMenu, { ContextMenuItem } from '../../../components/patterns/ContextMenu'
 import SuggestionMenu, {
   type SuggestionMenuGroup,
@@ -340,21 +343,29 @@ export default function AgentComposer({
     [draft.references, knownMedia],
   )
   const uploads = useComposerUploads(uploadReferences)
-  const { pendingCount: uploadingCount, blocked: uploadsBlocked, stackProgress, failedIndexes } = uploads
+  const {
+    pendingCount: uploadingCount,
+    blocked: uploadsBlocked,
+    stackProgress,
+    failedIndexes,
+  } = uploads
   const failedReference = failedIndexes.length > 0
   const referenceStatus = useMemo(() => {
-    if (failedIndexes.length) return failedIndexes.map((index) => {
-      const error = uploads.items[index]?.error
-      return error === REFERENCE_TOO_LARGE
-        ? t('composer:image.referenceTooLarge', {
-            index: index + 1,
-            maxSize: formatImageLimit(referenceImageLimit().imageBytes),
-          })
-        : t('composer:studio.referenceIssue', {
-            index: index + 1,
-            reason: attachmentUploadErrorMessage(error, getAttachmentLimits()),
-          })
-    }).join('\n')
+    if (failedIndexes.length)
+      return failedIndexes
+        .map((index) => {
+          const error = uploads.items[index]?.error
+          return error === REFERENCE_TOO_LARGE
+            ? t('composer:image.referenceTooLarge', {
+                index: index + 1,
+                maxSize: formatImageLimit(referenceImageLimit().imageBytes),
+              })
+            : t('composer:studio.referenceIssue', {
+                index: index + 1,
+                reason: attachmentUploadErrorMessage(error, getAttachmentLimits()),
+              })
+        })
+        .join('\n')
     return uploadingCount > 0
       ? t('composer:studio.uploadProgress', {
           ready: uploadReferences.length - uploadingCount,
@@ -492,7 +503,10 @@ export default function AgentComposer({
     return selected.length > AGENT_TURN_ATTACHED_MEDIA_MAX ? selected : []
   }, [draft.references])
   const referenceNames = useMemo(() => referenceDisplayNames(draft.references), [draft.references])
-  const referenceIds = useMemo(() => draft.references.map((reference) => reference.id), [draft.references])
+  const referenceIds = useMemo(
+    () => draft.references.map((reference) => reference.id),
+    [draft.references],
+  )
   const [referencesExpanded] = useReferenceDisplay()
   const { dragging, dropZoneProps } = useImageDropZone(attachFiles)
   // 面板把落在对话记录上的文件递过来。
@@ -907,7 +921,14 @@ export default function AgentComposer({
   }
 
   const submit = () => {
-    if (loading || submitting || historyBlocked || uploadsBlocked || uploadsBlockSend(uploadReferences)) return
+    if (
+      loading ||
+      submitting ||
+      historyBlocked ||
+      uploadsBlocked ||
+      uploadsBlockSend(uploadReferences)
+    )
+      return
     if (
       !bypassConfirmation.current &&
       shouldSubmitPendingDraftsFromChat(draft.prompt, pendingConfirmations, draft.references.length)
@@ -1209,7 +1230,12 @@ export default function AgentComposer({
                       </div>
                     )}
                     {draft.references.map((reference, index) => {
-                      const { state: uploadState, error: uploadError, uploading: isUploading, progress } = uploads.items[index]!
+                      const {
+                        state: uploadState,
+                        error: uploadError,
+                        uploading: isUploading,
+                        progress,
+                      } = uploads.items[index]!
                       if (
                         selectionSummary.length > 0 &&
                         reference.origin === 'selection' &&

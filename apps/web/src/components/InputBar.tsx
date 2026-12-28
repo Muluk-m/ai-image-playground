@@ -26,7 +26,10 @@ import {
   canRetryAttachmentUpload,
   formatImageLimit,
 } from '../features/agent/lib/attachmentUploadErrors'
-import { referenceImageLimit, referenceSourceTooLarge } from '../features/agent/lib/attachmentUploads'
+import {
+  referenceImageLimit,
+  referenceSourceTooLarge,
+} from '../features/agent/lib/attachmentUploads'
 import { startCanvasFromComposer } from '../features/agent/lib/heroHandoff'
 import type { AgentDraft } from '../features/agent/lib/references'
 import { useAgentSkills } from '../features/agent/lib/useAgentSkills'
@@ -606,7 +609,11 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         prompt: draftPrompt,
         references: images.map((image) => ({ id: image.id, dataUrl: image.dataUrl })),
       }
-      if (images.some((image) => referenceSourceTooLarge(image.dataUrl)) || uploadsBlockSend(draft.references)) return
+      if (
+        images.some((image) => referenceSourceTooLarge(image.dataUrl)) ||
+        uploadsBlockSend(draft.references)
+      )
+        return
       canvasSubmittingRef.current = true
       setCanvasSubmitting(true)
       void (async () => {

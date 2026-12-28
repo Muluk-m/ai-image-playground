@@ -116,7 +116,7 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
     oversized.add(GOOD)
     uploads.set(BAD, { state: 'failed', error: 'media_timeout' })
     mountWith([GOOD, BAD])
-    expect(primed.at(-1)).toEqual([BAD])
+    expect(primed[primed.length - 1]).toEqual([BAD])
     expect(host.querySelector('[role=alert]')?.textContent).toContain('第 2 张图片')
     const panel = openReferenceStack(host)
     act(() => panel.querySelector<HTMLButtonElement>('.creation-reference-retry')?.click())

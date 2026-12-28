@@ -418,10 +418,12 @@ export class DraftSession {
       this.currentAccount() &&
       (draft.submission ||
         draft.references !== previous.references ||
-        draft.references.some((ref) =>
-          ref.dataUrl.startsWith('data:image/') || ref.maskDataUrl?.startsWith('data:image/'),
+        draft.references.some(
+          (ref) =>
+            ref.dataUrl.startsWith('data:image/') || ref.maskDataUrl?.startsWith('data:image/'),
         ))
-    ) draft = normalizeSources(draft)
+    )
+      draft = normalizeSources(draft)
     if (
       draft.submission &&
       draft.submission === previous.submission &&

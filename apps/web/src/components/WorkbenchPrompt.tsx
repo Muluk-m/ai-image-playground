@@ -45,7 +45,11 @@ import { storeImageFromFile, useStore } from '../store'
 import type { InputImage } from '../types'
 import type { creationModeOf } from './creation/composerMode'
 import MediaImage from './MediaImage'
-import PromptEditor, { handleComposerEnter, type PromptEditorApi, usePromptEditor } from './PromptEditor'
+import PromptEditor, {
+  handleComposerEnter,
+  type PromptEditorApi,
+  usePromptEditor,
+} from './PromptEditor'
 import SlotValuePopover from './SlotValuePopover'
 import SuggestionMenu, { useSuggestionMenu } from './SuggestionMenu'
 import { Button } from './ui/button'
@@ -182,7 +186,8 @@ export function WorkbenchPrompt({
     onEdit: () => menusRef.current.open(),
     onKeyDown: (event) => {
       if (menusRef.current.handleKeyDown(event)) return
-      if (event.key === 'Enter') handleComposerEnter(event, enterSubmit, promptEditor, submitReady ? submit : undefined)
+      if (event.key === 'Enter')
+        handleComposerEnter(event, enterSubmit, promptEditor, submitReady ? submit : undefined)
     },
     onPaste: (event) => {
       // 图片走 usePasteImageFiles 那条路，别让它再往提示词里塞一份。

@@ -32,7 +32,10 @@ export function uploadsBlockSend(references: readonly Uploadable[]): boolean {
 }
 
 /** 两个输入框共用的上传租约、逐图状态和发送条件。跳过单独提示的超限图，仍按原序号索引。 */
-export function useComposerUploads(references: readonly Uploadable[], excluded: readonly number[] = NONE) {
+export function useComposerUploads(
+  references: readonly Uploadable[],
+  excluded: readonly number[] = NONE,
+) {
   const active = references.length > 0
   const revision = useSyncExternalStore(
     active ? subscribeAttachmentUploads : inactive,
@@ -41,7 +44,8 @@ export function useComposerUploads(references: readonly Uploadable[], excluded: 
   const scope = active ? scopedStorageName(getRuntimeConfig().bff.baseUrl) : ''
   const capabilities = active ? getClientCapabilityManifest() : undefined
   const included = useMemo(
-    () => excluded.length ? references.filter((_, index) => !excluded.includes(index)) : references,
+    () =>
+      excluded.length ? references.filter((_, index) => !excluded.includes(index)) : references,
     [references, excluded],
   )
   useEffect(() => {
@@ -72,7 +76,11 @@ export function useComposerUploads(references: readonly Uploadable[], excluded: 
       }
     })
     const value = current ? attachmentStackProgress(included, current) : undefined
-    const stackProgress = !current ? undefined : value === undefined ? peak.current : Math.max(peak.current ?? 0, value)
+    const stackProgress = !current
+      ? undefined
+      : value === undefined
+        ? peak.current
+        : Math.max(peak.current ?? 0, value)
     return { items, failedIndexes, pendingCount, current, stackProgress }
   }, [references, excluded, included, revision, scope, capabilities])
   useEffect(() => {
@@ -84,5 +92,12 @@ export function useComposerUploads(references: readonly Uploadable[], excluded: 
     const reference = references[index]
     if (reference) void retryAttachmentUploads(reference).catch(() => {})
   }
-  return { items, failedIndexes, pendingCount, stackProgress, retry, blocked: pendingCount > 0 || failedIndexes.length > 0 }
+  return {
+    items,
+    failedIndexes,
+    pendingCount,
+    stackProgress,
+    retry,
+    blocked: pendingCount > 0 || failedIndexes.length > 0,
+  }
 }
