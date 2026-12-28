@@ -9,6 +9,7 @@ import {
   USER_SESSION_HINT_COOKIE,
 } from '@image-playground/shared'
 import { accountRequired, isSignedIn } from '../auth/loginPrompt'
+import { takeEarlyUser } from '../boot/earlyRequests'
 import { readProjectRoute } from '../features/canvas/lib/projectRoute'
 import {
   APP_MODE_PATHS,
@@ -84,6 +85,10 @@ async function authJson<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init.headers,
     },
   })
+  return readJson<T>(res)
+}
+
+async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) throw await parseError(res)
   return (await res.json()) as T
 }
@@ -122,13 +127,16 @@ export function sessionRotationDue(now = Date.now()): boolean {
   }
 }
 
+interface CurrentUserResponse {
+  user: AuthUserView
+  access_expires_at?: unknown
+}
+
 export async function getCurrentUser(signal?: AbortSignal): Promise<AuthUserView> {
-  const result = await authJson<{ user: AuthUserView; access_expires_at?: unknown }>(
-    '/api/auth/me',
-    {
-      signal,
-    },
-  )
+  return acceptCurrentUser(await authJson<CurrentUserResponse>('/api/auth/me', { signal }))
+}
+
+function acceptCurrentUser(result: CurrentUserResponse): AuthUserView {
   accessExpiresAt = typeof result.access_expires_at === 'number' ? result.access_expires_at : null
   return result.user
 }
@@ -139,10 +147,22 @@ let startupUser: { user: Promise<AuthUserView>; at: number; mark: string | null 
 
 /** 启动时与能力清单并行认人，少等一个往返；结果由 AuthGate 的第一次读取取走。 */
 export function preloadCurrentUser(): void {
-  const user = getCurrentUser(AbortSignal.timeout(15_000))
+  const request = () => getCurrentUser(AbortSignal.timeout(15_000))
+  // HTML 里可能已经问过：沿用它的发出时刻和用户标记，网络失败才重新问。
+  const early = takeEarlyUser(bffBaseUrl())
+  const user = early
+    ? early.response.then(
+        async (res) => acceptCurrentUser(await readJson<CurrentUserResponse>(res)),
+        request,
+      )
+    : request()
   // 没人取走（这个部署没开登录）也不能变成未处理的异常。
   user.catch(() => {})
-  startupUser = { user, at: Date.now(), mark: rememberedUserMark() }
+  startupUser = {
+    user,
+    at: early?.at ?? Date.now(),
+    mark: early ? early.mark : rememberedUserMark(),
+  }
 }
 
 /** 启动失败时丢弃预取结果，重试会重新查询。 */

@@ -9,6 +9,7 @@ import { vitestGuard } from '../../scripts/test-guard'
 import { writeWorkBuddySkillZip } from './scripts/build-workbuddy-skill.mjs'
 import { cliBuildDefines } from './scripts/cli-build-defines.mjs'
 import { appPreloadPlugin } from './src/boot/appPreload'
+import { earlyRequestsPlugin } from './src/boot/earlyRequestsPlugin'
 import { startupGuardPlugin } from './src/boot/vitePlugin'
 import { chunkCycleGuardPlugin, vendorChunk } from './src/lib/buildChunks'
 import { pagesRedirectsPlugin } from './src/lib/pagesRedirects'
@@ -73,6 +74,7 @@ export default defineConfig(() => {
       },
       optionalFontsPlugin(),
       appPreloadPlugin(),
+      earlyRequestsPlugin(),
       startupGuardPlugin(),
       react(),
       themeBootPlugin(),
