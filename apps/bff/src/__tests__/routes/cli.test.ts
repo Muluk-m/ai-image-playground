@@ -126,10 +126,30 @@ const { _setChannelsForTesting, parseChannelsConfig } = await import('../../lib/
 const { _resetInactiveModelsForTesting } = await import('../../lib/model-availability')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 const { hashCliSecret } = await import('../../lib/cli/auth')
+const analytics = await import('../../lib/analytics')
 // These modules must load after the test database, environment and billing overlay are installed.
 const { runTask } = await import('../../workers/task-runner')
 const { setUpstreamFetchForTesting } = await import('../../lib/upstream')
 const { _resetDirectBudgetCacheForTesting } = await import('../../lib/upstream/gpt-budget')
+
+const ANALYTICS_ENV = {
+  POSTHOG_API_KEY: 'phc_testProjectKey0123456789abcdefABCDEF',
+  POSTHOG_ENVIRONMENT: 'test',
+}
+
+function enableCliAnalytics() {
+  analytics._resetAnalyticsForTesting({
+    env: ANALYTICS_ENV,
+    fetch: async () => new Response('{}'),
+  })
+  Object.assign(config.operator.capabilities, { 'analytics:product': true })
+}
+
+function cliConnectedEvents() {
+  return analytics
+    ._pendingAnalyticsEventsForTesting()
+    .filter((event) => event.event === 'cli_device_connected')
+}
 
 const CHANNELS = parseChannelsConfig(
   {
@@ -713,6 +733,57 @@ describe('loopback sign-in', () => {
     expect(approved.json).toEqual({ ok: true })
     const rows = await db.select().from(schema.device_authorizations)
     expect(rows.every((row) => row.authorization_code_hash === null)).toBe(true)
+  })
+})
+
+describe('cli_device_connected analytics', () => {
+  afterEach(() => {
+    Object.assign(config.operator.capabilities, { 'analytics:product': false })
+    analytics._resetAnalyticsForTesting()
+  })
+
+  it('reports device_code once on the first exchange and skips the same-grant replay', async () => {
+    enableCliAnalytics()
+    const user = await createUser('device-analytics')
+    const device = await startDevice()
+    await call('POST', '/api/cli/device', {
+      body: { user_code: device.user_code, decision: 'approve' },
+      headers: { cookie: user.cookie },
+    })
+    const requestId = crypto.randomUUID()
+    const first = await pollToken(device.device_code, requestId)
+    expect(first.status).toBe(200)
+    const connected = cliConnectedEvents()
+    expect(connected).toHaveLength(1)
+    expect(connected[0]!.distinct_id).toBe(user.id)
+    expect(connected[0]!.properties.grant).toBe('device_code')
+
+    const replayed = await pollToken(device.device_code, requestId)
+    expect(replayed.status).toBe(200)
+    expect(replayed.json.access_token).toBe(first.json.access_token)
+    expect(replayed.json.refresh_token).toBe(first.json.refresh_token)
+    expect(cliConnectedEvents()).toHaveLength(1)
+  })
+
+  it('reports authorization_code once on the first exchange and skips the same-grant replay', async () => {
+    enableCliAnalytics()
+    const user = await createUser('loopback-analytics')
+    const { verifier, challenge } = pkcePair()
+    const device = (await startLoopback(challenge)).json
+    const code = await approveLoopback(user, device.user_code)
+    const requestId = crypto.randomUUID()
+    const first = await exchangeCode(code, verifier, { requestId })
+    expect(first.status).toBe(200)
+    const connected = cliConnectedEvents()
+    expect(connected).toHaveLength(1)
+    expect(connected[0]!.distinct_id).toBe(user.id)
+    expect(connected[0]!.properties.grant).toBe('authorization_code')
+
+    const replayed = await exchangeCode(code, verifier, { requestId })
+    expect(replayed.status).toBe(200)
+    expect(replayed.json.access_token).toBe(first.json.access_token)
+    expect(replayed.json.refresh_token).toBe(first.json.refresh_token)
+    expect(cliConnectedEvents()).toHaveLength(1)
   })
 })
 
