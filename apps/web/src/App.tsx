@@ -255,7 +255,6 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
           <div className="studio-home-backdrop__glow studio-home-backdrop__glow--a" />
           <div className="studio-home-backdrop__glow studio-home-backdrop__glow--b" />
           <div className="studio-home-backdrop__glow studio-home-backdrop__glow--c" />
-          <div className="studio-home-backdrop__grain" />
           <div className="studio-home-backdrop__grid" />
           <div className="studio-home-backdrop__hover" />
         </div>
