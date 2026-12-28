@@ -8,6 +8,7 @@ import { parseCLI } from 'vitest/node'
 import { vitestGuard } from '../../scripts/test-guard'
 import { writeWorkBuddySkillZip } from './scripts/build-workbuddy-skill.mjs'
 import { cliBuildDefines } from './scripts/cli-build-defines.mjs'
+import { buildRuntimeConfig } from './scripts/write-runtime-config.mjs'
 import { appPreloadPlugin } from './src/boot/appPreload'
 import { earlyRequestsPlugin } from './src/boot/earlyRequestsPlugin'
 import { startupGuardPlugin } from './src/boot/vitePlugin'
@@ -73,7 +74,11 @@ export default defineConfig(() => {
         configResolved: writeWorkBuddySkillZip,
       },
       optionalFontsPlugin(),
-      appPreloadPlugin(),
+      appPreloadPlugin(
+        process.env.BFF_ENABLED === 'true' && process.env.BFF_BASE_URL
+          ? buildRuntimeConfig(process.env)
+          : undefined,
+      ),
       earlyRequestsPlugin(),
       startupGuardPlugin(),
       react(),

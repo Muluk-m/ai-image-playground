@@ -17,7 +17,6 @@ import {
   BOOT_FADE_MS,
   BOOT_REPORT_PATH,
   HEALTHY_RESET_MS,
-  SPROUT_HOLD_MS,
   STARTUP_GUARD_SCRIPT,
   startupGuardPlugin,
 } from '../../boot/vitePlugin'
@@ -110,7 +109,7 @@ beforeEach(() => {
   sessionStorage.setItem(PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY, String(Date.now()))
   installGuard()
 })
-const finishReveal = () => vi.advanceTimersByTime(SPROUT_HOLD_MS + BOOT_FADE_MS)
+const finishReveal = () => vi.advanceTimersByTime(BOOT_FADE_MS)
 afterEach(() => {
   document.dispatchEvent(new Event(BOOT_READY_EVENT))
   if (vi.isFakeTimers()) finishReveal()
@@ -191,6 +190,20 @@ it('leaves runtime exceptions before the first render to the app', () => {
   window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }))
   window.dispatchEvent(new Event('unhandledrejection'))
   expect(errorPanelVisible()).toBe(false)
+})
+it('releases a fast workspace immediately, ignoring petal events during the fade', () => {
+  const boot = document.getElementById('boot')!
+  ready()
+  expect(boot.getAttribute('aria-busy')).toBe('false')
+  boot.querySelector('.petal')!.dispatchEvent(new Event('animationend', { bubbles: true }))
+  expect(boot.isConnected).toBe(true)
+  boot.dispatchEvent(new Event('animationend'))
+  expect(boot.isConnected).toBe(false)
+})
+it('removes the splash synchronously for reduced motion', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  ready()
+  expect(document.getElementById('boot')).toBeNull()
 })
 it('hands loading and errors to whatever screen React renders first', () => {
   ready()

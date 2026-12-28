@@ -31,10 +31,8 @@ const UNRENDERED_HARD_TIMEOUT_MS = 120_000
  * fails again sooner stays spent, which bounds reload loops to one per window.
  */
 export const HEALTHY_RESET_MS = 30_000
-/** Last petal ends around 950ms. A fast shell waits out the unfurl instead of fading mid-bloom. */
-export const SPROUT_HOLD_MS = 1_000
-/** Matches `#boot[data-state="done"]`'s fade, plus a little slack when animationend does not fire. */
-export const BOOT_FADE_MS = 700
+/** Fallback for the 220 ms fade when the browser skips animationend. */
+export const BOOT_FADE_MS = 300
 
 // Must execute independently of the module graph: a failed entry script cannot render React UI.
 // Resource failures and the startup deadline own this panel; runtime exceptions belong to React.
@@ -278,19 +276,16 @@ function createStartupGuardScript(requiredAssets: BootAsset[] = []) {
     if(!element)return;
     // A timeout panel is already the failure UI. A late render withdraws it at once.
     if(element.dataset.state==='error'){element.remove();return}
-    const reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const wait=reduce?0:Math.max(0,${SPROUT_HOLD_MS}-(performance.now()-sproutStarted));
-    const reveal=()=>{
-      if(!element.isConnected)return;
-      element.dataset.state='done';
-      element.setAttribute('aria-busy','false');
-      let removed=false;
-      const remove=()=>{if(removed)return;removed=true;element.remove()};
-      // Petal animations bubble. Only the splash's own fade may dismiss it.
-      element.addEventListener('animationend',(event)=>{if(event.target===element)remove()});
-      setTimeout(remove,${BOOT_FADE_MS});
-    };
-    if(wait===0)reveal();else setTimeout(reveal,wait);
+    if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){element.remove();return}
+    element.dataset.state='done';
+    element.setAttribute('aria-busy','false');
+    // Petal animations bubble. Only the splash's own fade may dismiss it.
+    const fallback=setTimeout(()=>element.remove(),${BOOT_FADE_MS});
+    element.addEventListener('animationend',(event)=>{
+      if(event.target!==element)return;
+      clearTimeout(fallback);
+      element.remove();
+    });
   };
   let timeoutStarted=sproutStarted;
   const deadline=()=>{
