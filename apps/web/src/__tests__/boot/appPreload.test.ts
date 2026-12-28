@@ -1,6 +1,6 @@
 import type { IndexHtmlTransformContext } from 'vite'
 import { describe, expect, it } from 'vitest'
-import { appPreloadLinks } from '../../boot/appPreload'
+import { appPreloadLinks, appPreloadPlugin } from '../../boot/appPreload'
 
 type Bundle = NonNullable<IndexHtmlTransformContext['bundle']>
 
@@ -56,6 +56,47 @@ const graph = () =>
     chunk('assets/Lazy.js', { dynamic: true }),
   )
 
+describe('static API preconnect', () => {
+  const context = {
+    bundle: graph(),
+    chunk: { fileName: 'assets/index.js' },
+  } as IndexHtmlTransformContext
+  const config = {
+    bff: {
+      enabled: true,
+      baseUrl: 'https://api.example.com/v1',
+      baseUrlsByOrigin: { 'https://company.example.org': 'https://api.example.org' },
+    },
+  }
+  function connections(origin: string, runtime?: Parameters<typeof appPreloadPlugin>[0]) {
+    const html = appPreloadPlugin(runtime).transformIndexHtml.handler('<head></head>', context)!
+    const links: { rel: string; href: string; crossOrigin?: string }[] = []
+    for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      new Function('document', 'location', script!)({
+        createElement: () => ({}),
+        head: { append: (link: (typeof links)[number]) => links.push(link) },
+      }, { origin })
+    }
+    return links
+  }
+
+  it.each([
+    ['https://studio.example.com', 'https://api.example.com'],
+    ['https://company.example.org', 'https://api.example.org'],
+  ])('only warms the API for %s, with and without credentials', (site, api) => {
+    expect(connections(site, config)).toEqual([
+      { rel: 'preconnect', href: api },
+      { rel: 'preconnect', href: api, crossOrigin: 'anonymous' },
+    ])
+  })
+
+  it('does not open separate connections for runtime-only, disconnected or same-origin deployments', () => {
+    const origin = 'https://api.example.com'
+    expect(connections(origin)).toEqual([])
+    expect(connections(origin, { bff: { enabled: false, baseUrl: '' } })).toEqual([])
+    expect(connections(origin, config)).toEqual([])
+  })
+})
 describe('appPreloadLinks', () => {
   it('预取从入口到 App 一路上的分片及其静态依赖，跳过入口已加载的和 App 里再懒加载的', () => {
     const links = appPreloadLinks(graph(), 'assets/index.js')

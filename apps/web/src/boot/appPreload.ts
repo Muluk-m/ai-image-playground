@@ -1,3 +1,4 @@
+import type { RuntimeConfig } from '@image-playground/shared'
 import type { IndexHtmlTransformContext } from 'vite'
 
 type Bundle = NonNullable<IndexHtmlTransformContext['bundle']>
@@ -69,7 +70,26 @@ export function appPreloadLinks(bundle: Bundle | undefined, entry: string | unde
   return links
 }
 
-export function appPreloadPlugin() {
+/** 仅静态发布时已知 API 主机。预连接不发请求，实际访问仍由运行时配置决定。 */
+function apiPreconnect(config?: RuntimeConfig): string {
+  if (!config?.bff.enabled || !config.bff.baseUrl) return ''
+  const origin = new URL(config.bff.baseUrl).origin
+  const overrides = JSON.stringify(config.bff.baseUrlsByOrigin ?? {}).replace(/</g, '\\u003c')
+  // 能力清单跨域不带凭据，频道和会话带凭据。浏览器分开维护两种连接池。
+  return `<script>(()=>{
+    const api=(${overrides})[location.origin]||${JSON.stringify(origin)};
+    if(api===location.origin)return;
+    for(const anonymous of [false,true]){
+      const link=document.createElement('link');
+      link.rel='preconnect';
+      link.href=api;
+      if(anonymous)link.crossOrigin='anonymous';
+      document.head.append(link);
+    }
+  })()</script>`
+}
+
+export function appPreloadPlugin(config?: RuntimeConfig) {
   return {
     name: 'app-preload',
     apply: 'build' as const,
@@ -78,7 +98,7 @@ export function appPreloadPlugin() {
       handler(html: string, context?: IndexHtmlTransformContext) {
         const links = appPreloadLinks(context?.bundle, context?.chunk?.fileName)
         if (!links.length) return
-        return html.replace('</head>', `${links.join('')}</head>`)
+        return html.replace('<head>', `<head>${apiPreconnect(config)}`).replace('</head>', `${links.join('')}</head>`)
       },
     },
   }
