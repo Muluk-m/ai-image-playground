@@ -212,6 +212,20 @@ it('only talks to the API origin configured for this site', async () => {
 })
 
 it.each([
+  ['non-canonical key', { 'https://SITE.example:443/': 'https://b.example' }],
+  ['non-canonical value', { 'https://site.example': 'https://b.example/' }],
+  ['invalid entry', { 'https://site.example': 'not a url' }],
+  ['wrong shape', ['https://b.example']],
+  ['null', null],
+])('leaves the API origin to the app when the mapping has a %s', async (_name, origins) => {
+  localStorage.setItem(LAST_USER_KEY, JSON.stringify(USER.id))
+  config = () => Response.json({ bff: { enabled: true, baseUrl: BASE, baseUrlsByOrigin: origins } })
+  run()
+  await loadRuntimeConfig()
+  expect(calls).toEqual(['/runtime-config.json'])
+})
+
+it.each([
   ['guest', () => {}],
   ['remembered user', () => localStorage.setItem(LAST_USER_KEY, '"user-1"')],
   ['confirmed guest', () => localStorage.setItem(LAST_USER_KEY, 'null')],

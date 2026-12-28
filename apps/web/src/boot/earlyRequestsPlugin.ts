@@ -15,11 +15,15 @@ export const EARLY_REQUESTS_SCRIPT = `(function(){try{
     try{if(document.cookie.split(';').some(function(part){var pair=part.trim().split('=');return pair[0]===${JSON.stringify(USER_SESSION_HINT_COOKIE)}&&Boolean(pair[1])}))return true}catch(e){}
     try{var id=JSON.parse(remembered);return typeof id==='string'&&id.length>0}catch(e){return false}
   };
+  var exact=function(value){return typeof value==='string'&&/^https?:/.test(value)&&new URL(value).origin===value};
   var start=function(result){
     if(!result.ok)return;
     var bff=JSON.parse(result.body).bff;
     if(!bff||bff.enabled!==true||typeof bff.baseUrl!=='string')return;
-    var scoped=bff.baseUrlsByOrigin&&bff.baseUrlsByOrigin[location.origin];
+    var origins=bff.baseUrlsByOrigin;
+    // 正式解析会规范化并校验每一条映射；有任何一条不是规范写法就不猜地址，交给正式请求。
+    if(origins!==undefined&&(typeof origins!=='object'||origins===null||Array.isArray(origins)||!Object.keys(origins).every(function(key){return exact(key)&&exact(origins[key])})))return;
+    var scoped=origins&&origins[location.origin];
     var base=early.base=(scoped||bff.baseUrl).replace(/\\/+$/,'');
     var manifest=limit(30000);
     var capabilities=fetch(base+'/api/capabilities',{cache:'no-store',signal:manifest.signal});
