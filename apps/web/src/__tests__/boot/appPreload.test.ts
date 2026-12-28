@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { IndexHtmlTransformContext } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { appPreloadLinks, appPreloadPlugin } from '../../boot/appPreload'
@@ -70,17 +71,14 @@ describe('static API preconnect', () => {
   }
   function connections(origin: string, runtime?: Parameters<typeof appPreloadPlugin>[0]) {
     const html = appPreloadPlugin(runtime).transformIndexHtml.handler('<head></head>', context)!
-    const links: { rel: string; href: string; crossOrigin?: string }[] = []
-    for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-      new Function('document', 'location', script!)(
-        {
-          createElement: () => ({}),
-          head: { append: (link: (typeof links)[number]) => links.push(link) },
-        },
-        { origin },
-      )
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    for (const script of doc.querySelectorAll('script:not([src])')) {
+      new Function('document', 'location', script.text)(doc, { origin })
     }
-    return links
+    return Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="preconnect"]'), (link) => ({
+      href: link.getAttribute('href'),
+      crossOrigin: link.getAttribute('crossorigin'),
+    }))
   }
 
   it.each([
@@ -88,8 +86,8 @@ describe('static API preconnect', () => {
     ['https://company.example.org', 'https://api.example.org'],
   ])('only warms the API for %s, with and without credentials', (site, api) => {
     expect(connections(site, config)).toEqual([
-      { rel: 'preconnect', href: api },
-      { rel: 'preconnect', href: api, crossOrigin: 'anonymous' },
+      { href: api, crossOrigin: null },
+      { href: api, crossOrigin: 'anonymous' },
     ])
   })
 
