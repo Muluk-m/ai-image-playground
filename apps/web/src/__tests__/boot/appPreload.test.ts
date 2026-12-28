@@ -72,10 +72,13 @@ describe('static API preconnect', () => {
     const html = appPreloadPlugin(runtime).transformIndexHtml.handler('<head></head>', context)!
     const links: { rel: string; href: string; crossOrigin?: string }[] = []
     for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-      new Function('document', 'location', script!)({
-        createElement: () => ({}),
-        head: { append: (link: (typeof links)[number]) => links.push(link) },
-      }, { origin })
+      new Function('document', 'location', script!)(
+        {
+          createElement: () => ({}),
+          head: { append: (link: (typeof links)[number]) => links.push(link) },
+        },
+        { origin },
+      )
     }
     return links
   }

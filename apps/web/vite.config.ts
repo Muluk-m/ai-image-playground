@@ -73,7 +73,11 @@ export default defineConfig(() => {
         configResolved: writeWorkBuddySkillZip,
       },
       optionalFontsPlugin(),
-      appPreloadPlugin(process.env.BFF_ENABLED === 'true' && process.env.BFF_BASE_URL ? buildRuntimeConfig(process.env) : undefined),
+      appPreloadPlugin(
+        process.env.BFF_ENABLED === 'true' && process.env.BFF_BASE_URL
+          ? buildRuntimeConfig(process.env)
+          : undefined,
+      ),
       startupGuardPlugin(),
       react(),
       themeBootPlugin(),

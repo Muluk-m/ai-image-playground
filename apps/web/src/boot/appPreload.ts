@@ -98,7 +98,9 @@ export function appPreloadPlugin(config?: RuntimeConfig) {
       handler(html: string, context?: IndexHtmlTransformContext) {
         const links = appPreloadLinks(context?.bundle, context?.chunk?.fileName)
         if (!links.length) return
-        return html.replace('<head>', `<head>${apiPreconnect(config)}`).replace('</head>', `${links.join('')}</head>`)
+        return html
+          .replace('<head>', `<head>${apiPreconnect(config)}`)
+          .replace('</head>', `${links.join('')}</head>`)
       },
     },
   }
