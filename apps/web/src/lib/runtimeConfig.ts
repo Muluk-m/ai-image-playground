@@ -11,6 +11,7 @@
  * 切换 BFF / 默认值需要刷新页面，跟「环境配置」语义一致。
  */
 import { BAKED_DEFAULTS, parseRuntimeConfig, type RuntimeConfig } from '@image-playground/shared'
+import { type EarlyRuntimeConfig, takeEarlyRuntimeConfig } from '../boot/earlyRequests'
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -25,16 +26,22 @@ const RUNTIME_CONFIG_PATH = '/runtime-config.json'
  */
 const RUNTIME_CONFIG_TIMEOUT_MS = 5000
 
-export async function loadRuntimeConfig(fetcher: Fetcher = fetch): Promise<RuntimeConfig> {
+async function requestRuntimeConfig(fetcher: Fetcher): Promise<EarlyRuntimeConfig> {
   const res = await fetcher(RUNTIME_CONFIG_PATH, {
     cache: 'no-store',
     signal: AbortSignal.timeout(RUNTIME_CONFIG_TIMEOUT_MS),
   })
+  return { ok: res.ok, status: res.status, body: res.ok ? await res.text() : '' }
+}
+
+export async function loadRuntimeConfig(fetcher: Fetcher = fetch): Promise<RuntimeConfig> {
+  // HTML 里已经发过一次；那次没成就照常再请求。
+  const early = await takeEarlyRuntimeConfig()?.catch(() => undefined)
+  const res = early ?? (await requestRuntimeConfig(fetcher))
   if (!res.ok && res.status !== 404) throw new Error(`runtime_config_http_${res.status}`)
-  const body = res.ok ? await res.text() : ''
   try {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    cached = parseRuntimeConfig(JSON.parse(body))
+    cached = parseRuntimeConfig(JSON.parse(res.body))
     const origin = globalThis.location?.origin
     const scopedBaseUrl = origin && cached.bff.baseUrlsByOrigin?.[origin]
     if (scopedBaseUrl) cached = { ...cached, bff: { ...cached.bff, baseUrl: scopedBaseUrl } }

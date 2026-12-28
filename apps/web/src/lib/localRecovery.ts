@@ -1,6 +1,7 @@
+import { LAST_USER_KEY } from '../boot/constants'
 import { STORE_PERSIST_KEY, safeLocalStorage } from './authScope'
 
-export const LAST_USER_KEY = 'image-playground.last-storage-user'
+export { LAST_USER_KEY }
 
 /** This remembers a local namespace only, never a server credential or authenticated identity. */
 export function rememberStorageUser(id: string | null): void {
