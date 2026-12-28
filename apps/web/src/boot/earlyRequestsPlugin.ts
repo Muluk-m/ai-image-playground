@@ -7,7 +7,8 @@ export const USER_SESSION_HINT_COOKIE = 'image_playground_signed_in'
 /** 自包含脚本，不经过转译：语法保持在 Chrome 80 能解析的范围内。 */
 export const EARLY_REQUESTS_SCRIPT = `(function(){try{
   var early=window.${EARLY_REQUESTS_KEY}={};
-  var limit=function(ms){return AbortSignal.timeout?AbortSignal.timeout(ms):undefined};
+  // 此刻 polyfills 还没加载，旧内核没有 AbortSignal.timeout，自己计时。
+  var limit=function(ms){var controller=new AbortController();setTimeout(function(){controller.abort()},ms);return controller};
   var mark=function(){try{return localStorage.getItem(${JSON.stringify(LAST_USER_KEY)})}catch(e){return null}};
   var probe=function(remembered){
     if(new URLSearchParams(location.search).get(${JSON.stringify(OAUTH_SESSION_QUERY_PARAM)})==='1')return true;
@@ -20,15 +21,17 @@ export const EARLY_REQUESTS_SCRIPT = `(function(){try{
     if(!bff||bff.enabled!==true||typeof bff.baseUrl!=='string')return;
     var scoped=bff.baseUrlsByOrigin&&bff.baseUrlsByOrigin[location.origin];
     var base=early.base=(scoped||bff.baseUrl).replace(/\\/+$/,'');
-    early.capabilities=fetch(base+'/api/capabilities',{cache:'no-store'});
-    early.capabilities.catch(function(){});
+    var manifest=limit(30000);
+    var capabilities=fetch(base+'/api/capabilities',{cache:'no-store',signal:manifest.signal});
+    capabilities.catch(function(){});
+    early.capabilities={response:capabilities,cancel:function(){manifest.abort()}};
     var remembered=mark();
     if(!probe(remembered))return;
-    var response=fetch(base+'/api/auth/me',{credentials:'include',headers:{accept:'application/json'},signal:limit(15000)});
+    var response=fetch(base+'/api/auth/me',{credentials:'include',headers:{accept:'application/json'},signal:limit(15000).signal});
     response.catch(function(){});
     early.user={response:response,at:Date.now(),mark:remembered};
   };
-  early.config=fetch('/runtime-config.json',{cache:'no-store',signal:limit(5000)}).then(function(response){
+  early.config=fetch('/runtime-config.json',{cache:'no-store',signal:limit(5000).signal}).then(function(response){
     return response.text().then(function(body){
       var result={ok:response.ok,status:response.status,body:body};
       try{start(result)}catch(e){}

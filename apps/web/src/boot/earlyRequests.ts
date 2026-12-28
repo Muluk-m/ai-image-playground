@@ -13,6 +13,12 @@ export interface EarlyRuntimeConfig {
   body: string
 }
 
+export interface EarlyCapabilities {
+  response: Promise<Response>
+  /** 启动已有结果或已放弃时调用，不让挂起的请求继续占着连接。 */
+  cancel: () => void
+}
+
 export interface EarlyUser {
   response: Promise<Response>
   /** 发出时刻与当时记住的用户，供 authClient 判断结果是否还可信。 */
@@ -23,7 +29,7 @@ export interface EarlyUser {
 interface EarlyRequests {
   config?: Promise<EarlyRuntimeConfig>
   base?: string
-  capabilities?: Promise<Response>
+  capabilities?: EarlyCapabilities
   user?: EarlyUser
 }
 
@@ -43,9 +49,9 @@ export function takeEarlyRuntimeConfig(): Promise<EarlyRuntimeConfig> | undefine
   return take('config')
 }
 
-export function takeEarlyCapabilities(base: string): Promise<Response> | undefined {
-  const response = take('capabilities')
-  return store()?.base === base ? response : undefined
+export function takeEarlyCapabilities(base: string): EarlyCapabilities | undefined {
+  const early = take('capabilities')
+  return store()?.base === base ? early : undefined
 }
 
 export function takeEarlyUser(base: string): EarlyUser | undefined {

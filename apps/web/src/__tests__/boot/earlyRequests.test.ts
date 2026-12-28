@@ -84,6 +84,82 @@ it('asks for the config again when the early request fails', async () => {
   expect(calls).toEqual(['/runtime-config.json', '/runtime-config.json'])
 })
 
+it('asks for the config again after a temporary server error, but accepts a missing file', async () => {
+  let status = 503
+  config = () => {
+    const current = status
+    status = 200
+    return Response.json({ bff: { enabled: true, baseUrl: BASE } }, { status: current })
+  }
+  run()
+  await expect(loadRuntimeConfig()).resolves.toMatchObject({ bff: { enabled: true } })
+  expect(count('/runtime-config.json')).toBe(2)
+
+  calls.length = 0
+  config = () => new Response('', { status: 404 })
+  run()
+  await expect(loadRuntimeConfig()).resolves.toMatchObject({ bff: { enabled: false } })
+  expect(count('/runtime-config.json')).toBe(1)
+})
+
+/** 一直不返回、只响应取消的请求。 */
+const hang = (init?: RequestInit) =>
+  new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')))
+  })
+
+it('times out a hanging config request without AbortSignal.timeout', async () => {
+  vi.useFakeTimers()
+  const native = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')
+  Reflect.deleteProperty(AbortSignal, 'timeout')
+  try {
+    let requests = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: string, init?: RequestInit) =>
+        ++requests === 1
+          ? hang(init)
+          : Promise.resolve(Response.json({ bff: { enabled: false, baseUrl: BASE } })),
+      ),
+    )
+    run()
+    if (native) Object.defineProperty(AbortSignal, 'timeout', native)
+    const loaded = loadRuntimeConfig()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await expect(loaded).resolves.toMatchObject({ bff: { baseUrl: BASE } })
+    expect(requests).toBe(2)
+  } finally {
+    if (native) Object.defineProperty(AbortSignal, 'timeout', native)
+    vi.useRealTimers()
+  }
+})
+
+it('cancels a hanging early capability request once a retry answers', async () => {
+  vi.useFakeTimers()
+  try {
+    let signal: AbortSignal | null | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input.endsWith('/runtime-config.json')) return Promise.resolve(config())
+        if (signal) return Promise.resolve(Response.json(allCapabilitiesOff()))
+        signal = init?.signal
+        return hang(init)
+      }),
+    )
+    run()
+    await loadRuntimeConfig()
+    const ready = bootstrapClientCapabilities(true, BASE, true)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await ready
+    expect(signal?.aborted).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('asks for the user again after a network failure but keeps an unauthorized answer', async () => {
   localStorage.setItem(LAST_USER_KEY, JSON.stringify(USER.id))
   let failed = false

@@ -37,7 +37,8 @@ async function requestRuntimeConfig(fetcher: Fetcher): Promise<EarlyRuntimeConfi
 export async function loadRuntimeConfig(fetcher: Fetcher = fetch): Promise<RuntimeConfig> {
   // HTML 里已经发过一次；那次没成就照常再请求。
   const early = await takeEarlyRuntimeConfig()?.catch(() => undefined)
-  const res = early ?? (await requestRuntimeConfig(fetcher))
+  const usable = early && (early.ok || early.status === 404)
+  const res = usable ? early : await requestRuntimeConfig(fetcher)
   if (!res.ok && res.status !== 404) throw new Error(`runtime_config_http_${res.status}`)
   try {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
