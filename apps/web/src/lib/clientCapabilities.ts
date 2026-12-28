@@ -8,6 +8,7 @@ import {
   canvasUploadConflictsSupported,
   type MediaLimits,
 } from '@image-playground/shared'
+import { takeEarlyCapabilities } from '../boot/earlyRequests'
 
 function disabledManifest(): ClientCapabilityManifest {
   const manifest: Partial<Record<ClientCapabilityKey, boolean>> = {}
@@ -159,7 +160,10 @@ export async function bootstrapClientCapabilities(
 async function requestManifest(
   bffBaseUrl: string,
 ): Promise<{ body: unknown; parsed: ClientCapabilityManifest } | null> {
+  const base = bffBaseUrl.replace(/\/+$/, '')
   const controller = new AbortController()
+  let early = takeEarlyCapabilities(base)
+  const cancelEarly = early?.cancel
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   try {
@@ -181,10 +185,13 @@ async function requestManifest(
         if (delay !== undefined) retryTimer = setTimeout(start, delay)
         // Keep earlier requests alive: cancelling at 5/10/15s discards every 16s response.
         void (async () => {
-          const response = await fetch(`${bffBaseUrl.replace(/\/+$/, '')}/api/capabilities`, {
-            cache: 'no-store',
-            signal: controller.signal,
-          })
+          const first = early?.response
+          early = undefined
+          const response = await (first ??
+            fetch(`${base}/api/capabilities`, {
+              cache: 'no-store',
+              signal: controller.signal,
+            }))
           if (!response.ok) {
             if ([408, 429, 500, 502, 503, 504].includes(response.status))
               throw new Error('capability_manifest_unavailable')
@@ -223,6 +230,7 @@ async function requestManifest(
     clearTimeout(retryTimer)
     clearTimeout(deadline)
     controller.abort()
+    cancelEarly?.()
   }
 }
 

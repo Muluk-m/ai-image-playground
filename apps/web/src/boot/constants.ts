@@ -16,5 +16,9 @@ export const PRELOAD_RESOURCE_RECOVERY_STORAGE_KEY = 'aip.preload-resource-recov
 export const RELOAD_QUERY_PARAM = '__aip_reload'
 /** apps/web/src/lib/deviceId.ts 的存储键；启动守卫上报时也要读它。 */
 export const DEVICE_ID_STORAGE_KEY = 'image-playground.device_id'
+/** 内联脚本提前发出的启动请求挂在 window 的这个属性上。 */
+export const EARLY_REQUESTS_KEY = '__aipEarlyRequests'
+/** 上次登录用户的本地标记（localRecovery 读写）；内联启动脚本也要读它。 */
+export const LAST_USER_KEY = 'image-playground.last-storage-user'
 /** 构建时注入 index.html 的构建标识（见 vitePlugin），错误上报拿它当 release。 */
 export const BUILD_META_NAME = 'aip-html-build'
