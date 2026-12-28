@@ -72,7 +72,7 @@ describe('static API preconnect', () => {
   function connections(origin: string, runtime?: Parameters<typeof appPreloadPlugin>[0]) {
     const html = appPreloadPlugin(runtime).transformIndexHtml.handler('<head></head>', context)!
     const doc = new DOMParser().parseFromString(html, 'text/html')
-    for (const script of doc.querySelectorAll('script:not([src])')) {
+    for (const script of doc.querySelectorAll<HTMLScriptElement>('script:not([src])')) {
       new Function('document', 'location', script.text)(doc, { origin })
     }
     return Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel="preconnect"]'), (link) => ({
