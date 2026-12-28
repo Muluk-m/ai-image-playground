@@ -26,21 +26,11 @@ import {
   canRetryAttachmentUpload,
   formatImageLimit,
 } from '../features/agent/lib/attachmentUploadErrors'
-import {
-  attachmentUploadError,
-  attachmentUploadProgress,
-  attachmentUploadRevision,
-  attachmentUploadState,
-  primeAttachmentUploads,
-  referenceImageLimit,
-  referenceSourceTooLarge,
-  retryAttachmentUploads,
-  subscribeAttachmentUploads,
-} from '../features/agent/lib/attachmentUploads'
+import { referenceImageLimit, referenceSourceTooLarge } from '../features/agent/lib/attachmentUploads'
 import { startCanvasFromComposer } from '../features/agent/lib/heroHandoff'
 import type { AgentDraft } from '../features/agent/lib/references'
 import { useAgentSkills } from '../features/agent/lib/useAgentSkills'
-import { useAttachmentStackProgress } from '../features/agent/lib/useAttachmentStackProgress'
+import { uploadsBlockSend, useComposerUploads } from '../features/agent/lib/useComposerUploads'
 import CanvasVideoParams from '../features/canvas/components/CanvasVideoParams'
 import NodeAssetPicker from '../features/canvas/components/NodeAssetPicker'
 import { useActiveLook } from '../features/library/lib/activeLook'
@@ -155,27 +145,6 @@ function useIsMobile() {
 
 /** 发送被受理后，再留这一小段转圈再清空输入框，避免成功得太快时输入被立刻抹掉。按钮锁不靠它。 */
 const BATCH_SEND_FEEDBACK_MS = 500
-
-/** `inline`：首屏那一版——不吸底，跟着 hero 排在流里，卡面换成带发光描边的大卡。 */
-/**
- * 交给智能体的参考图现在能不能发：还在传（pending）、传失败了（failed）都不能。
- * 网络这类可重试的失败在缩略图上点「重试」重传，传好了才能发；超限图另有提示，这里只记一笔。
- */
-function referenceUploadGate(references: readonly { dataUrl: string }[]) {
-  const failed: { dataUrl: string }[] = []
-  let pending = 0
-  let oversized = false
-  for (const reference of references) {
-    if (referenceSourceTooLarge(reference.dataUrl)) {
-      oversized = true
-      continue
-    }
-    const state = attachmentUploadState(reference)
-    if (state === 'failed') failed.push({ dataUrl: reference.dataUrl })
-    else if (state === 'queued' || state === 'uploading' || state === 'verifying') pending += 1
-  }
-  return { failed, pending, oversized }
-}
 
 let composerReady = false
 
@@ -423,31 +392,23 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       : oversizedReferenceMessage(oversizedIndexes)
   // 交给智能体的参考图与对话页输入框同一套上传：挂上就开始传、传失败就地标出并拦住发送。
   // 否则坏图要等点了发送、新项目已经建好才报错，留下一个空对话（BUG-27）。
-  useSyncExternalStore(subscribeAttachmentUploads, attachmentUploadRevision)
   const uploadReferences = useMemo(
     () => (toCanvas ? inputImages.map((image) => ({ dataUrl: image.dataUrl })) : []),
     [toCanvas, inputImages],
   )
-  useEffect(() => primeAttachmentUploads(uploadReferences), [uploadReferences])
-  // 传完才建项目：还在传、或传失败了（文件本身有问题，或网络超时等可重试的）都拦住发送。
-  // 可重试的那几张在缩略图上点「重试」重传（BUG-41），不再靠点发送去隐式重传。
-  const { failed: failedUploads, pending: uploadsPending } = referenceUploadGate(uploadReferences)
+  const uploads = useComposerUploads(uploadReferences, oversizedIndexes)
+  const { pendingCount: uploadsPending, blocked: uploadsBlocked, stackProgress } = uploads
   const canvasSubmittingRef = useRef(false)
   const [canvasSubmitting, setCanvasSubmitting] = useState(false)
-  const uploadsBlocked = uploadsPending > 0 || failedUploads.length > 0
   // 快速生成不在选图时上传：每张图在本机解一次，坏图与智能创作上传时同一套标法（BUG-59）。
   const quickImages = useMemo(() => (toCanvas ? [] : inputImages), [toCanvas, inputImages])
   const quickCheck = useUnusableReferences(quickImages)
   // 传失败的那几张（超限的另算）：缩略图上标红、出「!」、× 常显；能重传的再给一个「重试」。
   const failedIndexes = toCanvas
-    ? uploadReferences.flatMap((reference, index) =>
-        !oversizedIndexes.includes(index) && attachmentUploadState(reference) === 'failed'
-          ? [index]
-          : [],
-      )
+    ? uploads.failedIndexes
     : [...quickCheck.failures.keys()].filter((index) => !oversizedIndexes.includes(index))
   const failureCode = (index: number) =>
-    toCanvas ? attachmentUploadError(uploadReferences[index]!) : quickCheck.failures.get(index)
+    toCanvas ? uploads.items[index]?.error : quickCheck.failures.get(index)
   const retryableIndexes = failedIndexes.filter((index) =>
     canRetryAttachmentUpload(failureCode(index)),
   )
@@ -457,19 +418,6 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       index: index + 1,
       reason: attachmentUploadErrorMessage(failureCode(index), getAttachmentLimits()),
     }),
-  )
-  const retryUpload = (index: number) => {
-    const reference = uploadReferences[index]
-    if (reference) void retryAttachmentUploads(reference).catch(() => {})
-  }
-  // 还在传的那几张：像即梦一样只在缩略图上转圈，不另起一行文字。
-  const pendingIndexes = uploadReferences.flatMap((reference, index) => {
-    const state = attachmentUploadState(reference)
-    return state === 'queued' || state === 'uploading' || state === 'verifying' ? [index] : []
-  })
-  // 收起的那叠和每张缩略图上都显示百分比，与对话页输入框一致；超限的那几张不传，不算进去（BUG-42）。
-  const stackProgress = useAttachmentStackProgress(
-    uploadReferences.filter((_, index) => !oversizedIndexes.includes(index)),
   )
   // 用不了的图（超限的、传失败的）一视同仁：× 常显，「移除」一并删掉（BUG-49）。
   const unusableIndexes = [...new Set([...oversizedIndexes, ...failedIndexes])].sort(
@@ -498,7 +446,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const uploadProgress =
     uploadsPending > 0
       ? t('composer:studio.uploadProgress', {
-          ready: uploadReferences.length - uploadsPending - failedUploads.length,
+          ready: uploadReferences.length - uploadsPending - uploads.failedIndexes.length,
           total: uploadReferences.length,
         })
       : null
@@ -658,8 +606,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         prompt: draftPrompt,
         references: images.map((image) => ({ id: image.id, dataUrl: image.dataUrl })),
       }
-      const gate = referenceUploadGate(draft.references)
-      if (gate.oversized || gate.pending > 0 || gate.failed.length) return
+      if (images.some((image) => referenceSourceTooLarge(image.dataUrl)) || uploadsBlockSend(draft.references)) return
       canvasSubmittingRef.current = true
       setCanvasSubmitting(true)
       void (async () => {
@@ -1255,10 +1202,8 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     // 坏图（超限的、传失败的）× 常显：不用先悬停才找得到删除入口（BUG-49）。
     const isUnusable = unusableIndexes.includes(idx)
     const canRetry = retryableIndexes.includes(idx)
-    const isUploading = pendingIndexes.includes(idx)
-    const uploadReference = uploadReferences[idx]
-    const uploadPercent =
-      isUploading && uploadReference ? attachmentUploadProgress(uploadReference) : undefined
+    const isUploading = uploads.items[idx]?.uploading ?? false
+    const uploadPercent = uploads.items[idx]?.progress
     const canEdit = !maskTargetImage || isMaskTarget
     const imageHintText = isMaskTarget ? t('image.maskFirstHint') : ''
     const displaySrc = isMaskTarget && maskPreviewUrl ? maskPreviewUrl : img.dataUrl
@@ -1512,7 +1457,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
               className="creation-reference-retry absolute bottom-0 right-0 z-20 h-6 w-6 rounded-sm bg-black/55 p-0 hover:bg-black/70"
               onClick={(e) => {
                 e.stopPropagation()
-                retryUpload(idx)
+                uploads.retry(idx)
               }}
               aria-label={t('agent:composer.retryUploadAria', {
                 label: mentionLabels(idx) ?? String(idx + 1),

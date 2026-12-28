@@ -194,6 +194,17 @@ export interface PromptEditorApi {
   readonly bind: PromptEditorBinding
 }
 
+/** 组字和候选菜单已先处理。发送被拦时吞掉快捷键，普通换行始终可用。 */
+export function handleComposerEnter(
+  event: KeyboardEvent<HTMLDivElement>,
+  enterSubmit: boolean,
+  editor: PromptEditorApi,
+  submit: (() => void) | undefined,
+) {
+  if (enterSubmit ? !event.shiftKey : event.ctrlKey || event.metaKey) submit?.()
+  else editor.insertText('\n')
+}
+
 interface PromptEditorBinding {
   readonly portals: readonly ReactNode[]
   readonly onInput: (event: React.FormEvent<HTMLDivElement>) => void

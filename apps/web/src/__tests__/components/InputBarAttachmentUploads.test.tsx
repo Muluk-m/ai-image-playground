@@ -20,6 +20,7 @@ vi.mock('../../features/agent/lib/attachmentUploads', async (importOriginal) => 
   const actual = await importOriginal<typeof import('../../features/agent/lib/attachmentUploads')>()
   return {
     ...actual,
+    attachmentUploadRevision: () => JSON.stringify([...uploads]),
     primeAttachmentUploads: vi.fn((refs: { dataUrl: string }[]) => {
       primed.push(refs.map((ref) => ref.dataUrl))
       return () => {}
@@ -101,6 +102,27 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
     expect(primed[primed.length - 1]).toEqual([GOOD])
   })
 
+  it('渲染完成后附件失效，点击时仍会拦住建项目', () => {
+    uploads.set(GOOD, { state: 'ready' })
+    mountWith([GOOD])
+    expect(startButton().disabled).toBe(false)
+    uploads.set(GOOD, { state: 'failed', error: 'media_timeout' })
+    act(() => startButton().click())
+    expect(startCanvasFromComposer).not.toHaveBeenCalled()
+    expect(useStore.getState().prompt).toBe('只回复收到')
+  })
+
+  it('超限图不上传，后面的失败图仍按原序号提示和重试', () => {
+    oversized.add(GOOD)
+    uploads.set(BAD, { state: 'failed', error: 'media_timeout' })
+    mountWith([GOOD, BAD])
+    expect(primed.at(-1)).toEqual([BAD])
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('第 2 张图片')
+    const panel = openReferenceStack(host)
+    act(() => panel.querySelector<HTMLButtonElement>('.creation-reference-retry')?.click())
+    expect(retryAttachmentUploads).toHaveBeenCalledWith({ dataUrl: BAD })
+    expect(startButton().disabled).toBe(true)
+  })
   it('坏文件当场标出并拦住发送：不建项目、不留空对话', () => {
     uploads.set(GOOD, { state: 'ready' })
     uploads.set(BAD, { state: 'failed', error: 'media_unsupported_image' })

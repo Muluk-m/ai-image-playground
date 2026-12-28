@@ -39,13 +39,20 @@ function normalizeSources<T>(value: T): T {
   const limits = attachmentUploadsEnabled() ? getAttachmentLimits() : undefined
   if (!limits) return value
   const originals = new Map<string, string>()
-  const workspace = peekCanvasWorkspace()
-  const knownMedia = new Map(
-    Object.entries(workspace?.doc.files ?? {}).flatMap(([fileId, source]) => {
-      const id = workspace?.cloud?.knownMediaId(fileId, source)
-      return id ? [[source, id] as const] : []
-    }),
-  )
+  // 只有能复用的内联原图需要查画布。文字、已存原件和遮罩不建索引。
+  let knownMedia: Map<string, string> | undefined
+  const knownMediaId = (source: string) => {
+    if (!knownMedia) {
+      const workspace = peekCanvasWorkspace()
+      if (!workspace?.cloud) return undefined
+      knownMedia = new Map()
+      for (const [fileId, data] of Object.entries(workspace.doc.files)) {
+        const id = workspace.cloud.knownMediaId(fileId, data)
+        if (id) knownMedia.set(data, id)
+      }
+    }
+    return knownMedia.get(source)
+  }
   const walk = (input: unknown): unknown => {
     if (Array.isArray(input)) {
       const next = input.map(walk)
@@ -63,7 +70,7 @@ function normalizeSources<T>(value: T): T {
         ) {
           const knownId =
             key === 'dataUrl' && canReuseAttachmentMedia(input as { dataUrl: string })
-              ? knownMedia.get(child)
+              ? knownMediaId(child)
               : undefined
           if (knownId) replacement = `aip-media:${knownId}`
           else {
@@ -405,8 +412,16 @@ export class DraftSession {
   update = (change: AgentDraft | ((draft: AgentDraft) => AgentDraft)) => {
     if (this.snapshot.recoveryBlocked || !this.currentAccount()) return false
     let draft = typeof change === 'function' ? change(this.snapshot.draft) : change
-    if (this.currentAccount()) draft = normalizeSources(draft)
     const previous = this.snapshot.draft
+    // 附件通道可能刚开启，仍需迁移沿用的内联图。已转换的引用可直接沿用。
+    if (
+      this.currentAccount() &&
+      (draft.submission ||
+        draft.references !== previous.references ||
+        draft.references.some((ref) =>
+          ref.dataUrl.startsWith('data:image/') || ref.maskDataUrl?.startsWith('data:image/'),
+        ))
+    ) draft = normalizeSources(draft)
     if (
       draft.submission &&
       draft.submission === previous.submission &&
