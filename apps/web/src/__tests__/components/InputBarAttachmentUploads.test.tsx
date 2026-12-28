@@ -81,6 +81,7 @@ const startButton = () =>
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory())
+  localStorage.removeItem(REFERENCE_DISPLAY_KEY)
   uploads.clear()
   oversized.clear()
   primed.length = 0
@@ -221,8 +222,6 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
   it('上传中缩略图和收起的那叠都显示百分比，字节交完等确认时停在 99%（BUG-42）', () => {
     uploads.set(GOOD, { state: 'uploading', progress: 42 })
     uploads.set(BAD, { state: 'verifying', progress: 99 })
-    // 前面的用例展开过参考图；这里要看收起的那叠。
-    localStorage.removeItem(REFERENCE_DISPLAY_KEY)
     mountWith([GOOD, BAD])
     expect(host.querySelector('.creation-stack-upload')?.textContent).toBe('70%')
     const panel = openReferenceStack(host)
@@ -233,7 +232,6 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
   it('收起的那叠的总百分比只增不减：一张传完后不往回跳，全部传完才收掉（BUG-53）', () => {
     uploads.set(GOOD, { state: 'uploading', progress: 60 })
     uploads.set(BAD, { state: 'uploading', progress: 20 })
-    localStorage.removeItem(REFERENCE_DISPLAY_KEY)
     mountWith([GOOD, BAD])
     const stack = () => host.querySelector('.creation-stack-upload')?.textContent
     expect(stack()).toBe('40%')
