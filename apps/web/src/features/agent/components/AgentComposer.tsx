@@ -27,7 +27,10 @@ import { CreationReferencePreview } from '../../../components/creation/CreationR
 import { CreationReferenceStack } from '../../../components/creation/CreationReferenceStack'
 import { agentModeOf, creationModeOf } from '../../../components/creation/composerMode'
 import { useReferenceDisplay } from '../../../components/creation/referenceDisplay'
-import PromptEditor, { usePromptEditor } from '../../../components/PromptEditor'
+import PromptEditor, {
+  handleComposerEnter,
+  usePromptEditor,
+} from '../../../components/PromptEditor'
 import ContextMenu, { ContextMenuItem } from '../../../components/patterns/ContextMenu'
 import SuggestionMenu, {
   type SuggestionMenuGroup,
@@ -116,17 +119,10 @@ import {
   formatImageLimit,
 } from '../lib/attachmentUploadErrors'
 import {
-  attachmentUploadError,
-  attachmentUploadProgress,
-  attachmentUploadRevision,
-  attachmentUploadState,
   attachmentUploadsEnabled,
   mediaFallbackEnabled,
-  primeAttachmentUploads,
   REFERENCE_TOO_LARGE,
   referenceImageLimit,
-  retryAttachmentUploads,
-  subscribeAttachmentUploads,
   withKnownAttachmentMedia,
 } from '../lib/attachmentUploads'
 import { batchDraftSnapshot, subscribeBatchDrafts } from '../lib/batchDrafts'
@@ -166,7 +162,7 @@ import {
 import { createSelectionReferences } from '../lib/selectionReferences'
 import { agentToolFailureText } from '../lib/toolFailure'
 import { useAgentSkills } from '../lib/useAgentSkills'
-import { useAttachmentStackProgress } from '../lib/useAttachmentStackProgress'
+import { uploadsBlockSend, useComposerUploads } from '../lib/useComposerUploads'
 import { useAgentStore } from '../store'
 import AgentConfirmationGate, { scrollToAgentMessage } from './AgentConfirmationGate'
 import AgentParamsChip, { AgentExecutionSettings } from './AgentParamsChip'
@@ -292,7 +288,6 @@ export default function AgentComposer({
     followUpLines[0] && followUpLines[0] !== dismissedFollowUp ? followUpLines[0] : null
   const acceptFollowUpRef = useRef<(line: string) => void>(() => {})
   const setDraft = session.update
-  useSyncExternalStore(subscribeAttachmentUploads, attachmentUploadRevision)
   const version = useSyncExternalStore(doc.subscribe, () => doc.version)
   const workspace = peekCanvasWorkspace()
   const cloud = workspace?.doc === doc ? workspace.cloud : undefined
@@ -340,8 +335,6 @@ export default function AgentComposer({
       ),
     [doc, version, cloud, cloudState],
   )
-  const uploadReference = (reference: AgentReference) =>
-    withKnownAttachmentMedia(reference, (source) => knownMedia.get(source))
   const uploadReferences = useMemo(
     () =>
       draft.references.map((reference) =>
@@ -349,50 +342,37 @@ export default function AgentComposer({
       ),
     [draft.references, knownMedia],
   )
-  useEffect(() => primeAttachmentUploads(uploadReferences), [uploadReferences])
-  const uploadsBlocked = draft.references.some((reference) => {
-    const state = attachmentUploadState(uploadReference(reference))
-    return state !== undefined && state !== 'ready'
-  })
-  const failedReference = draft.references.find(
-    (reference) => attachmentUploadState(uploadReference(reference)) === 'failed',
-  )
-  const uploadingCount = draft.references.filter((reference) =>
-    ['queued', 'uploading', 'verifying'].includes(
-      attachmentUploadState(uploadReference(reference)) ?? '',
-    ),
-  ).length
-  // 收起的那叠也要看得到进度（BUG-42）。
-  const stackProgress = useAttachmentStackProgress(draft.references.map(uploadReference))
-  // 每张传失败的图各一句、标明第几张，与首页输入框同一句式（BUG-57）；缩略图旁不再另写一遍。
-  // 超限的用首页那句「第 N 张超过 50 MB，请移除或换一张更小的图。」（BUG-58）。
-  const failedReferenceLines = draft.references.flatMap((reference, index) => {
-    if (attachmentUploadState(uploadReference(reference)) !== 'failed') return []
-    const error = attachmentUploadError(uploadReference(reference))
-    return [
-      error === REFERENCE_TOO_LARGE
-        ? t('composer:image.referenceTooLarge', {
-            index: index + 1,
-            maxSize: formatImageLimit(referenceImageLimit().imageBytes),
-          })
-        : t('composer:studio.referenceIssue', {
-            index: index + 1,
-            reason: attachmentUploadErrorMessage(error, getAttachmentLimits()),
-          }),
-    ]
-  })
-  const referenceStatus = failedReferenceLines.length
-    ? failedReferenceLines.join('\n')
-    : uploadingCount > 0
+  const uploads = useComposerUploads(uploadReferences)
+  const {
+    pendingCount: uploadingCount,
+    blocked: uploadsBlocked,
+    stackProgress,
+    failedIndexes,
+  } = uploads
+  const failedReference = failedIndexes.length > 0
+  const referenceStatus = useMemo(() => {
+    if (failedIndexes.length)
+      return failedIndexes
+        .map((index) => {
+          const error = uploads.items[index]?.error
+          return error === REFERENCE_TOO_LARGE
+            ? t('composer:image.referenceTooLarge', {
+                index: index + 1,
+                maxSize: formatImageLimit(referenceImageLimit().imageBytes),
+              })
+            : t('composer:studio.referenceIssue', {
+                index: index + 1,
+                reason: attachmentUploadErrorMessage(error, getAttachmentLimits()),
+              })
+        })
+        .join('\n')
+    return uploadingCount > 0
       ? t('composer:studio.uploadProgress', {
-          ready: draft.references.length - uploadingCount,
-          total: draft.references.length,
+          ready: uploadReferences.length - uploadingCount,
+          total: uploadReferences.length,
         })
       : undefined
-
-  const retryUpload = (reference: AgentReference) => {
-    void retryAttachmentUploads(uploadReference(reference)).catch(() => {})
-  }
+  }, [failedIndexes, uploads.items, uploadingCount, uploadReferences.length, t])
   // 卸载即落盘。页面隐藏时的冲盘不在这里：草稿活得比输入框久，那一笔由 `drafts.ts` 自己登记。
   useEffect(
     () => () => {
@@ -518,9 +498,15 @@ export default function AgentComposer({
     previousProduction.current = { conversationId, selection: selectedProduction }
   }, [conversationId, selectedProduction, setDraft])
 
-  const selected = draft.references.filter((one) => one.origin === 'selection')
-  const selectionSummary = selected.length > AGENT_TURN_ATTACHED_MEDIA_MAX ? selected : []
-  const referenceNames = referenceDisplayNames(draft.references)
+  const selectionSummary = useMemo(() => {
+    const selected = draft.references.filter((one) => one.origin === 'selection')
+    return selected.length > AGENT_TURN_ATTACHED_MEDIA_MAX ? selected : []
+  }, [draft.references])
+  const referenceNames = useMemo(() => referenceDisplayNames(draft.references), [draft.references])
+  const referenceIds = useMemo(
+    () => draft.references.map((reference) => reference.id),
+    [draft.references],
+  )
   const [referencesExpanded] = useReferenceDisplay()
   const { dragging, dropZoneProps } = useImageDropZone(attachFiles)
   // 面板把落在对话记录上的文件递过来。
@@ -658,7 +644,7 @@ export default function AgentComposer({
   const promptEditor = usePromptEditor({
     value: draft.prompt,
     labels,
-    referenceIds: draft.references.map((reference) => reference.id),
+    referenceIds,
     onChange: (prompt) => setDraft((current) => ({ ...current, prompt })),
     command: skillInvocation?.rest ? skillInvocation.command : null,
     commandLabel: skillInvocation?.skill.title,
@@ -667,13 +653,13 @@ export default function AgentComposer({
     renderMention: (imageIndex, label) => {
       const reference = draft.references[imageIndex]
       if (!reference || !label) return null
-      const mentionUpload = attachmentUploadState(uploadReference(reference))
+      const mentionUpload = uploads.items[imageIndex]
       return (
         <>
           <ComposerAttachmentThumb
             src={reference.dataUrl}
-            uploading={['queued', 'uploading', 'verifying'].includes(mentionUpload ?? '')}
-            failed={mentionUpload === 'failed'}
+            uploading={mentionUpload?.uploading}
+            failed={mentionUpload?.state === 'failed'}
             className="h-6 w-6 shrink-0 rounded object-cover"
           />
           <span className="max-w-36 truncate">{label}</span>
@@ -721,21 +707,7 @@ export default function AgentComposer({
         void useAgentStore.getState().abort()
         return
       }
-      if (event.key !== 'Enter') return
-      const isModifier = event.ctrlKey || event.metaKey
-      if (enterSubmit) {
-        if (event.shiftKey) {
-          promptEditor.insertText('\n')
-          return
-        }
-        submit()
-        return
-      }
-      if (isModifier) {
-        submit()
-        return
-      }
-      promptEditor.insertText('\n')
+      if (event.key === 'Enter') handleComposerEnter(event, enterSubmit, promptEditor, submit)
     },
     onPaste: (event) => {
       const files = [...event.clipboardData.files]
@@ -949,7 +921,14 @@ export default function AgentComposer({
   }
 
   const submit = () => {
-    if (loading || submitting || historyBlocked || uploadsBlocked) return
+    if (
+      loading ||
+      submitting ||
+      historyBlocked ||
+      uploadsBlocked ||
+      uploadsBlockSend(uploadReferences)
+    )
+      return
     if (
       !bypassConfirmation.current &&
       shouldSubmitPendingDraftsFromChat(draft.prompt, pendingConfirmations, draft.references.length)
@@ -1181,7 +1160,7 @@ export default function AgentComposer({
                     return next
                   })
                 }
-                failed={Boolean(failedReference)}
+                failed={failedReference}
                 uploading={uploadingCount > 0}
                 progress={stackProgress}
                 status={referenceStatus}
@@ -1251,10 +1230,16 @@ export default function AgentComposer({
                       </div>
                     )}
                     {draft.references.map((reference, index) => {
+                      const {
+                        state: uploadState,
+                        error: uploadError,
+                        uploading: isUploading,
+                        progress,
+                      } = uploads.items[index]!
                       if (
                         selectionSummary.length > 0 &&
                         reference.origin === 'selection' &&
-                        !attachmentUploadState(uploadReference(reference))
+                        !uploadState
                       )
                         return null
                       const label = referenceTileLabel(
@@ -1264,11 +1249,6 @@ export default function AgentComposer({
                         referenceNames[index],
                       )
                       const masked = Boolean(reference.maskDataUrl)
-                      const uploadState = attachmentUploadState(uploadReference(reference))
-                      const uploadError = attachmentUploadError(uploadReference(reference))
-                      const isUploading = ['queued', 'uploading', 'verifying'].includes(
-                        uploadState ?? '',
-                      )
                       return (
                         <div key={reference.id} className="group flex max-w-full items-start gap-2">
                           <CreationReferencePreview src={reference.dataUrl} label={label}>
@@ -1281,7 +1261,7 @@ export default function AgentComposer({
                               <ComposerAttachmentThumb
                                 src={reference.dataUrl}
                                 uploading={isUploading}
-                                progress={attachmentUploadProgress(uploadReference(reference))}
+                                progress={progress}
                                 failed={uploadState === 'failed'}
                                 frameClassName="h-full w-full"
                                 className={`h-full w-full object-contain ${masked ? 'ring-1 ring-ring/70' : ''}`}
@@ -1355,7 +1335,7 @@ export default function AgentComposer({
                               variant="ghost"
                               className={`${GHOST_LINK} h-auto px-0 py-0 font-normal hover:bg-transparent`}
                               aria-label={t('composer.retryUploadAria', { label })}
-                              onClick={() => retryUpload(reference)}
+                              onClick={() => uploads.retry(index)}
                             >
                               {t('composer.retryUpload')}
                             </Button>

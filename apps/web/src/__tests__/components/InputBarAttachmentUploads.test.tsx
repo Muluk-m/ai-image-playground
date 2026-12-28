@@ -20,6 +20,7 @@ vi.mock('../../features/agent/lib/attachmentUploads', async (importOriginal) => 
   const actual = await importOriginal<typeof import('../../features/agent/lib/attachmentUploads')>()
   return {
     ...actual,
+    attachmentUploadRevision: () => JSON.stringify([...uploads]),
     primeAttachmentUploads: vi.fn((refs: { dataUrl: string }[]) => {
       primed.push(refs.map((ref) => ref.dataUrl))
       return () => {}
@@ -80,6 +81,7 @@ const startButton = () =>
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory())
+  localStorage.removeItem(REFERENCE_DISPLAY_KEY)
   uploads.clear()
   oversized.clear()
   primed.length = 0
@@ -101,6 +103,27 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
     expect(primed[primed.length - 1]).toEqual([GOOD])
   })
 
+  it('渲染完成后附件失效，点击时仍会拦住建项目', () => {
+    uploads.set(GOOD, { state: 'ready' })
+    mountWith([GOOD])
+    expect(startButton().disabled).toBe(false)
+    uploads.set(GOOD, { state: 'failed', error: 'media_timeout' })
+    act(() => startButton().click())
+    expect(startCanvasFromComposer).not.toHaveBeenCalled()
+    expect(useStore.getState().prompt).toBe('只回复收到')
+  })
+
+  it('超限图不上传，后面的失败图仍按原序号提示和重试', () => {
+    oversized.add(GOOD)
+    uploads.set(BAD, { state: 'failed', error: 'media_timeout' })
+    mountWith([GOOD, BAD])
+    expect(primed[primed.length - 1]).toEqual([BAD])
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('第 2 张图片')
+    const panel = openReferenceStack(host)
+    act(() => panel.querySelector<HTMLButtonElement>('.creation-reference-retry')?.click())
+    expect(retryAttachmentUploads).toHaveBeenCalledWith({ dataUrl: BAD })
+    expect(startButton().disabled).toBe(true)
+  })
   it('坏文件当场标出并拦住发送：不建项目、不留空对话', () => {
     uploads.set(GOOD, { state: 'ready' })
     uploads.set(BAD, { state: 'failed', error: 'media_unsupported_image' })
@@ -199,8 +222,6 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
   it('上传中缩略图和收起的那叠都显示百分比，字节交完等确认时停在 99%（BUG-42）', () => {
     uploads.set(GOOD, { state: 'uploading', progress: 42 })
     uploads.set(BAD, { state: 'verifying', progress: 99 })
-    // 前面的用例展开过参考图；这里要看收起的那叠。
-    localStorage.removeItem(REFERENCE_DISPLAY_KEY)
     mountWith([GOOD, BAD])
     expect(host.querySelector('.creation-stack-upload')?.textContent).toBe('70%')
     const panel = openReferenceStack(host)
@@ -211,7 +232,6 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
   it('收起的那叠的总百分比只增不减：一张传完后不往回跳，全部传完才收掉（BUG-53）', () => {
     uploads.set(GOOD, { state: 'uploading', progress: 60 })
     uploads.set(BAD, { state: 'uploading', progress: 20 })
-    localStorage.removeItem(REFERENCE_DISPLAY_KEY)
     mountWith([GOOD, BAD])
     const stack = () => host.querySelector('.creation-stack-upload')?.textContent
     expect(stack()).toBe('40%')
