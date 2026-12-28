@@ -162,6 +162,8 @@ async function requestManifest(
 ): Promise<{ body: unknown; parsed: ClientCapabilityManifest } | null> {
   const base = bffBaseUrl.replace(/\/+$/, '')
   const controller = new AbortController()
+  let early = takeEarlyCapabilities(base)
+  const cancelEarly = early?.cancel
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   try {
@@ -183,7 +185,9 @@ async function requestManifest(
         if (delay !== undefined) retryTimer = setTimeout(start, delay)
         // Keep earlier requests alive: cancelling at 5/10/15s discards every 16s response.
         void (async () => {
-          const response = await (takeEarlyCapabilities(base) ??
+          const first = early?.response
+          early = undefined
+          const response = await (first ??
             fetch(`${base}/api/capabilities`, {
               cache: 'no-store',
               signal: controller.signal,
@@ -226,6 +230,7 @@ async function requestManifest(
     clearTimeout(retryTimer)
     clearTimeout(deadline)
     controller.abort()
+    cancelEarly?.()
   }
 }
 
