@@ -3,7 +3,11 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setClientStorageScope } from '../../lib/authScope'
 import { CURRENT_THUMBNAIL_VERSION, putImage, putImageThumbnail } from '../../lib/db'
-import { scheduleThumbnailBackfill, subscribeImageThumbnail } from '../../lib/imageCache'
+import {
+  refreshImageThumbnail,
+  scheduleThumbnailBackfill,
+  subscribeImageThumbnail,
+} from '../../lib/imageCache'
 import { isMediaRef, loadImageOriginal, loadImagePreview } from '../../lib/imageSource'
 
 const THUMB = 'data:image/webp;base64,dGh1bWI='
@@ -109,6 +113,47 @@ it('可见大图优先，只读一次原图，下一轮才读后台小图', asyn
   ticks[1]![0](deadline)
   await vi.waitFor(async () => expect(await loadImagePreview(small)).toMatchObject({ url: THUMB }))
   expect(reads).toEqual([large, small])
+})
+
+it('同批另一张图还在解码时，保留刚同步到本机的原图刷新通知', async () => {
+  const missing = crypto.randomUUID()
+  const slow = crypto.randomUUID()
+  let finish: (() => void) | undefined
+  vi.stubGlobal(
+    'Image',
+    class {
+      onerror?: () => void
+      set src(_url: string) {
+        finish = () => this.onerror?.()
+      }
+    },
+  )
+  await putImage({ id: slow, dataUrl: ORIGINAL })
+  const update = vi.fn()
+  const unsubscribe = subscribeImageThumbnail(missing, update)
+  try {
+    scheduleThumbnailBackfill([missing, slow], 'visible')
+    const ticks = vi.mocked(window.requestIdleCallback).mock.calls
+    const deadline = { didTimeout: false, timeRemaining: () => 50 }
+    ticks[0]![0](deadline)
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const synced = {
+      id: missing,
+      dataUrl: ORIGINAL,
+      thumbnailDataUrl: THUMB,
+      thumbnailVersion: CURRENT_THUMBNAIL_VERSION,
+    }
+    await putImage(synced)
+    refreshImageThumbnail(missing)
+    finish?.()
+    await vi.waitFor(() => expect(ticks).toHaveLength(2))
+    ticks[1]![0](deadline)
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ dataUrl: THUMB })),
+    )
+  } finally {
+    unsubscribe()
+  }
 })
 
 it('aip-media 引用按变体取云媒体：预览走 preview，要像素走 original', async () => {

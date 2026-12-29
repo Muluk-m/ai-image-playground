@@ -27,7 +27,6 @@ const thumbnailCache = new Map<
 >()
 const visibleThumbnails = new Set<string>()
 const backgroundThumbnails = new Set<string>()
-const thumbnailBackfillRunningIds = new Set<string>()
 const thumbnailSubscribers = new Map<
   string,
   Set<(thumbnail: { dataUrl: string; width?: number; height?: number }) => void>
@@ -241,7 +240,8 @@ export function scheduleThumbnailBackfill(
   priority: 'visible' | 'background' = 'background',
 ) {
   for (const id of ids) {
-    if (getCachedThumbnail(id) || thumbnailBackfillRunningIds.has(id)) continue
+    // 读取期间原图可能才同步到本机，允许刷新再次入队。下一轮会先检查缓存。
+    if (getCachedThumbnail(id)) continue
     if (priority === 'visible') {
       backgroundThumbnails.delete(id)
       visibleThumbnails.add(id)
@@ -258,7 +258,6 @@ function scheduleThumbnailBackfillTick() {
 
   const run = () => {
     void processNextThumbnailBackfill().finally(() => {
-      thumbnailBackfillRunningIds.clear()
       thumbnailBackfillScheduled = false
       scheduleThumbnailBackfillTick()
     })
@@ -281,7 +280,6 @@ async function processNextThumbnailBackfill() {
     if (id === undefined || !current()) break
     queue.delete(id)
     if (getCachedThumbnail(id)) continue
-    thumbnailBackfillRunningIds.add(id)
     try {
       // 排队期间可能已经补好。逐张读，遇到大图就停，不预读后面几张原图。
       const stored = await getStoredFreshImageThumbnail(id)
