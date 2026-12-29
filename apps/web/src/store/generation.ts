@@ -56,6 +56,7 @@ import {
 } from '../lib/imageCache'
 import { orderInputImagesForMask } from '../lib/mask'
 import { getChangedParams } from '../lib/paramCompatibility'
+import { trackEvent } from '../lib/posthog'
 import { loadPlatformGenerations } from '../lib/platformGenerations'
 import { remapImageMentions, replaceImageMentionsForApi } from '../lib/promptImageMentions'
 import {
@@ -104,13 +105,36 @@ async function persistTaskMigration(tasks: readonly TaskRecord[]): Promise<void>
 export async function initStore() {
   // 平台记录的权威在平台，本机只留一份可整体替换的缓存，作品页第一帧靠它有东西可看。
   void loadPlatformGenerations()
+  await Promise.all([restoreDraftImages(), restoreTaskHistory()])
+
+  // 只枚举 key，保留读盘期间新增的任务、参考图和遮罩。
+  const imageIds = await getAllImageIds()
+  const referencedIds = await imageIdsInUse(useStore.getState().tasks)
+  for (const imgId of imageIds) {
+    if (!referencedIds.has(imgId)) await deleteImage(imgId)
+  }
+}
+
+async function restoreTaskHistory() {
+  const initialTasks = useStore.getState().tasks
   let tasks: TaskRecord[]
+  let added: TaskRecord[] = []
   try {
     const storedTasks = await getAllTasks()
     const marked = markInterruptedOpenAIRunningTasks(storedTasks)
     tasks = marked.tasks
     await persistTaskMigration(marked.interruptedTasks)
-    useStore.getState().setTasks(tasks)
+    const current = useStore.getState().tasks
+    if (current !== initialTasks) {
+      // 草稿可以先恢复，读盘期间刚提交的任务不能被旧快照覆盖。
+      const existing = new Set(initialTasks.map((task) => task.id))
+      added = current.filter((task) => !existing.has(task.id))
+      if (added.length) {
+        const addedIds = new Set(added.map((task) => task.id))
+        tasks = tasks.filter((task) => !addedIds.has(task.id))
+      }
+    }
+    useStore.getState().setTasks(added.length ? [...added, ...tasks] : tasks)
   } finally {
     // 读盘失败也结束骨架，后面的清理仍不跑。
     markHistoryReady()
@@ -121,72 +145,62 @@ export async function initStore() {
       task.customRecoverable ? { ...task, customRecoverable: false } : task,
     )
     tasks = cleared
-    useStore.getState().setTasks(cleared)
+    useStore.getState().setTasks(added.length ? [...added, ...cleared] : cleared)
     await persistTaskMigration(retiredCustom.map((task) => ({ ...task, customRecoverable: false })))
   }
   // 刷新前没跑完的平台任务要等渠道清单落地再解析档案。清单暂时失败就保持 running，
   // 等后台重试把清单写进来后续跑，不能先写成「找不到配置」。
-  void resumePlatformTasksAfterCatalog()
+  void resumePlatformTasksAfterCatalog(tasks)
+}
 
-  const referencedIds = await imageIdsInUse(tasks)
-  const persistedInputImages = useStore.getState().inputImages
-  const persistedSharedImages = useStore.getState().batchSharedImages
-
-  // 只枚举 key 清理孤立图片，避免启动时把所有 4K 原图读进内存。
-  const imageIds = await getAllImageIds()
-  // 缺失的缩略图由卡片读取预览时排队。全库补图即使命中缩略图也会读原图探测尺寸。
-  for (const imgId of imageIds) {
-    if (!referencedIds.has(imgId)) await deleteImage(imgId)
-  }
-
-  const hydrateList = async (list: readonly InputImage[]) => {
-    const restored: InputImage[] = []
+async function restoreDraftImages() {
+  const { inputImages, batchSharedImages } = useStore.getState()
+  const pending = getPendingPersistedMaskDraft()
+  const ids = new Set<string>()
+  for (const list of [inputImages, batchSharedImages]) {
     for (const img of list) {
-      if (img.dataUrl) {
-        restored.push(img)
-        cacheImage(img.id, img.dataUrl)
-        continue
-      }
-      const storedImage = await getImage(img.id)
-      if (storedImage?.dataUrl) {
-        restored.push({ ...img, dataUrl: storedImage.dataUrl })
-        cacheImage(img.id, storedImage.dataUrl)
-      }
+      if (img.dataUrl) cacheImage(img.id, img.dataUrl)
+      else ids.add(img.id)
     }
-    return restored
   }
+  if (!ids.size && !pending) return
+  const started = performance.now()
+  const stored = new Map<string, string>()
+  const maskId = pending?.maskImageId
+  if (maskId) ids.add(maskId)
+  // 批量草稿最多有 50 张遍历图，限制同时读入和转码的原图数。
+  const remaining = ids.values()
+  const readNext = async () => {
+    for (const id of remaining) {
+      const image = await getImage(id)
+      if (image?.dataUrl) stored.set(id, image.dataUrl)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, ids.size) }, readNext))
 
-  const restoredInputImages = await hydrateList(persistedInputImages)
-  if (
-    restoredInputImages.length !== persistedInputImages.length ||
-    restoredInputImages.some((img, index) => img.dataUrl !== persistedInputImages[index]?.dataUrl)
-  ) {
-    useStore.getState().replaceInputImages(restoredInputImages)
-  }
-  const restoredSharedImages = await hydrateList(persistedSharedImages)
-  const currentShared = useStore.getState().batchSharedImages
-  if (currentShared.length > 0 && persistedSharedImages.length > 0) {
-    const persistedSharedIds = new Set(persistedSharedImages.map((img) => img.id))
-    const hydratedById = new Map(restoredSharedImages.map((img) => [img.id, img.dataUrl]))
-    const mergedShared: InputImage[] = []
-    let changed = false
-    for (const img of currentShared) {
-      if (img.dataUrl) {
-        mergedShared.push(img)
+  // 两区可互移，读盘期间也可能删图、排序或替换内容。只补当前仍为空的原引用。
+  function hydrate(list: InputImage[]) {
+    if (!list.some((img) => !img.dataUrl && ids.has(img.id))) return list
+    const result: InputImage[] = []
+    for (const img of list) {
+      if (img.dataUrl || !ids.has(img.id)) {
+        result.push(img)
         continue
       }
-      const dataUrl = hydratedById.get(img.id)
+      const dataUrl = stored.get(img.id)
       if (dataUrl) {
-        mergedShared.push({ ...img, dataUrl })
-        changed = true
-      } else if (persistedSharedIds.has(img.id)) {
-        // 持久化的共用图在 IndexedDB 中已缺失，剔除并在下方重映射引用。
-        changed = true
-      } else {
-        mergedShared.push(img)
+        cacheImage(img.id, dataUrl)
+        result.push({ ...img, dataUrl })
       }
     }
-    if (changed) {
+    return result
+  }
+  const current = useStore.getState()
+  const images = hydrate(current.inputImages)
+  if (images !== current.inputImages) current.replaceInputImages(images)
+  const currentShared = useStore.getState().batchSharedImages
+  const mergedShared = hydrate(currentShared)
+  if (mergedShared !== currentShared) {
       const nextSharedIndexById = new Map(mergedShared.map((img, i) => [img.id, i + 1]))
       const nextPrompt =
         mergedShared.length === currentShared.length
@@ -201,27 +215,28 @@ export async function initStore() {
         batchSharedImages: mergedShared,
         prompt: nextPrompt,
       })
-    }
   }
-  await restorePersistedMaskDraft(restoredInputImages)
-}
-
-async function restorePersistedMaskDraft(inputImages: readonly InputImage[]) {
-  const pending = getPendingPersistedMaskDraft()
-  try {
-    if (!pending?.maskImageId || useStore.getState().maskDraft) return
-    if (!inputImages.some((img) => img.id === pending.targetImageId)) return
-    const stored = await getImage(pending.maskImageId)
-    // 读盘期间用户设过或清过遮罩（会取消待恢复引用），或把目标图移出了参考图条，旧遮罩都不能回写；
-    // 只是加了别的图、调了顺序不算。
-    const state = useStore.getState()
-    if (!stored?.dataUrl || getPendingPersistedMaskDraft() !== pending || state.maskDraft) return
-    if (!state.inputImages.some((img) => img.id === pending.targetImageId)) return
-    cacheImage(pending.maskImageId, stored.dataUrl)
-    state.setMaskDraft({ ...pending, maskDataUrl: stored.dataUrl })
-  } finally {
-    clearPendingPersistedMaskDraft(pending)
+  const state = useStore.getState()
+  const maskDataUrl = maskId && stored.get(maskId)
+  if (
+    pending && maskId && maskDataUrl && getPendingPersistedMaskDraft() === pending &&
+    !state.maskDraft && state.inputImages.some((img) => img.id === pending.targetImageId)
+  ) {
+    cacheImage(maskId, maskDataUrl)
+    state.setMaskDraft({ ...pending, maskDataUrl })
   }
+  clearPendingPersistedMaskDraft(pending)
+  const now = performance.now()
+  trackEvent({
+    event: 'composer_draft_restored',
+    properties: {
+      duration_ms: Math.round(now),
+      restore_ms: Math.round(now - started),
+      input_image_count: inputImages.length + batchSharedImages.length,
+      missing_count: ids.size - stored.size,
+      has_mask: Boolean(pending),
+    },
+  })
 }
 
 export async function submitPrepared(
@@ -916,8 +931,8 @@ function resumePendingCatalogTasks(): void {
 }
 
 /** 启动恢复：先记下当时的任务，再等清单。失败不把任务标错，清单到达后只续这一批。 */
-async function resumePlatformTasksAfterCatalog(): Promise<void> {
-  for (const task of useStore.getState().tasks) {
+async function resumePlatformTasksAfterCatalog(tasks: readonly TaskRecord[]): Promise<void> {
+  for (const task of tasks) {
     // 只续刷新前正在取图的任务。历史失败仍由用户点重试，避免每次启动都下载过期结果。
     if (!isResumablePlatformTask(task)) continue
     if (storedImageDeliveryStatus(task) === 'retryable' && task.bffRequestId)

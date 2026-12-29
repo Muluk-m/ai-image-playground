@@ -4,6 +4,7 @@ import { signalBootReady, signalBootStage } from '../boot/ready'
 import RouteChunkBoundary from '../components/RouteChunkBoundary'
 import { Button } from '../components/ui/button'
 import { Icon } from '../components/ui/icon'
+import { loadBilling } from '../features/billing/billing-store'
 import PricingSheet from '../features/pricing/PricingSheet'
 import { useTranslation } from '../i18n'
 import {
@@ -201,6 +202,8 @@ export function AuthGate() {
         if (!cancelled) {
           setAdoptedTaskCount(adopted)
           noteBrowserSession(currentUser.id)
+          // 会话和渠道已确认。与工作台加载并行，首屏的积分与提交校验复用同一次请求。
+          void loadBilling()
           setUser(currentUser)
           signalBootStage('workspace')
           setPhase('ready')

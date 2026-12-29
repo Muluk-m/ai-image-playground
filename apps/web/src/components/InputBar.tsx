@@ -149,7 +149,8 @@ function useIsMobile() {
 /** 发送被受理后，再留这一小段转圈再清空输入框，避免成功得太快时输入被立刻抹掉。按钮锁不靠它。 */
 const BATCH_SEND_FEEDBACK_MS = 500
 
-let composerReady = false
+// 与 workspace_ready 一样按页面计一次。空白输入框首次可发送包含用户输入时间，单独分组。
+let composerStart: { at: number; hadPrompt: boolean; sentReady: boolean } | undefined
 
 // Keep the editor synchronous. Each picker subscribes to its own store fields.
 const StableParamControls = memo(ParamControls)
@@ -545,15 +546,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   const creationMode = creationModeOf(createTarget, { inline })
   const apiReady = toCanvas || hasSubmitApiConfig
-  useEffect(() => {
-    if (apiReady && !composerReady) {
-      composerReady = true
-      trackEvent({
-        event: 'composer_ready',
-        properties: { duration_ms: Math.round(performance.now()) },
-      })
-    }
-  }, [apiReady])
+  const restoring =
+    inputImages.some((image) => !image.dataUrl) ||
+    (isBatchMode && batchSharedImages.some((image) => !image.dataUrl))
   // 技能只有画布里的智能体认得。生成档开头挂着 `/技能` 时不提交：否则这行命令会被当成提示词直接拿去出图。
   const skills = useAgentSkills(agentModeOf(creationMode))
   const skillNeedsCanvas = useStore(
@@ -561,6 +556,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   // 模板准备中按钮变成停止：只有点按钮才取消，回车不取消、也不发新的一条。
   const submitReady =
+    !restoring &&
     !lookSubmitting &&
     !promptTooLong &&
     (toCanvas
@@ -663,6 +659,39 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     image26Unavailable ||
     (lookSubmitting && !lookCancellable) ||
     (!lookSubmitting && apiReady && (!submitReady || batchSending || canvasSubmitting))
+  const sendReady = apiReady && !submitDisabled && !lookSubmitting
+  const referenceCount = inputImages.length + (isBatchMode ? batchSharedImages.length : 0)
+  const guardBlocked = !toCanvas && submissionGuard.blocked
+  useEffect(() => {
+    if (!apiReady || composerStart?.sentReady) return
+    const now = Math.round(performance.now())
+    if (!composerStart) {
+      composerStart = { at: now, hadPrompt: !promptBlank, sentReady: false }
+      trackEvent({
+        event: 'composer_ready',
+        properties: {
+          duration_ms: now,
+          has_prompt: !promptBlank,
+          input_image_count: referenceCount,
+          restoring,
+          send_ready: sendReady,
+          guard_blocked: guardBlocked,
+        },
+      })
+    }
+    if (!sendReady) return
+    composerStart.sentReady = true
+    trackEvent({
+      event: 'composer_send_ready',
+      properties: {
+        duration_ms: now,
+        wait_ms: now - composerStart.at,
+        had_prompt: composerStart.hadPrompt,
+        input_image_count: referenceCount,
+        mode: creationMode,
+      },
+    })
+  }, [apiReady, promptBlank, referenceCount, restoring, sendReady, guardBlocked, creationMode])
   const submitLabel =
     lookSubmitting && lookCancellable
       ? t('common:action.cancel')

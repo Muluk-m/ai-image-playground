@@ -3932,6 +3932,34 @@ describe('batch dual-zone mode draft and submitTask guards', () => {
     expect(state.batchZoneNotice).toBeNull()
   })
 
+  it('restores references before history finishes without replacing edits made during startup', async () => {
+    await putImage({ ...imageA, createdAt: 1 })
+    await putImage({ ...imageB, createdAt: 1 })
+    const placeholder = { id: imageA.id, dataUrl: '' }
+    useStore.setState({
+      createTarget: 'generate',
+      inputImages: [placeholder, { id: imageB.id, dataUrl: '' }],
+      batchSharedImages: [],
+    })
+    let finish!: (tasks: TaskRecord[]) => void
+    const history = vi.spyOn(database, 'getAllTasks').mockImplementationOnce(
+      () => new Promise((resolve) => { finish = resolve }),
+    )
+    const startup = initStore()
+    const added = { id: 'new-image', dataUrl: 'data:image/png;base64,new' }
+    const submitted = task({ id: 'just-submitted', prompt: 'new' })
+    useStore.setState({ inputImages: [added, placeholder], prompt: 'edited', tasks: [submitted] })
+    try {
+      await vi.waitFor(() => expect(useStore.getState().inputImages).toEqual([added, imageA]))
+      expect(useStore.getState().prompt).toBe('edited')
+    } finally {
+      finish([task({ id: 'just-submitted', prompt: 'old' }), task({ id: 'history' })])
+      await startup
+      history.mockRestore()
+    }
+    expect(useStore.getState().tasks).toEqual([submitted, task({ id: 'history' })])
+  })
+
   it('remaps shared mentions when initStore drops a missing persisted shared image', async () => {
     await clearImages()
     await putImage({
