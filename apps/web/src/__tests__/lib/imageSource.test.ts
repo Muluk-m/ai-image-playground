@@ -44,7 +44,10 @@ it('本机 id 读本机缩略图与原图，一次网络都不发', async () => 
 function observeOriginalReads() {
   const ids: unknown[] = []
   const get = IDBObjectStore.prototype.get
-  vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+  vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+    this: IDBObjectStore,
+    key,
+  ) {
     if (this.name === 'images') ids.push(key)
     return get.call(this, key)
   })
@@ -80,7 +83,10 @@ it('首次预览缺图时，订阅卡片能收到排队期间写入的缩略图'
 it('可见大图优先，只读一次原图，下一轮才读后台小图', async () => {
   const large = crypto.randomUUID()
   const small = crypto.randomUUID()
-  for (const [id, size] of [[large, 4096], [small, 512]] as const) {
+  for (const [id, size] of [
+    [large, 4096],
+    [small, 512],
+  ] as const) {
     const legacy = {
       id,
       width: size,
