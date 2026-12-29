@@ -98,6 +98,33 @@ afterEach(() => {
 })
 
 describe('首页交给智能体的参考图（BUG-27）', () => {
+  it('参考图还只有持久化 id 时不可发送，恢复并上传完成后可发送', () => {
+    mountWith([''])
+    expect(startButton().disabled).toBe(true)
+    uploads.set(GOOD, { state: 'ready' })
+    act(() => useStore.setState({ inputImages: [{ id: 'img-0', dataUrl: GOOD }] }))
+    expect(startButton().disabled).toBe(false)
+  })
+  it('读盘失败时保留可用图，移除失败图后恢复发送', () => {
+    uploads.set(GOOD, { state: 'ready' })
+    mountWith([GOOD, ''])
+    expect(primed[primed.length - 1]).toEqual([GOOD])
+    act(() =>
+      useStore.setState({
+        inputImages: [
+          { id: 'img-0', dataUrl: GOOD },
+          { id: 'img-1', dataUrl: '', restoreFailed: true },
+        ],
+      }),
+    )
+    expect(startButton().disabled).toBe(true)
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('无法读取图片')
+    const remove = host.querySelector<HTMLButtonElement>('button[aria-label="移除第 2 张图片"]')!
+    act(() => remove.click())
+    expect(useStore.getState().inputImages.map((image) => image.dataUrl)).toEqual([GOOD])
+    expect(startButton().disabled).toBe(false)
+  })
+
   it('挂上就开始上传，与对话页输入框同一套', () => {
     mountWith([GOOD])
     expect(primed[primed.length - 1]).toEqual([GOOD])

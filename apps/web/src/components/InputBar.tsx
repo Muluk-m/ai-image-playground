@@ -149,7 +149,8 @@ function useIsMobile() {
 /** 发送被受理后，再留这一小段转圈再清空输入框，避免成功得太快时输入被立刻抹掉。按钮锁不靠它。 */
 const BATCH_SEND_FEEDBACK_MS = 500
 
-let composerReady = false
+// 与 workspace_ready 一样按页面计一次。空白输入框首次可发送包含用户输入时间，单独分组。
+let composerStart: { at: number; hadPrompt: boolean; sentReady: boolean } | undefined
 
 // Keep the editor synchronous. Each picker subscribes to its own store fields.
 const StableParamControls = memo(ParamControls)
@@ -399,7 +400,19 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     () => (toCanvas ? inputImages.map((image) => ({ dataUrl: image.dataUrl })) : []),
     [toCanvas, inputImages],
   )
-  const uploads = useComposerUploads(uploadReferences, oversizedIndexes)
+  const { unreadable, uploadExcluded } = useMemo(() => {
+    const unreadable: number[] = []
+    let uploadExcluded = oversizedIndexes
+    inputImages.forEach((image, index) => {
+      if (image.restoreFailed) unreadable.push(index)
+      if (toCanvas && !image.dataUrl) {
+        if (uploadExcluded === oversizedIndexes) uploadExcluded = [...oversizedIndexes]
+        uploadExcluded.push(index)
+      }
+    })
+    return { unreadable, uploadExcluded }
+  }, [toCanvas, inputImages, oversizedIndexes])
+  const uploads = useComposerUploads(uploadReferences, uploadExcluded)
   const { pendingCount: uploadsPending, blocked: uploadsBlocked, stackProgress } = uploads
   const canvasSubmittingRef = useRef(false)
   const [canvasSubmitting, setCanvasSubmitting] = useState(false)
@@ -408,10 +421,16 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const quickCheck = useUnusableReferences(quickImages)
   // 传失败的那几张（超限的另算）：缩略图上标红、出「!」、× 常显；能重传的再给一个「重试」。
   const failedIndexes = toCanvas
-    ? uploads.failedIndexes
-    : [...quickCheck.failures.keys()].filter((index) => !oversizedIndexes.includes(index))
+    ? [...uploads.failedIndexes, ...unreadable]
+    : [...quickCheck.failures.keys(), ...unreadable].filter(
+        (index) => !oversizedIndexes.includes(index),
+      )
   const failureCode = (index: number) =>
-    toCanvas ? uploads.items[index]?.error : quickCheck.failures.get(index)
+    inputImages[index]?.restoreFailed
+      ? 'attachment_read_failed'
+      : toCanvas
+        ? uploads.items[index]?.error
+        : quickCheck.failures.get(index)
   const retryableIndexes = failedIndexes.filter((index) =>
     canRetryAttachmentUpload(failureCode(index)),
   )
@@ -494,17 +513,22 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   const failedSharedIndexes = useMemo(
     () =>
       isBatchMode
-        ? [...quickSharedCheck.failures.keys()].filter(
-            (index) => !oversizedSharedIndexes.includes(index),
+        ? batchSharedImages.flatMap((image, index) =>
+            (image.restoreFailed || quickSharedCheck.failures.has(index)) &&
+            !oversizedSharedIndexes.includes(index)
+              ? [index]
+              : [],
           )
         : [],
-    [isBatchMode, quickSharedCheck.failures, oversizedSharedIndexes],
+    [isBatchMode, batchSharedImages, quickSharedCheck.failures, oversizedSharedIndexes],
   )
   const sharedFailedLines = failedSharedIndexes.map((index) =>
     t('composer:studio.referenceIssue', {
       index: index + 1,
       reason: attachmentUploadErrorMessage(
-        quickSharedCheck.failures.get(index),
+        batchSharedImages[index]?.restoreFailed
+          ? 'attachment_read_failed'
+          : quickSharedCheck.failures.get(index),
         getAttachmentLimits(),
       ),
     }),
@@ -545,15 +569,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   const creationMode = creationModeOf(createTarget, { inline })
   const apiReady = toCanvas || hasSubmitApiConfig
-  useEffect(() => {
-    if (apiReady && !composerReady) {
-      composerReady = true
-      trackEvent({
-        event: 'composer_ready',
-        properties: { duration_ms: Math.round(performance.now()) },
-      })
-    }
-  }, [apiReady])
+  const restoring =
+    inputImages.some((image) => !image.dataUrl && !image.restoreFailed) ||
+    (isBatchMode && batchSharedImages.some((image) => !image.dataUrl && !image.restoreFailed))
   // 技能只有画布里的智能体认得。生成档开头挂着 `/技能` 时不提交：否则这行命令会被当成提示词直接拿去出图。
   const skills = useAgentSkills(agentModeOf(creationMode))
   const skillNeedsCanvas = useStore(
@@ -561,6 +579,8 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   )
   // 模板准备中按钮变成停止：只有点按钮才取消，回车不取消、也不发新的一条。
   const submitReady =
+    !restoring &&
+    unreadable.length === 0 &&
     !lookSubmitting &&
     !promptTooLong &&
     (toCanvas
@@ -610,7 +630,7 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
         references: images.map((image) => ({ id: image.id, dataUrl: image.dataUrl })),
       }
       if (
-        images.some((image) => referenceSourceTooLarge(image.dataUrl)) ||
+        images.some((image) => !image.dataUrl || referenceSourceTooLarge(image.dataUrl)) ||
         uploadsBlockSend(draft.references)
       )
         return
@@ -663,6 +683,39 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     image26Unavailable ||
     (lookSubmitting && !lookCancellable) ||
     (!lookSubmitting && apiReady && (!submitReady || batchSending || canvasSubmitting))
+  const sendReady = apiReady && !submitDisabled && !lookSubmitting
+  const referenceCount = inputImages.length + (isBatchMode ? batchSharedImages.length : 0)
+  const guardBlocked = !toCanvas && submissionGuard.blocked
+  useEffect(() => {
+    if (!apiReady || composerStart?.sentReady) return
+    const now = Math.round(performance.now())
+    if (!composerStart) {
+      composerStart = { at: now, hadPrompt: !promptBlank, sentReady: false }
+      trackEvent({
+        event: 'composer_ready',
+        properties: {
+          duration_ms: now,
+          has_prompt: !promptBlank,
+          input_image_count: referenceCount,
+          restoring,
+          send_ready: sendReady,
+          guard_blocked: guardBlocked,
+        },
+      })
+    }
+    if (!sendReady) return
+    composerStart.sentReady = true
+    trackEvent({
+      event: 'composer_send_ready',
+      properties: {
+        duration_ms: now,
+        wait_ms: now - composerStart.at,
+        had_prompt: composerStart.hadPrompt,
+        input_image_count: referenceCount,
+        mode: creationMode,
+      },
+    })
+  }, [apiReady, promptBlank, referenceCount, restoring, sendReady, guardBlocked, creationMode])
   const submitLabel =
     lookSubmitting && lookCancellable
       ? t('common:action.cancel')

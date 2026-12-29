@@ -27,6 +27,7 @@
     "batchLimit": "At most {{max}} images per submission"
   },
   "mask": {
+    "restoreFailed": "The mask couldn't be restored. Select the masked area again before generating.",
     "fullTitle": "Edit the whole image?",
     "fullMessage": "The mask covers the whole image, so submitting may repaint all of it. Continue?",
     "fullConfirm": "Submit anyway",
