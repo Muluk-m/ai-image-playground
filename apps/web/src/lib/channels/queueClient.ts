@@ -38,6 +38,7 @@ import {
   getDataUrlEncodedByteSize,
 } from '../imageApiShared'
 import { bytesToDataUrl } from '../imageBytes'
+import { warmThumbnailWorker } from '../imagePreprocessing/thumbnailWorker'
 import { bffBaseUrl } from '../runtimeConfig'
 import { nearestAspectRatio } from '../size'
 import { ImageDeliveryError, taskCancelled, taskFailure } from '../taskError'
@@ -297,6 +298,7 @@ async function fetchCompletedImages(
     if (meta.images.length === 0) {
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
+    if (onFirstImage) warmThumbnailWorker()
     const metrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
     const { signal } = downloadController
     const downloadedImages = await Promise.all(

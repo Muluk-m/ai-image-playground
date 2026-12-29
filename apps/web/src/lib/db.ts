@@ -6,6 +6,13 @@ import type { StoredImage, StoredImageThumbnail, TaskRecord } from '../types'
 import { accountScope, scopedStorageName } from './authScope'
 import type { DownloadedImage } from './imageApiShared'
 import { bytesToDataUrl } from './imageBytes'
+import {
+  THUMBNAIL_QUALITY,
+  THUMBNAIL_VERSION,
+  type Thumbnail,
+  thumbnailSize,
+} from './imagePreprocessing/thumbnail'
+import { renderThumbnailInWorker } from './imagePreprocessing/thumbnailWorker'
 import type { LegacyProductJob, LegacyStoryboardRecord } from './legacyProductHistory'
 import type { PlatformGenerationRow } from './platformGenerations'
 
@@ -45,9 +52,6 @@ export const DB_STORE_NAMES = [
   STORE_LOOKS,
 ] as const
 export type DbStoreName = (typeof DB_STORE_NAMES)[number]
-const THUMBNAIL_MAX_SIZE = 720
-const THUMBNAIL_QUALITY = 0.9
-const THUMBNAIL_VERSION = 2
 
 export const CURRENT_THUMBNAIL_VERSION = THUMBNAIL_VERSION
 
@@ -639,10 +643,10 @@ export async function createImageThumbnail(
   if (width <= 0 || height <= 0)
     throw new UserFacingError(i18next.t('image.invalidSize', { ns: 'lib' }))
 
-  const scale = Math.min(1, THUMBNAIL_MAX_SIZE / Math.max(width, height))
+  const size = thumbnailSize(width, height)
   const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(width * scale))
-  canvas.height = Math.max(1, Math.round(height * scale))
+  canvas.width = size.width
+  canvas.height = size.height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new UserFacingError(i18next.t('canvas.unsupported', { ns: 'lib' }))
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
@@ -657,13 +661,14 @@ export async function createImageThumbnail(
 
 async function safeCreateImageThumbnail(
   source: string | Blob | DownloadedImage,
-): Promise<Partial<Omit<StoredImageThumbnail, 'id'>>> {
+): Promise<Partial<Thumbnail> & { worker?: boolean }> {
   let url: string | undefined
   try {
     if (typeof source === 'string') return await createImageThumbnail(source)
-    url = URL.createObjectURL(
-      source instanceof Blob ? source : new Blob([source.bytes], { type: source.mime }),
-    )
+    const blob = source instanceof Blob ? source : new Blob([source.bytes], { type: source.mime })
+    const thumbnail = await renderThumbnailInWorker(blob)
+    if (thumbnail) return { ...thumbnail, worker: true }
+    url = URL.createObjectURL(blob)
     return await createImageThumbnail(url)
   } catch {
     return {}
