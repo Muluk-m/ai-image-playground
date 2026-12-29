@@ -228,7 +228,9 @@ function observeGenerationResult(
         task_id: taskId,
         surface,
         duration_ms: Math.round(now - delivery.intent.started),
-        ...(preview ? { preview: true, before_fetch_complete: delivery.fetched === undefined } : {}),
+        ...(preview
+          ? { preview: true, before_fetch_complete: delivery.fetched === undefined }
+          : {}),
         ...(delivery.fetching !== undefined
           ? { delivery_ms: Math.round(now - delivery.fetching) }
           : {}),

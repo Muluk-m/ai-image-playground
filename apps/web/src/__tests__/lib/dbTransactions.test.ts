@@ -69,13 +69,20 @@ it('shares the first decoded thumbnail with storage without committing a partial
   const src = 'data:image/webp;base64,dGh1bWI='
   const revoke = vi.fn()
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:preview', revokeObjectURL: revoke })
-  vi.stubGlobal('Image', class {
-    naturalWidth = 1024
-    naturalHeight = 768
-    onload?: () => void
-    set src(_url: string) { this.onload?.() }
-  })
-  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 1024
+      naturalHeight = 768
+      onload?: () => void
+      set src(_url: string) {
+        this.onload?.()
+      }
+    },
+  )
+  const context = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
   const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(src)
   try {
     const image = { bytes: Uint8Array.of(1, 2), mime: 'image/png' }

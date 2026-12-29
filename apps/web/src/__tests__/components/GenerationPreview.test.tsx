@@ -12,9 +12,16 @@ vi.mock('../../lib/imageCache', () => ({ prepareGeneratedPreview: vi.fn() }))
 const host = document.createElement('div')
 let root: ReturnType<typeof createRoot>
 const task: TaskRecord = {
-  id: 'test-output', prompt: 'two', params: { ...DEFAULT_PARAMS, n: 2 },
-  inputImageIds: [], outputImages: [], status: 'running', error: null,
-  createdAt: 10, finishedAt: null, elapsed: null,
+  id: 'test-output',
+  prompt: 'two',
+  params: { ...DEFAULT_PARAMS, n: 2 },
+  inputImageIds: [],
+  outputImages: [],
+  status: 'running',
+  error: null,
+  createdAt: 10,
+  finishedAt: null,
+  elapsed: null,
 }
 const image = { bytes: Uint8Array.of(1), mime: 'image/png' }
 const thumbnailDataUrl = 'data:image/webp;base64,dGh1bWI='
@@ -22,7 +29,13 @@ const thumbnailDataUrl = 'data:image/webp;base64,dGh1bWI='
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   root = createRoot(host)
-  act(() => root.render(<GenerationPreview task={task} surface="history">等待</GenerationPreview>))
+  act(() =>
+    root.render(
+      <GenerationPreview task={task} surface="history">
+        等待
+      </GenerationPreview>,
+    ),
+  )
 })
 
 afterEach(() => {
@@ -45,7 +58,11 @@ it('shows the preview while retaining a pending indicator and removes it on acco
 
 it.each(['failure', 'switch'])('does not restore a late thumbnail after %s', async (reason) => {
   let resolve!: (value: { thumbnailDataUrl: string }) => void
-  vi.mocked(prepareGeneratedPreview).mockReturnValueOnce(new Promise((done) => { resolve = done }))
+  vi.mocked(prepareGeneratedPreview).mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done
+    }),
+  )
   startGenerationPreview(task.id, image)
   if (reason === 'switch') setClientStorageScope('another')
   else clearGenerationPreview(task.id)

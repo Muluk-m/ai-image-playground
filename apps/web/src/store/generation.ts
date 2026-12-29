@@ -8,6 +8,7 @@ import {
   normalizeSettings,
   validateClientProfile,
 } from '../lib/apiProfiles'
+import { accountScope } from '../lib/authScope'
 import {
   BATCH_GENERATE_CONCURRENCY,
   BATCH_GENERATE_MAX,
@@ -19,7 +20,6 @@ import { validateMaskMatchesImage } from '../lib/canvasImage'
 import { ensureChannelsLoaded } from '../lib/channels/bootstrapChannels'
 import { channelsSettled, subscribeChannels } from '../lib/channels/channelStore'
 import type { ClientProfile } from '../lib/channels/types'
-import { accountScope } from '../lib/authScope'
 import { createConcurrencyLimit } from '../lib/concurrencyLimit'
 import {
   deleteImage,

@@ -70,7 +70,10 @@ export function cacheImage(id: string, dataUrl: string) {
 }
 
 // 预览和落盘共享同一次解码。只用下载对象作弱键，失败的批次不会留下原图或临时记录。
-const preparedThumbnails = new WeakMap<DownloadedImage, ReturnType<typeof createDownloadedThumbnail>>()
+const preparedThumbnails = new WeakMap<
+  DownloadedImage,
+  ReturnType<typeof createDownloadedThumbnail>
+>()
 
 export function prepareGeneratedPreview(image: DownloadedImage) {
   const thumbnail = createDownloadedThumbnail(image)

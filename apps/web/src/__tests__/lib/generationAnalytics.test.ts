@@ -134,13 +134,16 @@ it('links fan-out to one intent and counts only the first loaded result visible 
 
 it('records an early preview once without counting it as batch delivery', () => {
   let intersect!: (entries: { isIntersecting: boolean; intersectionRatio: number }[]) => void
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: typeof intersect) {
-      intersect = callback
-    }
-    observe() {}
-    disconnect() {}
-  })
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: typeof intersect) {
+        intersect = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const intent = generationIntent('workbench', 'model', 1, 2, 0, false)
   generationRequest(intent, 'early-request')?.('early-task')
@@ -155,16 +158,23 @@ it('records an early preview once without counting it as batch delivery', () => 
   expect(trackEvent).toHaveBeenLastCalledWith({
     event: 'generation_result_visible',
     properties: {
-      task_id: 'early-task', surface: 'history', preview: true, before_fetch_complete: true,
-      delivery_ms: expect.any(Number), duration_ms: expect.any(Number),
+      task_id: 'early-task',
+      surface: 'history',
+      preview: true,
+      before_fetch_complete: true,
+      delivery_ms: expect.any(Number),
+      duration_ms: expect.any(Number),
     },
   })
   finish?.(2)
   recordGenerationDelivery('early-task')
   expect(generationResultRef('early-task', 'detail')).toBeUndefined()
-  expect(vi.mocked(trackEvent).mock.calls.slice(-3).map(([item]) => item.event)).toEqual([
-    'generation_result_visible', 'generation_media_fetched', 'generation_delivered',
-  ])
+  expect(
+    vi
+      .mocked(trackEvent)
+      .mock.calls.slice(-3)
+      .map(([item]) => item.event),
+  ).toEqual(['generation_result_visible', 'generation_media_fetched', 'generation_delivered'])
 })
 
 it('loads an on-screen first frame without playback and disconnects detached media', () => {

@@ -363,16 +363,18 @@ export default function TaskCard({
             {showsGenerationTimer(activity) && (
               <GenerationPreview task={task} surface="history">
                 {progressPercent != null ? (
-                <JobProgress
-                  label={runningLabel}
-                  progress={progressPercent}
-                  className="w-24 items-center"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 px-2">
-                  <Icon name="loading" size="lg" className="animate-spin text-primary" />
-                  <span className="text-center text-xs text-muted-foreground">{runningLabel}</span>
-                </div>
+                  <JobProgress
+                    label={runningLabel}
+                    progress={progressPercent}
+                    className="w-24 items-center"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 px-2">
+                    <Icon name="loading" size="lg" className="animate-spin text-primary" />
+                    <span className="text-center text-xs text-muted-foreground">
+                      {runningLabel}
+                    </span>
+                  </div>
                 )}
               </GenerationPreview>
             )}
