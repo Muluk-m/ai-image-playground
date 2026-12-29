@@ -71,9 +71,12 @@ afterEach(() => {
 
 it('does not reopen a closed viewer when its chunk arrives, and reuses it on the next open', async () => {
   let finish!: () => void
-  const Viewer = lazyViewer(() => new Promise((resolve) => {
-    finish = () => resolve({ default: () => <p>photo</p> })
-  }))
+  const Viewer = lazyViewer(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ default: () => <p>photo</p> })
+      }),
+  )
   await act(async () => root.render(<Viewer />))
   act(() => root.render(null))
   await act(async () => finish())
@@ -87,7 +90,13 @@ it('hands a viewer chunk failure to the boundary after the automatic retry', asy
   vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const Viewer = lazyViewer(() => Promise.reject(missing()))
-  await act(async () => root.render(<Boundary><Viewer /></Boundary>))
+  await act(async () =>
+    root.render(
+      <Boundary>
+        <Viewer />
+      </Boundary>,
+    ),
+  )
   expect(host.textContent).toBe('boundary')
   expect(replace).not.toHaveBeenCalled()
 })

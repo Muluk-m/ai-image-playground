@@ -1,4 +1,11 @@
-import { type ComponentType, createElement, type LazyExoticComponent, lazy, useEffect, useState } from 'react'
+import {
+  type ComponentType,
+  createElement,
+  type LazyExoticComponent,
+  lazy,
+  useEffect,
+  useState,
+} from 'react'
 import {
   BUILD_META_NAME,
   PRELOAD_RELOAD_STORAGE_KEY,
@@ -89,14 +96,19 @@ export function lazyViewer(load: () => Promise<{ default: ComponentType }>) {
     useEffect(() => {
       if (result) return
       pending ??= loadWithReload(load).then(
-        (module) => { loaded = module; return module },
+        (module) => {
+          loaded = module
+          return module
+        },
         (error: unknown) => ({ error }),
       )
       let active = true
       void pending.then((value) => {
         if (active) setResult(value)
       })
-      return () => { active = false }
+      return () => {
+        active = false
+      }
     }, [result])
     if (!result) return null
     if ('error' in result) throw result.error
