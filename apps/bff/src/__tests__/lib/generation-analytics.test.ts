@@ -96,13 +96,19 @@ it('counts unlinked outputs and distinguishes the last claim from total retry ti
     status: 'completed',
     provider: 'openai-compat',
     media: undefined,
-    resultPayload: { data: [{ object: 'one' }, { object: 'two' }] },
+    resultPayload: {
+      data: [{ object: 'one' }, { object: 'two' }],
+      size: '1536x1024',
+      quality: 'high',
+    },
     upstreamInvocationCount: 3,
     startedAt: 9_500,
   })
   await analytics.shutdownAnalytics()
   expect(batches.flat()[0]?.properties).toMatchObject({
     output_count: 2,
+    actual_size: '1536x1024',
+    actual_quality: 'high',
     duration_ms: 9000,
     before_last_claim_ms: 8500,
     last_attempt_ms: 500,

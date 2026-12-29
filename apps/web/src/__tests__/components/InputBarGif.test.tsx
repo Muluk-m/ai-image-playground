@@ -12,6 +12,12 @@ import { stubPointerApis } from '../helpers/radix'
 
 vi.mock('../../features/agent/lib/useAgentSkills', () => ({ useAgentSkills: () => [] }))
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/posthog', async (original) => ({
+  ...(await original<typeof import('../../lib/posthog')>()),
+  trackEvent: track,
+}))
+
 let host: HTMLDivElement
 let root: Root
 
@@ -113,4 +119,42 @@ it('blocks a 768×16 GIF before submission and clears the warning for 12 frames'
   await act(async () => useStore.getState().setParams({ frame_count: 12 }))
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(host.querySelector<HTMLButtonElement>('button[aria-label="生成"]')?.disabled).toBe(false)
+})
+
+it('reports why a written prompt cannot be sent, once per block', async () => {
+  track.mockClear()
+  const blocked = () => track.mock.calls.filter(([item]) => item.event === 'submit_blocked')
+  const wait = () => act(async () => new Promise((resolve) => setTimeout(resolve, 1_100)))
+  useStore.setState({
+    prompt: 'A bouncing ball',
+    params: {
+      ...DEFAULT_PARAMS,
+      output_format: 'gif',
+      size: '768x768',
+      frame_count: 16,
+      quality: 'medium',
+      n: 1,
+    },
+  })
+  await act(async () => root.render(<InputBar />))
+  expect(blocked()).toHaveLength(0)
+  await wait()
+  await act(async () => useStore.getState().setPrompt('A bouncing red ball'))
+  await wait()
+  expect(blocked()).toEqual([
+    [
+      {
+        event: 'submit_blocked',
+        properties: {
+          reason_code: 'invalid_params',
+          surface: 'workbench',
+          model: 'gpt-image-2.6-flare',
+        },
+      },
+    ],
+  ])
+  await act(async () => useStore.getState().setParams({ frame_count: 12 }))
+  await act(async () => useStore.getState().setParams({ frame_count: 16 }))
+  await wait()
+  expect(blocked()).toHaveLength(2)
 })

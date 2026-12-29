@@ -297,11 +297,15 @@ export async function submitReferenceVideo(
  * 生成栏、参考图面板、重试、续写 / 改视频、重新生成都从这过。
  */
 export function guardAllows(generation: VideoGenerationRecord): boolean {
-  return admitGeneration('builtin-edge', {
-    model: generation.model,
-    quantity: generation.duration,
-    unitMultiplier: videoRateMultiplier(generation.model, generation.resolution),
-  })
+  return admitGeneration(
+    'builtin-edge',
+    {
+      model: generation.model,
+      quantity: generation.duration,
+      unitMultiplier: videoRateMultiplier(generation.model, generation.resolution),
+    },
+    'canvas',
+  )
 }
 
 /** 视频占位框的终局口：出片由 `settleCanvasVideo` 落，失败就地标错（文案已按错误码映射）。 */
