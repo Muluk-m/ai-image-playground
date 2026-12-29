@@ -340,7 +340,13 @@ async function downloadDirectImage(
   mime: string,
   signal: AbortSignal,
 ): Promise<DownloadedImage | undefined> {
-  if (!url.startsWith('https://') || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > IMAGE_MAX_BYTES) return
+  if (
+    !url.startsWith('https://') ||
+    !Number.isSafeInteger(bytes) ||
+    bytes <= 0 ||
+    bytes > IMAGE_MAX_BYTES
+  )
+    return
   try {
     return await withStallTimeout(4000, signal, async (inner, touch) => {
       const res = await fetch(url, {

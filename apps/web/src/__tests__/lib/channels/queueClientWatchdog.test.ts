@@ -147,7 +147,11 @@ describe('队列轮询与取图的超时、兜底', () => {
     await vi.runAllTimersAsync()
     expect((await done).images).toEqual(['data:image/png;base64,AQID'])
     expect(paths).toEqual(['direct'])
-    expect(init()).toMatchObject({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+    expect(init()).toMatchObject({
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+    })
     expect(new Headers(init()?.headers).has('authorization')).toBe(false)
   })
 
@@ -186,11 +190,17 @@ describe('队列轮询与取图的超时、兜底', () => {
     const { callQueueChannelApi } = await load()
     const { paths } = directRoutes(
       () => new Response('xyz', { headers: { 'content-type': 'image/png' } }),
-      [directImage, { ...directImage, index: 1, direct: { url: 'http://unsafe.example/', bytes: 3 } }],
+      [
+        directImage,
+        { ...directImage, index: 1, direct: { url: 'http://unsafe.example/', bytes: 3 } },
+      ],
     )
     const done = callQueueChannelApi(opts(), profile, channel)
     await vi.runAllTimersAsync()
-    expect((await done).images).toEqual(['data:image/png;base64,eHl6', 'data:image/png;base64,AQID'])
+    expect((await done).images).toEqual([
+      'data:image/png;base64,eHl6',
+      'data:image/png;base64,AQID',
+    ])
     expect(paths).toEqual(['direct', '/v1/queue/requests/rid-1/image/1'])
   })
 

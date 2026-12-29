@@ -122,7 +122,10 @@ export function mediaFetchStarted(taskId: string) {
   if (!delivery?.intent.current()) return
   const start = performance.now()
   delivery.fetching = start
-  return (count?: number, metrics?: { direct_count: number; fallback_count: number; output_bytes: number }) => {
+  return (
+    count?: number,
+    metrics?: { direct_count: number; fallback_count: number; output_bytes: number },
+  ) => {
     if (!delivery.intent.current()) return
     const end = performance.now()
     const properties = { task_id: taskId, fetch_ms: Math.round(end - start) }

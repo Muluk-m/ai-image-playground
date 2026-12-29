@@ -400,17 +400,30 @@ export async function readCompletedGenerationOutputImage(
   userId: string,
   position: number,
 ): Promise<{ key: string; mime: string } | null> {
-  const [image] = await completedOutputImages(generationId, userId, eq(schema.generation_images.position, position))
+  const [image] = await completedOutputImages(
+    generationId,
+    userId,
+    eq(schema.generation_images.position, position),
+  )
   return image?.key ? { key: image.key, mime: image.mime } : null
 }
 
 /** 旧的按位置取原图接口还服务于画布引用，只有未删除的归档作品可以新签发直链。 */
 export function readDirectGenerationOutputs(generationId: string, userId: string) {
-  return completedOutputImages(generationId, userId, and(
-    isNull(table.deleted_at),
-    isNull(schema.generation_images.deleted_at),
-    eq(schema.media_objects.status, 'ready'),
-    eq(schema.media_objects.storage_scope, 'durable'),
-    inArray(schema.media_objects.content_type, ['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
-  )!)
+  return completedOutputImages(
+    generationId,
+    userId,
+    and(
+      isNull(table.deleted_at),
+      isNull(schema.generation_images.deleted_at),
+      eq(schema.media_objects.status, 'ready'),
+      eq(schema.media_objects.storage_scope, 'durable'),
+      inArray(schema.media_objects.content_type, [
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'image/gif',
+      ]),
+    )!,
+  )
 }

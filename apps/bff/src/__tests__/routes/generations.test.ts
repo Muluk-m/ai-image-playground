@@ -706,9 +706,13 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   expect(signed.headers.get('cache-control')).toContain('no-store')
   const { direct } = (await signed.json()).result.images[0]
   expect(direct.bytes).toBe(original.byteLength)
-  expect(await durable.read(new URL(direct.url).pathname.slice(1))).toEqual(new Uint8Array(original))
+  expect(await durable.read(new URL(direct.url).pathname.slice(1))).toEqual(
+    new Uint8Array(original),
+  )
   expect((await request(`${statusPath}?direct=1`, stranger)).status).toBe(404)
-  const sign = spyOn(durable, 'sign').mockImplementationOnce(() => { throw new Error('unavailable') })
+  const sign = spyOn(durable, 'sign').mockImplementationOnce(() => {
+    throw new Error('unavailable')
+  })
   try {
     const unsigned = await request(`${statusPath}?direct=1`, deviceA)
     expect(await unsigned.json()).toEqual(await (await request(statusPath, deviceA)).json())
