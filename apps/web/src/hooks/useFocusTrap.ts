@@ -16,7 +16,8 @@ function focusEdge(root: HTMLElement, last = false) {
       !(el as HTMLButtonElement).disabled &&
       !el.closest('[inert]') &&
       el.getClientRects().length > 0
-    ) return el
+    )
+      return el
   }
 }
 

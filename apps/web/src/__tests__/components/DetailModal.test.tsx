@@ -141,7 +141,11 @@ it('原图还在读时先铺缩略图，尺寸角标按缩略图记的原始宽�
 
 it('迟到的缩略图不能覆盖原图实测尺寸，翻页后也不沿用上一张尺寸', async () => {
   let finishPreview!: (value: { url: string; width: number; height: number }) => void
-  loadImagePreview.mockReturnValueOnce(new Promise((resolve) => { finishPreview = resolve }))
+  loadImagePreview.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishPreview = resolve
+    }),
+  )
   useStore.setState({ tasks: [{ ...task, outputImages: ['image-1', 'image-2'] }] })
   await act(async () => root.render(<DetailModal />))
   await act(async () => releaseOriginal(ORIGINAL))
@@ -150,7 +154,9 @@ it('迟到的缩略图不能覆盖原图实测尺寸，翻页后也不沿用上�
     naturalWidth: { value: 1080 },
     naturalHeight: { value: 1920 },
   })
-  act(() => { image.dispatchEvent(new Event('load')) })
+  act(() => {
+    image.dispatchEvent(new Event('load'))
+  })
   await act(async () => finishPreview({ url: THUMBNAIL, width: 4000, height: 3000 }))
   expect(document.body.textContent).toContain('1080×1920')
   expect(document.body.textContent).toContain('9:16')

@@ -260,12 +260,20 @@ describe('Overlay', () => {
       })
       render(
         <Overlay onClose={() => {}}>
-          <button type="button" hidden>hidden</button>
-          <button type="button" disabled>disabled</button>
-          <div inert><button type="button">inert</button></div>
+          <button type="button" hidden>
+            hidden
+          </button>
+          <button type="button" disabled>
+            disabled
+          </button>
+          <div inert>
+            <button type="button">inert</button>
+          </div>
           <button type="button">first</button>
           <button type="button">last</button>
-          <button type="button" tabIndex={-1}>skip</button>
+          <button type="button" tabIndex={-1}>
+            skip
+          </button>
         </Overlay>,
       )
       expect(document.activeElement?.textContent).toBe('first')
