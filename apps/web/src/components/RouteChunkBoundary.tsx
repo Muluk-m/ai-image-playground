@@ -18,6 +18,8 @@ interface RouteChunkBoundaryProps {
   isChunkError?: (error: unknown) => boolean
   /** 失败画面出现时调用，例如通知启动守卫撤下闪屏。 */
   onChunkError?: () => void
+  /** 弹层里的分片失败时，把错误画面放进弹层而不是原地撑开。 */
+  renderError?: (content: ReactNode) => ReactNode
 }
 
 interface RouteChunkBoundaryState {
@@ -77,7 +79,7 @@ export class RouteChunkBoundary extends Component<
     if (!this.state.error) return this.props.children
     // getDerivedStateFromError 拿不到 props：只有默认判定在那里分流，自定义判定在这里补上。
     if (!this.isChunkError(this.state.error)) throw this.state.error
-    return (
+    const content = (
       <div className="flex min-h-[min(32rem,calc(100dvh-8rem))] items-center justify-center p-6">
         <div className="max-w-md text-center">
           <p role="alert" className="text-sm text-destructive">
@@ -90,6 +92,7 @@ export class RouteChunkBoundary extends Component<
         </div>
       </div>
     )
+    return this.props.renderError ? this.props.renderError(content) : content
   }
 }
 export default RouteChunkBoundary

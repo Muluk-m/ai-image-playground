@@ -12,10 +12,13 @@ import {
   type IconName,
   isClientCapabilityEnabled,
   isInFloatingLayer,
+  LazyPanel,
+  lazyWithReload,
+  preloadWhenIdle,
 } from '../../lib/privateHost'
 import type { PrivateHeaderActionsProps } from '../../lib/privateOverlay'
 import { AccountAvatar } from './AccountAvatar'
-import { AccountPanel, type AccountView, CreditIcon } from './AccountPanel'
+import type { AccountView } from './AccountPanel'
 import {
   formatExpiryCompact,
   formatExpiryDetail,
@@ -34,13 +37,26 @@ import {
   openBilling,
   useBilling,
 } from './billing-store'
+import { CreditIcon } from './CreditIcon'
 import { tBilling, useTranslation } from './i18n'
 import { useMembershipState } from './membership'
 import type { MembershipTier } from './membership-tier'
-import { PricingPanel, RechargePanel } from './PurchasePanels'
 import { clearAccountProfile, loadAccountProfile, useAccountProfile } from './profile-store'
 import TierBadge, { TIER_COLORS } from './TierBadge'
 import { useMinuteClock, useRefreshOnExpiry } from './useMinuteClock'
+
+// 账户、购买和支付面板点开才用，不随工作台首屏下载。
+const loadAccountPanel = () => import('./AccountPanel')
+const loadPurchasePanels = () => import('./PurchasePanels')
+const AccountPanel = lazyWithReload(() =>
+  loadAccountPanel().then((module) => ({ default: module.AccountPanel })),
+)
+const PricingPanel = lazyWithReload(() =>
+  loadPurchasePanels().then((module) => ({ default: module.PricingPanel })),
+)
+const RechargePanel = lazyWithReload(() =>
+  loadPurchasePanels().then((module) => ({ default: module.RechargePanel })),
+)
 
 export function HeaderCreditAction() {
   const enabled = isClientCapabilityEnabled('billing:credits')
@@ -264,6 +280,13 @@ export function HeaderActions({
     }
     void loadAccountProfile()
   }, [username])
+
+  useEffect(() => {
+    if (!username) return
+    return preloadWhenIdle(() =>
+      Promise.all([loadAccountPanel(), enabled ? loadPurchasePanels() : undefined]),
+    )
+  }, [enabled, username])
 
   // 绑定回跳只回到工作台，账户设置页自己读回跳参数。
   useEffect(() => {
@@ -525,20 +548,30 @@ export function HeaderActions({
       </div>
 
       {accountOpen ? (
-        <AccountPanel
-          username={username}
-          initialView={accountView}
-          onClose={() => setAccountOpen(false)}
-          onOpenPricing={openPricing}
-          onOpenRecharge={openRecharge}
-          onAccountDeleted={() => {
-            setAccountOpen(false)
-            window.location.assign('/')
-          }}
-        />
+        <LazyPanel onClose={() => setAccountOpen(false)}>
+          <AccountPanel
+            username={username}
+            initialView={accountView}
+            onClose={() => setAccountOpen(false)}
+            onOpenPricing={openPricing}
+            onOpenRecharge={openRecharge}
+            onAccountDeleted={() => {
+              setAccountOpen(false)
+              window.location.assign('/')
+            }}
+          />
+        </LazyPanel>
       ) : null}
-      {pricingOpen ? <PricingPanel onClose={() => setPricingOpen(false)} /> : null}
-      {rechargeOpen ? <RechargePanel onClose={() => setRechargeOpen(false)} /> : null}
+      {pricingOpen ? (
+        <LazyPanel onClose={() => setPricingOpen(false)}>
+          <PricingPanel onClose={() => setPricingOpen(false)} />
+        </LazyPanel>
+      ) : null}
+      {rechargeOpen ? (
+        <LazyPanel onClose={() => setRechargeOpen(false)}>
+          <RechargePanel onClose={() => setRechargeOpen(false)} />
+        </LazyPanel>
+      ) : null}
       {contactOpen ? <ContactDialog onClose={() => setContactOpen(false)} /> : null}
     </>
   )

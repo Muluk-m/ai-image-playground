@@ -1,5 +1,5 @@
 import type { LedgerEntry, LedgerPage } from '@image-playground/shared'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Badge,
@@ -31,19 +31,12 @@ import {
   readBillingJson,
   useBilling,
 } from './billing-store'
+import { CreditIcon } from './CreditIcon'
 import { type BillingKey, tBilling, useTranslation } from './i18n'
 import { loadAccountProfile, useAccountProfile } from './profile-store'
 import { ReferralPanel } from './ReferralPanel'
 import { useMediaQuery } from './useMediaQuery'
 import { useMinuteClock } from './useMinuteClock'
-
-export function CreditIcon({ className, style }: { className: string; style?: CSSProperties }) {
-  return (
-    <span className={cn('inline-flex shrink-0', className)} style={style} aria-hidden="true">
-      <Icon name="credits" className="h-full w-full" />
-    </span>
-  )
-}
 
 export type AccountView = 'overview' | 'billing' | 'referrals' | 'settings'
 

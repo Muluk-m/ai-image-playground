@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AccountPanel } from '../../../features/billing/AccountPanel'
-import type { BillingSnapshot } from '../../../features/billing/billing-store'
+import { type BillingSnapshot, OPEN_BILLING_EVENT } from '../../../features/billing/billing-store'
 import { HeaderActions, HeaderCreditAction } from '../../../features/billing/HeaderActions'
 import { i18next } from '../../../lib/privateHost'
 import { bootstrapCapabilities } from './capabilities'
@@ -350,4 +350,32 @@ it('年付套餐跨过本月积分到期点且仍带旧正余额时，不回退�
   } finally {
     spyNow.mockRestore()
   }
+})
+
+it('opens the account panel on demand when billing is enabled', async () => {
+  await bootstrapCapabilities({ 'billing:credits': true })
+  mockBilling = {
+    ...mockBilling,
+    account: makeAccount({ subscriptionBalance: 10, subscriptionExpiresAt: null }),
+  }
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () =>
+    root?.render(
+      <HeaderActions
+        username="tester"
+        loggingOut={false}
+        syncPending={false}
+        onOpenSettings={() => {}}
+        onLogout={() => {}}
+      />,
+    ),
+  )
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  await act(async () => window.dispatchEvent(new Event(OPEN_BILLING_EVENT)))
+  // 懒加载落地后的重渲染也要在 act 里完成。
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  })
 })
