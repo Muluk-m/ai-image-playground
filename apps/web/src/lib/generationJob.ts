@@ -23,6 +23,7 @@ import {
 } from './generationAnalytics'
 import type { CallApiResult } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
+import { trackEvent } from './posthog'
 import {
   getPrivateSubmissionGuard,
   notifyPrivateSubmissionAccepted,
@@ -185,11 +186,17 @@ export interface GenerationSink<H, C> extends GenerationReport<H> {
 export function admitGeneration(
   source: ClientProfile['source'],
   charge: GenerationCharge,
+  surface = 'workbench',
 ): boolean {
   // 生成走平台渠道，要经 BFF 的队列，没账号发不出去。
   if (source === 'builtin-edge' && !requireAccount()) return false
   const guard = getPrivateSubmissionGuard(charge)
   if (!guard.blocked) return true
+  if (guard.reasonCode)
+    trackEvent({
+      event: 'submit_blocked',
+      properties: { reason_code: guard.reasonCode, surface, model: charge.model },
+    })
   showAppToast(guard.disabledReason ?? i18next.t('submit.blocked', { ns: 'store' }), 'error')
   guard.blockedAction?.run()
   return false
@@ -257,14 +264,18 @@ export function startGeneration<H, C>(spec: GenerationSpec<C>, sink: GenerationS
   )
   // 门禁按整批的量判，否则积分不够时会先发一半再报错。倍率与提交时的 imageRateMultiplier 一致。
   if (
-    !admitGeneration(spec.profile.source, {
-      model,
-      quantity: quantity * spec.variants.length,
-      // 阶段授权的任务在服务端先收到基础档再计价，门禁按同一口径，不按原始高档参数误拦。
-      unitMultiplier: spec.stageAuthorization
-        ? preparedComposerImageRate(model, spec.params, spec.member)
-        : composerImageRate(model, spec.params),
-    })
+    !admitGeneration(
+      spec.profile.source,
+      {
+        model,
+        quantity: quantity * spec.variants.length,
+        // 阶段授权的任务在服务端先收到基础档再计价，门禁按同一口径，不按原始高档参数误拦。
+        unitMultiplier: spec.stageAuthorization
+          ? preparedComposerImageRate(model, spec.params, spec.member)
+          : composerImageRate(model, spec.params),
+      },
+      spec.surface,
+    )
   ) {
     spec.onAcknowledged?.(Promise.resolve())
     return []
@@ -381,6 +392,7 @@ function runUnit<H>(
           | ((
               taskId?: string,
               metrics?: { uploadMs?: number; cacheHits?: number; promoted?: number },
+              error?: unknown,
             ) => void)
           | undefined
         let uploadMetrics: { uploadMs?: number; cacheHits?: number; promoted?: number } | undefined
@@ -420,6 +432,9 @@ function runUnit<H>(
             },
             onQueueStatus: (phase) => report.progress(handle, phase),
           })
+        } catch (error) {
+          finish?.(undefined, uploadMetrics, error)
+          throw error
         } finally {
           finish?.(undefined, uploadMetrics)
           // 受理回调里已经决议过则这是空操作。提交失败、测试替身或不叫 onQueueSubmitted 的

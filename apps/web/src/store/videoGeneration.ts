@@ -229,11 +229,15 @@ export async function submitPreparedVideo(
 
   const intent = generationIntent('video', option.modelId, 1, 1, input.inputImages.length, false)
   if (
-    !admitGeneration('builtin-edge', {
-      model: option.modelId,
-      quantity: videoRequest.duration_seconds,
-      unitMultiplier: videoRateMultiplier(option.modelId, videoRequest.resolution),
-    })
+    !admitGeneration(
+      'builtin-edge',
+      {
+        model: option.modelId,
+        quantity: videoRequest.duration_seconds,
+        unitMultiplier: videoRateMultiplier(option.modelId, videoRequest.resolution),
+      },
+      'video',
+    )
   ) {
     return null
   }
@@ -298,9 +302,11 @@ export async function submitPreparedVideo(
           inputImageDataUrls,
           clientRequestId,
         })
-      } finally {
-        finish?.(requestId)
+      } catch (error) {
+        finish?.(undefined, undefined, error)
+        throw error
       }
+      finish?.(requestId)
       if (!sameAccount()) return requestId
       updateTaskInStore(taskId, { bffRequestId: requestId })
       notifyPrivateSubmissionAccepted()

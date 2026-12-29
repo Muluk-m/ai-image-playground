@@ -43,7 +43,11 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   now = 30
   first?.('task')
   first?.()
-  second?.()
+  second?.(
+    undefined,
+    undefined,
+    Object.assign(new Error('x'), { submitErrorCode: 'model_unavailable' }),
+  )
   now = 100
   const finish = mediaFetchStarted('task')
   now = 140
@@ -72,6 +76,13 @@ it('links fan-out to one intent and counts only the first loaded result visible 
       surface: 'batch',
       submit_ms: 20,
     },
+  })
+  expect(trackEvent).toHaveBeenCalledWith({
+    event: 'generation_unacknowledged',
+    properties: expect.objectContaining({
+      client_request_id: 'two',
+      reason_code: 'model_unavailable',
+    }),
   })
   visibility.mockReturnValue('visible')
   now = 180
@@ -193,5 +204,23 @@ it('records direct upload duration and cache hits on generation_accepted', () =>
       upload_cache_hits: 1,
       upload_promoted: 1,
     },
+  })
+})
+
+it.each([
+  [Object.assign(new Error('x'), { insufficientCredits: true }), 'insufficient_credits'],
+  [Object.assign(new Error('x'), { quotaExceeded: true }), 'daily_quota_exceeded'],
+  [new TypeError('Failed to fetch'), 'network'],
+  [Object.assign(new Error('x'), { submitErrorCode: '含用户内容的 原文' }), 'unknown'],
+  [undefined, 'unknown'],
+])('reports a stable reason code for an unaccepted request (%#)', (error, reason_code) => {
+  generationRequest(generationIntent('workbench', 'model', 1, 1, 0, false), 'one')?.(
+    undefined,
+    undefined,
+    error,
+  )
+  expect(trackEvent).toHaveBeenLastCalledWith({
+    event: 'generation_unacknowledged',
+    properties: expect.objectContaining({ reason_code }),
   })
 })

@@ -508,25 +508,36 @@ export function submissionGuard(
 ): PrivateSubmissionGuard {
   if (!isClientCapabilityEnabled('billing:credits')) return { blocked: false }
   if (billing.account?.access_state === 'access_denied') {
-    return { blocked: true, disabledReason: tBilling('guard.accountUnavailable') }
+    return {
+      blocked: true,
+      reasonCode: 'account_unavailable',
+      disabledReason: tBilling('guard.accountUnavailable'),
+    }
   }
   if (billing.account?.unmetered?.enabled) return { blocked: false, metering: 'none' }
   if (billing.status === 'error') {
-    return { blocked: true, disabledReason: tBilling('guard.accountUnavailable') }
+    return {
+      blocked: true,
+      reasonCode: 'account_unavailable',
+      disabledReason: tBilling('guard.accountUnavailable'),
+    }
   }
   if (!billing.account) return { blocked: true, disabledReason: tBilling('guard.calculating') }
   const available = availableCredits(billing.account)
   if (available === null) return { blocked: true, disabledReason: tBilling('guard.calculating') }
   const prices = billing.account.model_prices
-  if (!Array.isArray(prices)) return { blocked: true, disabledReason: tBilling('guard.noPrice') }
+  if (!Array.isArray(prices))
+    return { blocked: true, reasonCode: 'no_price', disabledReason: tBilling('guard.noPrice') }
   const price = prices.find((entry) => entry.active && entry.model === model)
-  if (!price) return { blocked: true, disabledReason: tBilling('guard.noPrice') }
+  if (!price)
+    return { blocked: true, reasonCode: 'no_price', disabledReason: tBilling('guard.noPrice') }
   // 与 BFF 的 ceilCredits 同一条规则：去掉浮点尾数再进位，提示金额与实际预扣一致。
   const exact = price.credits_per_image * quantity * unitMultiplier
   const required = Math.ceil(Math.round(exact * 1e6) / 1e6)
   if (available < required) {
     return {
       blocked: true,
+      reasonCode: 'insufficient_credits',
       disabledReason: tBilling('guard.insufficient', {
         required: formatCredits(required),
         available: formatCredits(available),

@@ -53,11 +53,16 @@ describe('posthog integration', () => {
   beforeEach(() => {
     _resetPostHogForTesting()
     vi.clearAllMocks()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204 })),
+    )
     mockPostHog._isIdentified.mockReturnValue(false)
     setHostAndAgent('muvloom.online', 'Mozilla/5.0 Chrome/130.0.0.0')
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: originalUserAgent })
   })
@@ -81,6 +86,36 @@ describe('posthog integration', () => {
     await vi.waitFor(() => {
       expect(mockPostHog.capture).toHaveBeenCalledExactlyOnceWith('website_cta_clicked', properties)
     })
+  })
+
+  it.each([
+    ['blocked', () => Promise.reject(new TypeError('Failed to fetch')), 2, '/i/v0/e/'],
+    [
+      'answering with an error',
+      async () => new Response(null, { status: 404 }),
+      1,
+      '/api/telemetry/i/v0/e/',
+    ],
+  ])('sends events to the right place when the relay is %s', async (_, probe, attempts, path) => {
+    const fetchMock = vi.fn(probe)
+    vi.stubGlobal('fetch', fetchMock)
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com' })
+    await vi.waitFor(() => expect(mockPostHog.init).toHaveBeenCalledTimes(1))
+    expect(fetchMock).toHaveBeenCalledTimes(attempts)
+    const rewrite = mockPostHog.init.mock.calls[0]![1].rewriteRequestPath
+    expect(rewrite(new URL('https://us.i.posthog.com/i/v0/e/')).pathname).toBe(path)
+  })
+
+  it('keeps the relay after one dropped probe', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    initPostHog({ apiKey: 'phc_test', apiHost: 'https://us.i.posthog.com' })
+    await vi.waitFor(() => expect(mockPostHog.init).toHaveBeenCalledTimes(1))
+    const rewrite = mockPostHog.init.mock.calls[0]![1].rewriteRequestPath
+    expect(rewrite(new URL('https://us.i.posthog.com/e/')).pathname).toBe('/api/telemetry/e/')
   })
 
   it('drops product events when PostHog is not configured', async () => {

@@ -96,13 +96,19 @@ it('counts unlinked outputs and distinguishes the last claim from total retry ti
     status: 'completed',
     provider: 'openai-compat',
     media: undefined,
-    resultPayload: { data: [{ object: 'one' }, { object: 'two' }] },
+    resultPayload: {
+      data: [{ object: 'one' }, { object: 'two' }],
+      size: '1536x1024',
+      quality: 'high',
+    },
     upstreamInvocationCount: 3,
     startedAt: 9_500,
   })
   await analytics.shutdownAnalytics()
   expect(batches.flat()[0]?.properties).toMatchObject({
     output_count: 2,
+    actual_size: '1536x1024',
+    actual_quality: 'high',
     duration_ms: 9000,
     before_last_claim_ms: 8500,
     last_attempt_ms: 500,
@@ -126,6 +132,34 @@ it('reports failures with the error type and skips chat tasks and anonymous user
     event: 'generation_failed',
     properties: { error_type: 'upstream_error', upstream_status: 502 },
   })
+})
+
+it('records unset image settings as auto and leaves video tasks without them', async () => {
+  const batches = enable()
+  const submit = (taskId: string, extra: object) =>
+    generation.captureGenerationSubmitted({
+      taskId,
+      submittedAt: 1_000,
+      reservedCredits: 5,
+      input: {
+        userId: 'user-1',
+        provider: 'openai-compat',
+        model: 'gpt-image-2',
+        request: { prompt: 'x' },
+        ...extra,
+      },
+    } as unknown as Parameters<typeof generation.captureGenerationSubmitted>[0])
+  submit('image', {})
+  submit('chosen', { request: { prompt: 'x', size: '1024x1024', quality: 'high' } })
+  submit('video', { video: {} })
+  await analytics.shutdownAnalytics()
+  expect(
+    batches.flat().map(({ properties: p }) => [p.task_id, p.media_type, p.size, p.quality]),
+  ).toEqual([
+    ['image', 'image', 'auto', 'auto'],
+    ['chosen', 'image', '1024x1024', 'high'],
+    ['video', 'video', null, null],
+  ])
 })
 
 it('emits nothing while analytics is off', async () => {

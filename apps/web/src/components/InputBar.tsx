@@ -716,6 +716,49 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
       },
     })
   }, [apiReady, promptBlank, referenceCount, restoring, sendReady, guardBlocked, creationMode])
+  // 写好了提示词却发不出去的原因。只报稳定代码；余额加载中、图片上传中这类等一等就好的不算。
+  const submitBlockedCode =
+    toCanvas || promptBlank || restoring
+      ? null
+      : !hasSubmitApiConfig
+        ? 'no_model'
+        : submissionGuard.blocked
+          ? (submissionGuard.reasonCode ?? null)
+          : promptTooLong
+            ? 'prompt_too_long'
+            : videoNotice || (!isVideoMode && gifNotice)
+              ? 'invalid_params'
+              : batchNoEditNotice
+                ? 'edit_unsupported'
+                : generateOverflow || batchBlockingNotice
+                  ? 'batch_limit'
+                  : batchNeedsLoopImages
+                    ? 'missing_references'
+                    : referenceNotice || sharedReferenceNotice
+                      ? 'invalid_reference'
+                      : skillNeedsCanvas
+                        ? 'skill_needs_canvas'
+                        : null
+  const blockedSurface = isVideoMode ? 'video' : isBatchMode ? 'batch' : 'workbench'
+  const blockedModel = isVideoMode ? videoOption?.modelId : activeView.model
+  const reportedBlockRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (sendReady) reportedBlockRef.current = null
+    if (!submitBlockedCode || reportedBlockRef.current === submitBlockedCode) return
+    // 停留一秒才算被拦住，切模型时一闪而过的不报；恢复可发送之前同一原因只报一次。
+    const timer = setTimeout(() => {
+      reportedBlockRef.current = submitBlockedCode
+      trackEvent({
+        event: 'submit_blocked',
+        properties: {
+          reason_code: submitBlockedCode,
+          surface: blockedSurface,
+          model: blockedModel ?? null,
+        },
+      })
+    }, 1_000)
+    return () => clearTimeout(timer)
+  }, [submitBlockedCode, sendReady, blockedSurface, blockedModel])
   const submitLabel =
     lookSubmitting && lookCancellable
       ? t('common:action.cancel')
