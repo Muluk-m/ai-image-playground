@@ -148,20 +148,33 @@ let startupUser: { user: Promise<AuthUserView>; at: number; mark: string | null 
 /** 启动时与能力清单并行认人，少等一个往返；结果由 AuthGate 的第一次读取取走。 */
 export function preloadCurrentUser(): void {
   const request = () => getCurrentUser(AbortSignal.timeout(15_000))
-  // HTML 里可能已经问过：沿用它的发出时刻和用户标记，网络失败才重新问。
+  // HTML 里可能已经问过。过期或期间换过账号的结果不能用，免得旧身份写进会话。
   const early = takeEarlyUser(bffBaseUrl())
-  const user = early
-    ? early.response.then(
+  const reuseEarly =
+    early !== undefined &&
+    Date.now() - early.at <= STARTUP_USER_MAX_AGE_MS &&
+    early.mark === rememberedUserMark()
+      ? early
+      : undefined
+  const user = reuseEarly
+    ? reuseEarly.response.then(
         async (res) => acceptCurrentUser(await readJson<CurrentUserResponse>(res)),
-        request,
+        () => {
+          // 回退请求是新发出的，刷新时刻和标记，免得 takeStartupUser 按旧值丢掉它。
+          if (startupUser?.user === user) {
+            startupUser.at = Date.now()
+            startupUser.mark = rememberedUserMark()
+          }
+          return request()
+        },
       )
     : request()
   // 没人取走（这个部署没开登录）也不能变成未处理的异常。
   user.catch(() => {})
   startupUser = {
     user,
-    at: early?.at ?? Date.now(),
-    mark: early ? early.mark : rememberedUserMark(),
+    at: reuseEarly?.at ?? Date.now(),
+    mark: reuseEarly ? reuseEarly.mark : rememberedUserMark(),
   }
 }
 
