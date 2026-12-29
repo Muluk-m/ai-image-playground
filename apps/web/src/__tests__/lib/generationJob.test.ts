@@ -295,6 +295,10 @@ describe('产品事件', () => {
         'generation_unacknowledged',
       ]),
     )
+    expect(track).toHaveBeenLastCalledWith({
+      event: 'generation_unacknowledged',
+      properties: expect.objectContaining({ reason_code: 'network' }),
+    })
   })
 })
 

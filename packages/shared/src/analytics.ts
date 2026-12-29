@@ -41,7 +41,14 @@ export const ANALYTICS_EVENTS = {
       quality: 'string',
       credits_reserved: 'number',
     },
-    generation_completed: { ...terminal, output_count: 'number', credits_charged: 'number' },
+    generation_completed: {
+      ...terminal,
+      output_count: 'number',
+      credits_charged: 'number',
+      // 上游回执里的实际值；请求写 auto 时只有这里看得出真正用了哪一档。
+      actual_size: 'string',
+      actual_quality: 'string',
+    },
     generation_failed: {
       ...terminal,
       error_type: 'string',
@@ -111,6 +118,7 @@ export const ANALYTICS_EVENTS = {
       input_image_count: 'number',
       has_mask: 'boolean',
     },
+    submit_blocked: { reason_code: 'string', surface: 'string', model: 'string' },
     generation_requested: request,
     generation_accepted: {
       ...request,
@@ -122,6 +130,7 @@ export const ANALYTICS_EVENTS = {
     },
     generation_unacknowledged: {
       ...request,
+      reason_code: 'string',
       submit_ms: 'number',
       upload_ms: 'number',
       upload_cache_hits: 'number',

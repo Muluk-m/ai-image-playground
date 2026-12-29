@@ -18,6 +18,8 @@ export interface PrivateSubmissionBlockedAction {
 export interface PrivateSubmissionGuard {
   blocked: boolean
   disabledReason?: string
+  /** 拦截原因的稳定代码，只用于统计；余额还在加载这类暂时状态不给。 */
+  reasonCode?: 'account_unavailable' | 'insufficient_credits' | 'no_price'
   blockedAction?: PrivateSubmissionBlockedAction
   /** Account metering mode; omitted by public/legacy overlays and treated as credits. */
   metering?: 'credits' | 'none'

@@ -1,5 +1,6 @@
 import { accountScope } from './authScope'
 import { productAnalyticsEnabled, trackEvent } from './posthog'
+import { isTaskCancelled } from './taskError'
 
 type Surface = 'workbench' | 'batch' | 'retry' | 'canvas' | 'node_canvas' | 'video'
 export interface GenerationIntent {
@@ -62,6 +63,22 @@ export interface GenerationRequestMetrics {
   readonly promoted?: number
 }
 
+/** 没受理的原因只报稳定代码，不报错误正文：正文可能带用户内容。 */
+function rejectionCode(error: unknown): string {
+  if (!error || typeof error !== 'object') return 'unknown'
+  if (isTaskCancelled(error)) return 'cancelled'
+  if (Reflect.get(error, 'insufficientCredits') === true) return 'insufficient_credits'
+  if (Reflect.get(error, 'quotaExceeded') === true) return 'daily_quota_exceeded'
+  const code = Reflect.get(error, 'submitErrorCode')
+  if (typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code)) return code
+  if (
+    error instanceof TypeError &&
+    /failed to fetch|networkerror|load failed|network request failed/i.test(error.message)
+  )
+    return 'network'
+  return 'unknown'
+}
+
 export function generationRequest(intent: GenerationIntent | undefined, clientRequestId: string) {
   if (!intent?.current()) return
   const started = performance.now()
@@ -72,7 +89,7 @@ export function generationRequest(intent: GenerationIntent | undefined, clientRe
   }
   trackEvent({ event: 'generation_requested', properties })
   let settled = false
-  return (taskId?: string, metrics?: GenerationRequestMetrics) => {
+  return (taskId?: string, metrics?: GenerationRequestMetrics, error?: unknown) => {
     if (settled || !intent.current()) return
     settled = true
     const submit_ms = Math.round(performance.now() - started)
@@ -87,7 +104,7 @@ export function generationRequest(intent: GenerationIntent | undefined, clientRe
     if (!taskId) {
       trackEvent({
         event: 'generation_unacknowledged',
-        properties: { ...properties, submit_ms, ...uploadProps },
+        properties: { ...properties, reason_code: rejectionCode(error), submit_ms, ...uploadProps },
       })
       return
     }

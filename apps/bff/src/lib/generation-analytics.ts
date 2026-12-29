@@ -43,8 +43,8 @@ export function captureGenerationSubmitted(context: TaskSubmissionContext): void
       input_image_count: request.input_images?.length ?? 0,
       has_mask: Boolean(request.mask),
       output_count: request.n ?? 1,
-      size: request.size ?? request.image_size ?? null,
-      quality: request.quality ?? null,
+      size: request.size ?? request.image_size ?? 'auto',
+      quality: request.quality ?? 'auto',
       credits_reserved: context.reservedCredits,
     },
   })
@@ -65,10 +65,17 @@ function durations(event: TaskFinishedEvent): Record<string, number | undefined>
   }
 }
 
-function outputCount(event: TaskFinishedEvent): number {
+function outputProperties(event: TaskFinishedEvent) {
+  const meta =
+    event.provider && event.resultPayload
+      ? extractMeta(event.provider, event.resultPayload)
+      : undefined
   const linked = event.media?.filter((link) => link.role === 'output').length ?? 0
-  if (linked || !event.provider || !event.resultPayload) return linked
-  return extractMeta(event.provider, event.resultPayload).images.length
+  return {
+    output_count: linked || (meta?.images.length ?? 0),
+    actual_size: meta?.actual_params?.size ?? null,
+    actual_quality: meta?.actual_params?.quality ?? null,
+  }
 }
 
 /**
@@ -140,7 +147,7 @@ export function captureGenerationFinished(event: TaskFinishedEvent): void {
               distinctId: userId,
               timestamp: event.completedAt,
               dedupeKey: event.taskId,
-              properties: { ...base, output_count: outputCount(event), credits_charged: credits },
+              properties: { ...base, ...outputProperties(event), credits_charged: credits },
             }
           : {
               event: 'generation_failed',

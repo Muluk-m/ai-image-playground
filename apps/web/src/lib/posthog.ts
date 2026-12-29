@@ -167,6 +167,33 @@ function applyException(instance: PostHog, item: PendingException): void {
   }
 }
 
+const RELAY_PROBE_TIMEOUT_MS = 3_000
+
+/**
+ * 有的浏览器会按路径拦掉转发地址，整台设备的事件就都丢了；探测到就改回直连。
+ * SDK 在拼地址时就定下走哪边，重试也不会换，所以要在初始化前问清楚。
+ * 只有请求根本发不出去才算被拦：有任何响应、或只是慢，都照常走转发。偶发断网再试一次排除。
+ */
+async function relayBlocked(): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), RELAY_PROBE_TIMEOUT_MS)
+    try {
+      await fetch(`${bffBaseUrl()}/api/telemetry/i/v0/e/`, {
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      return false
+    } catch {
+      if (controller.signal.aborted || !navigator.onLine) return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return true
+}
+
 /**
  * 在 `/api/capabilities` 返回后按需懒加载 PostHog SDK。
  * 未配置、本机开发或自动化冒烟环境直接关闭并丢弃启动期缓冲，零额外网络与包体积开销。
@@ -182,8 +209,8 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
     return
   }
   initStarted = true
-  void import('posthog-js')
-    .then(({ default: posthog }) => {
+  void Promise.all([import('posthog-js'), relayBlocked()])
+    .then(([{ default: posthog }, direct]) => {
       if (disabled) return
       const disableRecording = hasSensitiveQuery(window.location.search)
       const release = currentRelease()
@@ -198,7 +225,11 @@ export function initPostHog(config: Readonly<ClientPostHogConfig> | null | undef
         api_host: config.apiHost,
         rewriteRequestPath: (url) => {
           // Only event batches use the first-party relay. Scripts, flags and replay stay on their original hosts.
-          if (url.origin !== config.apiHost || !['/i/v0/e/', '/e/'].includes(url.pathname))
+          if (
+            direct ||
+            url.origin !== config.apiHost ||
+            !['/i/v0/e/', '/e/'].includes(url.pathname)
+          )
             return url
           return new URL(
             bffBaseUrl() + '/api/telemetry' + url.pathname + url.search,

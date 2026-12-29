@@ -83,6 +83,8 @@ async function relayEvents(request: Request, peer: string | null) {
 }
 
 export const telemetryRoutes = new Elysia()
+  // 前端用它判断转发地址有没有被浏览器插件拦掉，路径必须和真正上报的一致。
+  .get('/api/telemetry/i/v0/e/', () => new Response(null, { status: 204 }))
   .post(
     '/api/telemetry/i/v0/e/',
     ({ request, server }) => relayEvents(request, server?.requestIP(request)?.address ?? null),

@@ -64,6 +64,11 @@ it('relays only event bytes without browser credentials or upstream cookies', as
     config.corsOrigins = 'https://app.example'
     expect((await send('https://other.example')).status).toBe(403)
     expect((await send(undefined, new Uint8Array(2 * 1024 * 1024 + 1))).status).toBe(413)
+    const probe = await telemetryRoutes.handle(
+      new Request('https://app.example/api/telemetry/i/v0/e/'),
+    )
+    expect(probe.status).toBe(204)
+    expect(calls).toHaveLength(0)
     const response = await send()
     expect(response.status).toBe(200)
     expect(response.headers.has('set-cookie')).toBe(false)
