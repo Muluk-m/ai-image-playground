@@ -146,7 +146,10 @@ function coachDismissed(): string | null | undefined {
   return host.querySelector('[data-testid="workspace"]')?.getAttribute('data-coach-dismissed')
 }
 
-it.each([true, false])('opens the workspace while credits are pending (signed in: %s)', async (signedIn) => {
+it.each([
+  true,
+  false,
+])('opens the workspace while credits are pending (signed in: %s)', async (signedIn) => {
   if (signedIn) markSessionHint()
   const request = vi.mocked(fetch)
   const original = request.getMockImplementation()!
@@ -157,14 +160,20 @@ it.each([true, false])('opens the workspace while credits are pending (signed in
   request.mockImplementation(async (...args) => {
     const url = String(args[0])
     if (url.endsWith('/api/capabilities')) {
-      return Response.json({ ...allCapabilitiesOff(), 'accounts:login': true, 'billing:credits': true })
+      return Response.json({
+        ...allCapabilitiesOff(),
+        'accounts:login': true,
+        'billing:credits': true,
+      })
     }
     if (url.endsWith('/api/billing/account')) return pending
     return original(...args)
   })
   try {
     await boot()
-    expect(request.mock.calls.filter(([url]) => String(url).endsWith('/api/billing/account'))).toHaveLength(signedIn ? 1 : 0)
+    expect(
+      request.mock.calls.filter(([url]) => String(url).endsWith('/api/billing/account')),
+    ).toHaveLength(signedIn ? 1 : 0)
   } finally {
     finish(Response.json({}, { status: 503 }))
   }

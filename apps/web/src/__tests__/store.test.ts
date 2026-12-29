@@ -3943,7 +3943,10 @@ describe('batch dual-zone mode draft and submitTask guards', () => {
     })
     let finish!: (tasks: TaskRecord[]) => void
     const history = vi.spyOn(database, 'getAllTasks').mockImplementationOnce(
-      () => new Promise((resolve) => { finish = resolve }),
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
     )
     const startup = initStore()
     const added = { id: 'new-image', dataUrl: 'data:image/png;base64,new' }
