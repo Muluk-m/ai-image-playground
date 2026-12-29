@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setClientStorageScope } from '../../lib/authScope'
 import { CURRENT_THUMBNAIL_VERSION, putImage, putImageThumbnail } from '../../lib/db'
-import { subscribeImageThumbnail } from '../../lib/imageCache'
+import { scheduleThumbnailBackfill, subscribeImageThumbnail } from '../../lib/imageCache'
 import { isMediaRef, loadImageOriginal, loadImagePreview } from '../../lib/imageSource'
 
 const THUMB = 'data:image/webp;base64,dGh1bWI='
@@ -11,12 +11,13 @@ const ORIGINAL = 'data:image/png;base64,b3JpZw=='
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory())
-  // 缩略图补图是 store 的后台活儿，这里只测读；空实现让它排上队但永不执行。
+  // 由测试推进空闲回调，控制排队和落盘的先后顺序。
   vi.stubGlobal('requestIdleCallback', vi.fn())
   setClientStorageScope(crypto.randomUUID())
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   setClientStorageScope(null)
 })
@@ -40,9 +41,20 @@ it('本机 id 读本机缩略图与原图，一次网络都不发', async () => 
   expect(fetchSpy).not.toHaveBeenCalled()
 })
 
+function observeOriginalReads() {
+  const ids: unknown[] = []
+  const get = IDBObjectStore.prototype.get
+  vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+    if (this.name === 'images') ids.push(key)
+    return get.call(this, key)
+  })
+  return ids
+}
+
 it('首次预览缺图时，订阅卡片能收到排队期间写入的缩略图', async () => {
   const id = `local-${crypto.randomUUID()}`
   await putImage({ id, dataUrl: ORIGINAL, createdAt: 1, width: 512, height: 512 })
+  const reads = observeOriginalReads()
   const update = vi.fn()
   const unsubscribe = subscribeImageThumbnail(id, update)
   try {
@@ -59,9 +71,38 @@ it('首次预览缺图时，订阅卡片能收到排队期间写入的缩略图'
     await vi.waitFor(() =>
       expect(update).toHaveBeenCalledWith({ dataUrl: THUMB, width: 512, height: 512 }),
     )
+    expect(reads).toEqual([])
   } finally {
     unsubscribe()
   }
+})
+
+it('可见大图优先，只读一次原图，下一轮才读后台小图', async () => {
+  const large = crypto.randomUUID()
+  const small = crypto.randomUUID()
+  for (const [id, size] of [[large, 4096], [small, 512]] as const) {
+    const legacy = {
+      id,
+      width: size,
+      height: size,
+      dataUrl: ORIGINAL,
+      thumbnailDataUrl: THUMB,
+      thumbnailVersion: CURRENT_THUMBNAIL_VERSION,
+    }
+    await putImage(legacy)
+  }
+  const reads = observeOriginalReads()
+  scheduleThumbnailBackfill([small, large])
+  expect(await loadImagePreview(large)).toBeNull()
+  const ticks = vi.mocked(window.requestIdleCallback).mock.calls
+  const deadline = { didTimeout: false, timeRemaining: () => 50 }
+  ticks[0]![0](deadline)
+  await vi.waitFor(() => expect(ticks).toHaveLength(2))
+  expect(reads).toEqual([large])
+  expect(await loadImagePreview(large)).toMatchObject({ url: THUMB, width: 4096 })
+  ticks[1]![0](deadline)
+  await vi.waitFor(async () => expect(await loadImagePreview(small)).toMatchObject({ url: THUMB }))
+  expect(reads).toEqual([large, small])
 })
 
 it('aip-media 引用按变体取云媒体：预览走 preview，要像素走 original', async () => {
