@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { peekImagePreview } from '../lib/imageCache'
 import { type ImagePreview, isMediaRef, loadImagePreview } from '../lib/imageSource'
 import { subscribeImageThumbnail } from '../store'
 
@@ -16,7 +17,7 @@ export function useImagePreviewState(ref: string | undefined): {
   loading: boolean
 } {
   const [image, setImage] = useState<{ ref: string; preview: ImagePreview }>()
-  const preview = image && image.ref === ref ? image.preview : null
+  const preview = image && image.ref === ref ? image.preview : ref ? peekImagePreview(ref) : null
   const [settledRef, setSettledRef] = useState<string>()
 
   useEffect(() => {

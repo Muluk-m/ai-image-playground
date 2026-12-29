@@ -210,6 +210,32 @@ describe('队列轮询与取图的超时、兜底', () => {
     setClientStorageScope(null)
   })
 
+  it('第二张先下载好时立即预览一次，全部交付仍按原序', async () => {
+    const { callQueueChannelApi } = await load()
+    let release!: (response: Response) => void
+    const slow = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    directRoutes(
+      () => slow,
+      [
+        directImage,
+        { ...directImage, index: 1, direct: { url: 'http://unsafe.example/', bytes: 3 } },
+      ],
+    )
+    const onFirstImage = vi.fn()
+    const done = callQueueChannelApi(opts({ onFirstImage }), profile, channel)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(onFirstImage).toHaveBeenCalledWith({ bytes: Uint8Array.of(1, 2, 3), mime: 'image/png' })
+    release(new Response('xyz', { headers: { 'content-type': 'image/png' } }))
+    await vi.runAllTimersAsync()
+    expect((await done).images).toEqual([
+      'data:image/png;base64,eHl6',
+      'data:image/png;base64,AQID',
+    ])
+    expect(onFirstImage).toHaveBeenCalledTimes(1)
+  })
+
   it('多图中只有部分可直下时保留原始顺序', async () => {
     const { callQueueChannelApi } = await load()
     const { paths } = directRoutes(

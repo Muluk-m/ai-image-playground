@@ -8,6 +8,7 @@ import {
   getAllImages,
   getCachedMedia,
   getImageRow,
+  getStoredImageThumbnail,
   putImage,
   STORE_MEDIA,
   storeImage,
@@ -16,6 +17,8 @@ import {
   clearImageCaches,
   ensureImageCached,
   getCachedImage,
+  peekImagePreview,
+  prepareGeneratedPreview,
   storeGeneratedImages,
 } from '../../lib/imageCache'
 import { loadLocalOriginal } from '../../lib/imageSource'
@@ -54,6 +57,46 @@ it('persists only the downloaded range and reads both legacy and binary original
     )
     expect(await ensureImageCached(id)).toBe('data:image/png;base64,AQID')
   } finally {
+    clearImageCaches()
+    setClientStorageScope(null)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shares the first decoded thumbnail with storage without committing a partial batch', async () => {
+  setClientStorageScope('first-decoded-thumbnail')
+  vi.stubGlobal('crypto', webcrypto)
+  const src = 'data:image/webp;base64,dGh1bWI='
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:preview', revokeObjectURL: revoke })
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 1024
+      naturalHeight = 768
+      onload?: () => void
+      set src(_url: string) {
+        this.onload?.()
+      }
+    },
+  )
+  const context = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(src)
+  try {
+    const image = { bytes: Uint8Array.of(1, 2), mime: 'image/png' }
+    expect((await prepareGeneratedPreview(image)).thumbnailDataUrl).toBe(src)
+    expect(await getAllImages()).toEqual([])
+    const { outputIds } = await storeGeneratedImages([image])
+    const id = outputIds[0]!
+    expect(await getStoredImageThumbnail(id)).toMatchObject({ thumbnailDataUrl: src })
+    expect(peekImagePreview(id)).toEqual({ url: src, width: 1024, height: 768 })
+    expect(encode).toHaveBeenCalledTimes(1)
+    expect(revoke).toHaveBeenCalledWith('blob:preview')
+  } finally {
+    context.mockRestore()
+    encode.mockRestore()
     clearImageCaches()
     setClientStorageScope(null)
     vi.unstubAllGlobals()

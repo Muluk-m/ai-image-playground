@@ -37,6 +37,7 @@ import {
 } from '../store'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
 import { VideoPlayer } from './assistant-ui/elements/video-player'
+import { GenerationPreview } from './GenerationPreview'
 import { GenerationTerminalFace, generationTerminalPhase } from './generationTerminal'
 import { ModelLogo } from './ModelIdentity'
 import Overlay from './patterns/Overlay'
@@ -501,7 +502,9 @@ export default function DetailModal() {
                   {formatDuration()}
                 </div>
                 {showsGenerationTimer(activity) && (
-                  <Icon name="loading" size="lg" className="animate-spin text-primary" />
+                  <GenerationPreview task={task} surface="detail">
+                    <Icon name="loading" size="lg" className="animate-spin text-primary" />
+                  </GenerationPreview>
                 )}
               </>
             )}

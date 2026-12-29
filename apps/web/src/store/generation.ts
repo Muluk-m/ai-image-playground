@@ -8,6 +8,7 @@ import {
   normalizeSettings,
   validateClientProfile,
 } from '../lib/apiProfiles'
+import { accountScope } from '../lib/authScope'
 import {
   BATCH_GENERATE_CONCURRENCY,
   BATCH_GENERATE_MAX,
@@ -73,6 +74,7 @@ import { storedImageDeliveryStatus } from '../lib/taskError'
 import { isVideoTask } from '../lib/taskVideo'
 import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
 import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
+import { clearGenerationPreview, startGenerationPreview } from './generationPreview'
 import { clearPendingPersistedMaskDraft, getPendingPersistedMaskDraft } from './persistence'
 import { confirmDialogAsync, imageIdsInUse, updateTaskInStore, useStore } from './state'
 import {
@@ -683,6 +685,13 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
       transitionStoredTask(job.taskId, reportEvent(queuePhase))
     },
 
+    firstImage(job, image) {
+      const task = useStore.getState().tasks.find((t) => t.id === job.taskId)
+      if (task?.status === 'running' && !task.transparentOutput) {
+        startGenerationPreview(job.taskId, image)
+      }
+    },
+
     async delivered(job, result) {
       try {
         // 输入图已持久化到 IndexedDB，内存里这份可以放了（后续按需从 DB 加载）。
@@ -693,6 +702,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
         const { outputIds, transparentOriginalImageIds } = await storeGeneratedImages(
           result.downloadedImages ?? result.images,
           task,
+          accountScope(),
         )
         const actualParamsList = result.actualParamsList
         const actualParams = { ...result.actualParams, n: outputIds.length }
@@ -940,6 +950,7 @@ export async function retryImageDelivery(task: TaskRecord): Promise<void> {
 }
 
 function releaseGenerationTask(taskId: string): void {
+  clearGenerationPreview(taskId)
   activeGenerationTaskIds.delete(taskId)
   pendingCatalogResumeIds.delete(taskId)
 }

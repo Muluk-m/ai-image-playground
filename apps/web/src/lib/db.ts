@@ -567,15 +567,24 @@ export async function storeImage(
   return persistImage({ dataUrl }, source)
 }
 
-export function storeDownloadedImage(image: DownloadedImage): Promise<string> {
-  if (!globalThis.crypto?.subtle)
-    return storeImage(bytesToDataUrl(image.bytes, image.mime), 'generated')
-  return persistImage(image, 'generated')
+export function createDownloadedThumbnail(image: DownloadedImage) {
+  return safeCreateImageThumbnail(image)
+}
+
+export function storeDownloadedImage(
+  image: DownloadedImage,
+  thumbnail?: ReturnType<typeof createDownloadedThumbnail>,
+): Promise<string> {
+  const payload = globalThis.crypto?.subtle
+    ? image
+    : { dataUrl: bytesToDataUrl(image.bytes, image.mime) }
+  return persistImage(payload, 'generated', thumbnail)
 }
 
 async function persistImage(
   payload: { dataUrl: string } | DownloadedImage,
   source: NonNullable<StoredImage['source']>,
+  prepared?: ReturnType<typeof createDownloadedThumbnail>,
 ): Promise<string> {
   const current = accountScope()
   const ensureCurrent = () => {
@@ -592,7 +601,7 @@ async function persistImage(
   }
   ensureCurrent()
   const row: ImageRow = existing ?? { id, ...payload, createdAt: Date.now(), source }
-  const thumbnail = await safeCreateImageThumbnail(imageSourceOf(row))
+  const thumbnail = await (prepared ?? safeCreateImageThumbnail(imageSourceOf(row)))
   ensureCurrent()
   const { width, height, thumbnailDataUrl } = thumbnail
   if (!existing || (width && height && (existing.width !== width || existing.height !== height))) {
@@ -647,12 +656,14 @@ export async function createImageThumbnail(
 }
 
 async function safeCreateImageThumbnail(
-  source: string | Blob,
+  source: string | Blob | DownloadedImage,
 ): Promise<Partial<Omit<StoredImageThumbnail, 'id'>>> {
   let url: string | undefined
   try {
     if (typeof source === 'string') return await createImageThumbnail(source)
-    url = URL.createObjectURL(source)
+    url = URL.createObjectURL(
+      source instanceof Blob ? source : new Blob([source.bytes], { type: source.mime }),
+    )
     return await createImageThumbnail(url)
   } catch {
     return {}
