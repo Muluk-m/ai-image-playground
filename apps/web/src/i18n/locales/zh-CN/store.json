@@ -27,6 +27,7 @@
     "batchLimit": "单次最多 {{max}} 张"
   },
   "mask": {
+    "restoreFailed": "遮罩读取失败，请重新选择遮罩区域后再生成。",
     "fullTitle": "确认编辑整张图片？",
     "fullMessage": "当前遮罩覆盖了整张图片，提交后可能会重绘全部内容。是否继续？",
     "fullConfirm": "继续提交",

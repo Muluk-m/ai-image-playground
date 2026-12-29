@@ -105,7 +105,9 @@ async function persistTaskMigration(tasks: readonly TaskRecord[]): Promise<void>
 export async function initStore() {
   // 平台记录的权威在平台，本机只留一份可整体替换的缓存，作品页第一帧靠它有东西可看。
   void loadPlatformGenerations()
-  await Promise.all([restoreDraftImages(), restoreTaskHistory()])
+  const [failedReads] = await Promise.all([restoreDraftImages(), restoreTaskHistory()])
+  // 读盘故障时无法确认图片归属，留到下次启动再清理。
+  if (failedReads) return
 
   // 只枚举 key，保留读盘期间新增的任务、参考图和遮罩。
   const imageIds = await getAllImageIds()
@@ -166,14 +168,20 @@ async function restoreDraftImages() {
   if (!ids.size && !pending) return
   const started = performance.now()
   const stored = new Map<string, string>()
+  const failed = new Set<string>()
   const maskId = pending?.maskImageId
   if (maskId) ids.add(maskId)
   // 批量草稿最多有 50 张遍历图，限制同时读入和转码的原图数。
   const remaining = ids.values()
   const readNext = async () => {
     for (const id of remaining) {
-      const image = await getImage(id)
-      if (image?.dataUrl) stored.set(id, image.dataUrl)
+      try {
+        const image = await getImage(id)
+        if (image?.dataUrl) stored.set(id, image.dataUrl)
+      } catch {
+        // 临时读盘失败不等于本地记录已删除，不能静默丢掉参考图。
+        failed.add(id)
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, ids.size) }, readNext))
@@ -190,11 +198,14 @@ async function restoreDraftImages() {
       const dataUrl = stored.get(img.id)
       if (dataUrl) {
         cacheImage(img.id, dataUrl)
-        result.push({ ...img, dataUrl })
+        result.push({ id: img.id, dataUrl })
+      } else if (failed.has(img.id)) {
+        result.push({ ...img, restoreFailed: true })
       }
     }
     return result
   }
+  try {
   const current = useStore.getState()
   const images = hydrate(current.inputImages)
   if (images !== current.inputImages) current.replaceInputImages(images)
@@ -224,12 +235,17 @@ async function restoreDraftImages() {
     maskDataUrl &&
     getPendingPersistedMaskDraft() === pending &&
     !state.maskDraft &&
-    state.inputImages.some((img) => img.id === pending.targetImageId)
+    state.inputImages.some((img) => img.id === pending.targetImageId && img.dataUrl)
   ) {
     cacheImage(maskId, maskDataUrl)
     state.setMaskDraft({ ...pending, maskDataUrl })
+  } else if (pending && getPendingPersistedMaskDraft() === pending && maskId &&
+    (failed.has(maskId) || failed.has(pending.targetImageId))) {
+    state.showToast(i18next.t('mask.restoreFailed', { ns: 'store' }), 'error')
   }
-  clearPendingPersistedMaskDraft(pending)
+  } finally {
+    clearPendingPersistedMaskDraft(pending)
+  }
   const now = performance.now()
   trackEvent({
     event: 'composer_draft_restored',
@@ -237,10 +253,12 @@ async function restoreDraftImages() {
       duration_ms: Math.round(now),
       restore_ms: Math.round(now - started),
       input_image_count: inputImages.length + batchSharedImages.length,
-      missing_count: ids.size - stored.size,
+      missing_count: ids.size - stored.size - failed.size,
+      read_error_count: failed.size,
       has_mask: Boolean(pending),
     },
   })
+  return failed.size
 }
 
 export async function submitPrepared(

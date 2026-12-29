@@ -92,6 +92,7 @@ export const ANALYTICS_EVENTS = {
       restore_ms: 'number',
       input_image_count: 'number',
       missing_count: 'number',
+      read_error_count: 'number',
       has_mask: 'boolean',
     },
     composer_send_ready: {
