@@ -302,9 +302,11 @@ export async function submitPreparedVideo(
           inputImageDataUrls,
           clientRequestId,
         })
-      } finally {
-        finish?.(requestId)
+      } catch (error) {
+        finish?.(undefined, undefined, error)
+        throw error
       }
+      finish?.(requestId)
       if (!sameAccount()) return requestId
       updateTaskInStore(taskId, { bffRequestId: requestId })
       notifyPrivateSubmissionAccepted()

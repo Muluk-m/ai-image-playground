@@ -22,6 +22,9 @@ export function captureGenerationSubmitted(context: TaskSubmissionContext): void
   const { input } = context
   if (!input.userId || !analyticsEnabled()) return
   const request = input.request
+  const media = input.video ? 'video' : mediaType(input.model)
+  // 图片没选画质、尺寸就是自动档；视频没有这两项，留空，免得混进自动档的统计。
+  const unset = media === 'image' ? 'auto' : null
   captureServerEvent({
     event: 'generation_submitted',
     distinctId: input.userId,
@@ -36,15 +39,15 @@ export function captureGenerationSubmitted(context: TaskSubmissionContext): void
           : undefined,
       model: input.model,
       provider: input.provider,
-      media_type: input.video ? 'video' : mediaType(input.model),
+      media_type: media,
       entry: input.entry,
       is_agent: Boolean(input.agent),
       in_project: context.projectOutputsReserved === true,
       input_image_count: request.input_images?.length ?? 0,
       has_mask: Boolean(request.mask),
       output_count: request.n ?? 1,
-      size: request.size ?? request.image_size ?? 'auto',
-      quality: request.quality ?? 'auto',
+      size: request.size ?? request.image_size ?? unset,
+      quality: request.quality ?? unset,
       credits_reserved: context.reservedCredits,
     },
   })

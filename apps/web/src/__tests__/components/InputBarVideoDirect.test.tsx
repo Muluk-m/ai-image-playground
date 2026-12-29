@@ -13,6 +13,13 @@ vi.mock('../../features/agent/lib/useAgentSkills', () => ({
   useAgentSkills: () => [],
 }))
 
+const track = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/posthog', async (original) => ({
+  ...(await original<typeof import('../../lib/posthog')>()),
+  trackEvent: track,
+  productAnalyticsEnabled: () => true,
+}))
+
 import InputBar from '../../components/InputBar'
 import { useVideoStore } from '../../features/video/store'
 import { setChannels } from '../../lib/channels/channelStore'
@@ -183,5 +190,25 @@ describe('Home InputBar direct video submission', () => {
       message: '视频提交失败，请重试',
       type: 'error',
     })
+  })
+
+  it('reports why the server refused a video', async () => {
+    track.mockClear()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'model_unavailable' }, { status: 400 })),
+    )
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="生成"]')?.click()
+    })
+    await vi.waitFor(() =>
+      expect(track).toHaveBeenCalledWith({
+        event: 'generation_unacknowledged',
+        properties: expect.objectContaining({
+          surface: 'video',
+          reason_code: 'model_unavailable',
+        }),
+      }),
+    )
   })
 })

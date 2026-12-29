@@ -134,6 +134,34 @@ it('reports failures with the error type and skips chat tasks and anonymous user
   })
 })
 
+it('records unset image settings as auto and leaves video tasks without them', async () => {
+  const batches = enable()
+  const submit = (taskId: string, extra: object) =>
+    generation.captureGenerationSubmitted({
+      taskId,
+      submittedAt: 1_000,
+      reservedCredits: 5,
+      input: {
+        userId: 'user-1',
+        provider: 'openai-compat',
+        model: 'gpt-image-2',
+        request: { prompt: 'x' },
+        ...extra,
+      },
+    } as unknown as Parameters<typeof generation.captureGenerationSubmitted>[0])
+  submit('image', {})
+  submit('chosen', { request: { prompt: 'x', size: '1024x1024', quality: 'high' } })
+  submit('video', { video: {} })
+  await analytics.shutdownAnalytics()
+  expect(
+    batches.flat().map(({ properties: p }) => [p.task_id, p.media_type, p.size, p.quality]),
+  ).toEqual([
+    ['image', 'image', 'auto', 'auto'],
+    ['chosen', 'image', '1024x1024', 'high'],
+    ['video', 'video', null, null],
+  ])
+})
+
 it('emits nothing while analytics is off', async () => {
   const batches: unknown[] = []
   analytics._resetAnalyticsForTesting({
