@@ -281,7 +281,10 @@ async function fetchCompletedImages(
   const finishFetch = mediaFetchStarted(requestId)
   const downloadController = new AbortController()
   const unsubscribe = onClientStorageScopeChange(() => downloadController.abort())
-  const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
+  const timeoutMs = timeoutSeconds * 1000
+  const timer = setTimeout(() => downloadController.abort(), timeoutMs)
+  // 即使持续收到零星数据，直下也只能占用一半期限，最长 12 秒。
+  const directBudget = Math.min(timeoutMs / 2, 12_000)
   try {
     const meta =
       inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
@@ -295,7 +298,7 @@ async function fetchCompletedImages(
       meta.images.map(async (image) => {
         let result: DownloadedImage | undefined
         if (image.direct) {
-          result = await downloadDirectImage(image.direct, image.mime, signal)
+          result = await downloadDirectImage(image.direct, image.mime, signal, directBudget)
           if (result) metrics.direct_count++
           else metrics.fallback_count++
         }
@@ -339,6 +342,7 @@ async function downloadDirectImage(
   { url, bytes }: NonNullable<ResultImageMeta['direct']>,
   mime: string,
   signal: AbortSignal,
+  budgetMs: number,
 ): Promise<DownloadedImage | undefined> {
   if (
     !url.startsWith('https://') ||
@@ -348,22 +352,27 @@ async function downloadDirectImage(
   )
     return
   try {
-    return await withStallTimeout(4000, signal, async (inner, touch) => {
-      const res = await fetch(url, {
-        signal: inner,
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        redirect: 'error',
-        cache: 'no-store',
-      })
-      if (res.status !== 200 || res.headers.get('content-type')?.split(';')[0]?.trim() !== mime) {
-        await res.body?.cancel()
-        return
-      }
-      touch()
-      const data = await readBodyWithProgress(res, touch, bytes)
-      if (data.byteLength === bytes) return { bytes: data, mime }
-    })
+    return await withStallTimeout(
+      4000,
+      signal,
+      async (inner, touch) => {
+        const res = await fetch(url, {
+          signal: inner,
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          redirect: 'error',
+          cache: 'no-store',
+        })
+        if (res.status !== 200 || res.headers.get('content-type')?.split(';')[0]?.trim() !== mime) {
+          await res.body?.cancel()
+          return
+        }
+        touch()
+        const data = await readBodyWithProgress(res, touch, bytes)
+        if (data.byteLength === bytes) return { bytes: data, mime }
+      },
+      budgetMs,
+    )
   } catch {
     // 网络异常可能含签名地址，不透传到错误上报。整体取消时不能再请求代理。
     signal.throwIfAborted()
@@ -688,6 +697,7 @@ async function withStallTimeout<T>(
   ms: number,
   outer: AbortSignal | undefined,
   run: (signal: AbortSignal, touch: () => void) => Promise<T>,
+  budgetMs?: number,
 ): Promise<T> {
   if (outer?.aborted) throw new DOMException('Aborted', 'AbortError')
   const controller = new AbortController()
@@ -696,14 +706,16 @@ async function withStallTimeout<T>(
   const guard = new Promise<never>((_resolve, reject) => {
     fail = reject
   })
+  const expire = (limit: number) => {
+    const error = new RequestTimeoutError(`request timed out after ${limit}ms`)
+    controller.abort(error)
+    fail?.(error)
+  }
+  const deadline = budgetMs === undefined ? undefined : setTimeout(expire, budgetMs, budgetMs)
   const arm = () => {
     if (controller.signal.aborted) return
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      const error = new RequestTimeoutError(`request timed out after ${ms}ms`)
-      controller.abort(error)
-      fail?.(error)
-    }, ms)
+    timer = setTimeout(expire, ms, ms)
   }
   const onOuterAbort = () => {
     const error = new DOMException('Aborted', 'AbortError')
@@ -719,6 +731,7 @@ async function withStallTimeout<T>(
     return await Promise.race([work, guard])
   } finally {
     clearTimeout(timer)
+    clearTimeout(deadline)
     outer?.removeEventListener('abort', onOuterAbort)
   }
 }

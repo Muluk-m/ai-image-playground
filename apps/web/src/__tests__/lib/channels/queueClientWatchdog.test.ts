@@ -172,6 +172,30 @@ describe('队列轮询与取图的超时、兜底', () => {
     expect(stages()).toEqual([])
   })
 
+  it.each([10, 600])('每 2 秒都有进展仍须给代理留时间（总期限 %i 秒）', async (timeout) => {
+    const { callQueueChannelApi } = await load()
+    const { paths, init } = directRoutes(() => {
+      const body = new ReadableStream({
+        start(controller) {
+          const timer = setInterval(() => controller.enqueue(Uint8Array.of(1)), 2000)
+          init()?.signal?.addEventListener('abort', () => {
+            clearInterval(timer)
+            controller.close()
+          })
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png' } })
+    }, [{ ...directImage, direct: { url: directUrl, bytes: 1000 } }])
+    const done = callQueueChannelApi(opts(), profile, {
+      ...channel,
+      defaults: { ...channel.defaults, timeout },
+    })
+    await vi.advanceTimersByTimeAsync(timeout === 10 ? 6000 : 13_000)
+    expect(paths).toEqual(['direct', '/v1/queue/requests/rid-1/image/0'])
+    expect(init()?.signal?.aborted).toBe(true)
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+  })
+
   it('切换账号时终止正在直下的原图，不拿新会话回退', async () => {
     const { callQueueChannelApi } = await load()
     const { setClientStorageScope } = await import('../../../lib/authScope')
