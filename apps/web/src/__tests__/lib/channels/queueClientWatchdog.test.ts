@@ -118,6 +118,116 @@ describe('队列轮询与取图的超时、兜底', () => {
     vi.doUnmock('../../../lib/errorReporting')
   })
 
+  const directUrl = 'https://storage.example/output.png?signature=fixture'
+  const directImage = { index: 0, mime: 'image/png', direct: { url: directUrl, bytes: 3 } }
+  function directRoutes(download: () => Promise<Response> | Response, images = [directImage]) {
+    const paths: string[] = []
+    let directInit: RequestInit | undefined
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === directUrl) {
+        paths.push('direct')
+        directInit = init
+        return download()
+      }
+      const url = new URL(String(input), 'https://app.example.com')
+      if (url.pathname.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
+      if (url.pathname.endsWith('/status') && url.searchParams.get('direct') === '1') {
+        return json({ ...completed, result: { images } })
+      }
+      paths.push(url.pathname)
+      return imageResponse()
+    })
+    return { paths, init: () => directInit }
+  }
+
+  it('已归档原图直下不带登录凭据，不再经过队列图片接口', async () => {
+    const { callQueueChannelApi } = await load()
+    const { paths, init } = directRoutes(imageResponse)
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+    expect(paths).toEqual(['direct'])
+    expect(init()).toMatchObject({
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+    })
+    expect(new Headers(init()?.headers).has('authorization')).toBe(false)
+  })
+
+  it.each([
+    ['过期', () => json({}, 403)],
+    ['断网', () => Promise.reject(new TypeError('network'))],
+    ['无进展', hang],
+    ['截断', () => new Response('ab', { headers: { 'content-type': 'image/png' } })],
+    ['类型不符', () => new Response('abc')],
+    ['超过归档长度', () => new Response('abcd', { headers: { 'content-type': 'image/png' } })],
+  ] as const)('直下%s仅回退一次，不重提生成', async (_, download) => {
+    const { callQueueChannelApi } = await load()
+    const { paths } = directRoutes(download)
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+    expect(paths).toEqual(['direct', '/v1/queue/requests/rid-1/image/0'])
+    expect(stages()).toEqual([])
+  })
+
+  it.each([10, 600])('每 2 秒都有进展仍须给代理留时间（总期限 %i 秒）', async (timeout) => {
+    const { callQueueChannelApi } = await load()
+    const { paths, init } = directRoutes(() => {
+      const body = new ReadableStream({
+        start(controller) {
+          const timer = setInterval(() => controller.enqueue(Uint8Array.of(1)), 2000)
+          init()?.signal?.addEventListener('abort', () => {
+            clearInterval(timer)
+            controller.close()
+          })
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png' } })
+    }, [{ ...directImage, direct: { url: directUrl, bytes: 1000 } }])
+    const done = callQueueChannelApi(opts(), profile, {
+      ...channel,
+      defaults: { ...channel.defaults, timeout },
+    })
+    await vi.advanceTimersByTimeAsync(timeout === 10 ? 6000 : 13_000)
+    expect(paths).toEqual(['direct', '/v1/queue/requests/rid-1/image/0'])
+    expect(init()?.signal?.aborted).toBe(true)
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+  })
+
+  it('切换账号时终止正在直下的原图，不拿新会话回退', async () => {
+    const { callQueueChannelApi } = await load()
+    const { setClientStorageScope } = await import('../../../lib/authScope')
+    const { paths, init } = directRoutes(hang)
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.advanceTimersByTimeAsync(1500)
+    const rejected = expect(done).rejects.toMatchObject({ cause: { name: 'AbortError' } })
+    setClientStorageScope('other-user')
+    await rejected
+    expect(init()?.signal?.aborted).toBe(true)
+    expect(paths).toEqual(['direct'])
+    setClientStorageScope(null)
+  })
+
+  it('多图中只有部分可直下时保留原始顺序', async () => {
+    const { callQueueChannelApi } = await load()
+    const { paths } = directRoutes(
+      () => new Response('xyz', { headers: { 'content-type': 'image/png' } }),
+      [
+        directImage,
+        { ...directImage, index: 1, direct: { url: 'http://unsafe.example/', bytes: 3 } },
+      ],
+    )
+    const done = callQueueChannelApi(opts(), profile, channel)
+    await vi.runAllTimersAsync()
+    expect((await done).images).toEqual([
+      'data:image/png;base64,eHl6',
+      'data:image/png;base64,AQID',
+    ])
+    expect(paths).toEqual(['direct', '/v1/queue/requests/rid-1/image/1'])
+  })
+
   it('状态请求挂住：10 s 超时后重试并完成，超时只上报一次', async () => {
     const { callQueueChannelApi } = await load()
     const { counts, times } = routeFetch({

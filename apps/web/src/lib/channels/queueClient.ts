@@ -16,7 +16,7 @@ import { i18next, UserFacingError } from '../../i18n'
 import type { TaskParams } from '../../types'
 import { normalizeApiTimeout } from '../apiProfiles'
 import { authenticatedBffFetch } from '../authClient'
-import { accountScope } from '../authScope'
+import { accountScope, onClientStorageScopeChange } from '../authScope'
 import { getDeviceId } from '../deviceId'
 import {
   canUseDirectSubmitUpload,
@@ -255,7 +255,9 @@ async function pollAndFetch(
 ): Promise<CallApiResult> {
   // poll 拿到 completed 时 status response 已经内联了 meta（BFF 新协议）；缺失时
   // 才回退到 GET /result。少一次 RTT 是常态路径，fallback 走旧 BFF 版本。
-  const inlined = await poll(base, requestId, onStatus)
+  const current = accountScope()
+  const inlined = await poll(base, requestId, onStatus, true)
+  if (!current()) throw new DOMException('Account changed', 'AbortError')
   return fetchCompletedImages(
     base,
     requestId,
@@ -278,7 +280,11 @@ async function fetchCompletedImages(
   // 工作台直接存二进制。仅在画布等消费者读取 images 时编码一次。
   const finishFetch = mediaFetchStarted(requestId)
   const downloadController = new AbortController()
-  const timer = setTimeout(() => downloadController.abort(), timeoutSeconds * 1000)
+  const unsubscribe = onClientStorageScopeChange(() => downloadController.abort())
+  const timeoutMs = timeoutSeconds * 1000
+  const timer = setTimeout(() => downloadController.abort(), timeoutMs)
+  // 即使持续收到零星数据，直下也只能占用一半期限，最长 12 秒。
+  const directBudget = Math.min(timeoutMs / 2, 12_000)
   try {
     const meta =
       inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
@@ -286,14 +292,25 @@ async function fetchCompletedImages(
     if (meta.images.length === 0) {
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
+    const metrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
+    const { signal } = downloadController
     const downloadedImages = await Promise.all(
-      meta.images.map((m) =>
-        fetchImageBytes(base, requestId, m.index, m.mime, downloadController.signal, {
+      meta.images.map(async (image) => {
+        let result: DownloadedImage | undefined
+        if (image.direct) {
+          result = await downloadDirectImage(image.direct, image.mime, signal, directBudget)
+          if (result) metrics.direct_count++
+          else metrics.fallback_count++
+        }
+        result ??= await fetchImageBytes(base, requestId, image.index, image.mime, signal, {
           completedResult: true,
-        }),
-      ),
+        })
+        metrics.output_bytes += result.bytes.byteLength
+        return result
+      }),
     )
-    finishFetch?.(downloadedImages.length)
+    signal.throwIfAborted()
+    finishFetch?.(downloadedImages.length, metrics)
     let dataUrls: string[] | undefined
     const revisedPrompts = meta.images.map((m) => m.revised_prompt)
     const actualParams = narrowActualParams(meta.actual_params)
@@ -316,6 +333,49 @@ async function fetchCompletedImages(
     throw new ImageDeliveryError(cause)
   } finally {
     clearTimeout(timer)
+    unsubscribe()
+  }
+}
+
+/** 签名只用于本次匿名 GET。直连没有进展时尽早交还原取图路径，整个过程共用下载期限。 */
+async function downloadDirectImage(
+  { url, bytes }: NonNullable<ResultImageMeta['direct']>,
+  mime: string,
+  signal: AbortSignal,
+  budgetMs: number,
+): Promise<DownloadedImage | undefined> {
+  if (
+    !url.startsWith('https://') ||
+    !Number.isSafeInteger(bytes) ||
+    bytes <= 0 ||
+    bytes > IMAGE_MAX_BYTES
+  )
+    return
+  try {
+    return await withStallTimeout(
+      4000,
+      signal,
+      async (inner, touch) => {
+        const res = await fetch(url, {
+          signal: inner,
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          redirect: 'error',
+          cache: 'no-store',
+        })
+        if (res.status !== 200 || res.headers.get('content-type')?.split(';')[0]?.trim() !== mime) {
+          await res.body?.cancel()
+          return
+        }
+        touch()
+        const data = await readBodyWithProgress(res, touch, bytes)
+        if (data.byteLength === bytes) return { bytes: data, mime }
+      },
+      budgetMs,
+    )
+  } catch {
+    // 网络异常可能含签名地址，不透传到错误上报。整体取消时不能再请求代理。
+    signal.throwIfAborted()
   }
 }
 
@@ -637,6 +697,7 @@ async function withStallTimeout<T>(
   ms: number,
   outer: AbortSignal | undefined,
   run: (signal: AbortSignal, touch: () => void) => Promise<T>,
+  budgetMs?: number,
 ): Promise<T> {
   if (outer?.aborted) throw new DOMException('Aborted', 'AbortError')
   const controller = new AbortController()
@@ -645,13 +706,16 @@ async function withStallTimeout<T>(
   const guard = new Promise<never>((_resolve, reject) => {
     fail = reject
   })
+  const expire = (limit: number) => {
+    const error = new RequestTimeoutError(`request timed out after ${limit}ms`)
+    controller.abort(error)
+    fail?.(error)
+  }
+  const deadline = budgetMs === undefined ? undefined : setTimeout(expire, budgetMs, budgetMs)
   const arm = () => {
+    if (controller.signal.aborted) return
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      const error = new RequestTimeoutError(`request timed out after ${ms}ms`)
-      controller.abort(error)
-      fail?.(error)
-    }, ms)
+    timer = setTimeout(expire, ms, ms)
   }
   const onOuterAbort = () => {
     const error = new DOMException('Aborted', 'AbortError')
@@ -667,6 +731,7 @@ async function withStallTimeout<T>(
     return await Promise.race([work, guard])
   } finally {
     clearTimeout(timer)
+    clearTimeout(deadline)
     outer?.removeEventListener('abort', onOuterAbort)
   }
 }
@@ -792,8 +857,11 @@ class PollRequest {
   private headersAt?: number
   private response?: Response
 
+  constructor(private readonly directImages = false) {}
+
   async fetch(url: string, signal: AbortSignal, touch: () => void): Promise<Response> {
-    const res = await authenticatedBffFetch(`${url}?pollRequestId=${this.id}`, { signal })
+    const direct = this.directImages ? '&direct=1' : ''
+    const res = await authenticatedBffFetch(`${url}?pollRequestId=${this.id}${direct}`, { signal })
     signal.throwIfAborted()
     this.headersAt = performance.now()
     this.response = res
@@ -910,6 +978,7 @@ async function poll(
   base: string,
   requestId: string,
   onStatus?: CallApiOptions['onQueueStatus'],
+  directImages = false,
 ): Promise<StatusResultMeta | ResultResponse | undefined> {
   const url = `${base}/v1/queue/requests/${requestId}/status`
   const startedAt = Date.now()
@@ -928,7 +997,7 @@ async function poll(
       const backoff = POLL_BACKOFF_MS[Math.min(attempt, POLL_BACKOFF_MS.length - 1)]!
       // 「结果确认中」只剩入库几秒：退避已涨到 5 s 的话，图早好了还要干等一轮，这一段按 1 s 看。
       await wake.sleep(phase === 'confirming' ? Math.min(backoff, CONFIRMING_POLL_MS) : backoff)
-      const request = new PollRequest()
+      const request = new PollRequest(directImages)
       const outcome = await classifyPollResponse(url, request, wake)
       lastPollDiagnostics = request.diagnostics(attempt + 1, outcome)
 

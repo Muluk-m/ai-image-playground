@@ -369,13 +369,14 @@ export async function deleteGenerationOutput(
   })
 }
 
-export async function readCompletedGenerationOutputImage(
-  generationId: string,
-  userId: string,
-  position: number,
-): Promise<{ key: string; mime: string } | null> {
-  const [image] = await db
-    .select({ key: schema.media_objects.object_key, mime: schema.media_objects.content_type })
+function completedOutputImages(generationId: string, userId: string, filter: SQL) {
+  return db
+    .select({
+      key: schema.media_objects.object_key,
+      mime: schema.media_objects.content_type,
+      position: schema.generation_images.position,
+      bytes: schema.media_objects.bytes,
+    })
     .from(schema.generation_images)
     .innerJoin(schema.media_objects, eq(schema.generation_images.media_id, schema.media_objects.id))
     .innerJoin(
@@ -389,8 +390,40 @@ export async function readCompletedGenerationOutputImage(
         eq(schema.generation_records.status, 'completed'),
         eq(schema.media_objects.user_id, userId),
         eq(schema.generation_images.role, 'output'),
-        eq(schema.generation_images.position, position),
+        filter,
       ),
     )
+}
+
+export async function readCompletedGenerationOutputImage(
+  generationId: string,
+  userId: string,
+  position: number,
+): Promise<{ key: string; mime: string } | null> {
+  const [image] = await completedOutputImages(
+    generationId,
+    userId,
+    eq(schema.generation_images.position, position),
+  )
   return image?.key ? { key: image.key, mime: image.mime } : null
+}
+
+/** 旧的按位置取原图接口还服务于画布引用，只有未删除的归档作品可以新签发直链。 */
+export function readDirectGenerationOutputs(generationId: string, userId: string) {
+  return completedOutputImages(
+    generationId,
+    userId,
+    and(
+      isNull(table.deleted_at),
+      isNull(schema.generation_images.deleted_at),
+      eq(schema.media_objects.status, 'ready'),
+      eq(schema.media_objects.storage_scope, 'durable'),
+      inArray(schema.media_objects.content_type, [
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'image/gif',
+      ]),
+    )!,
+  )
 }
