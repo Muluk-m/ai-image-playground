@@ -14,6 +14,9 @@ interface Delivery {
   accepted: number
   fetching?: number
   fetched?: number
+  hiddenSince?: number
+  hiddenMs?: number
+  thumbnail?: { thumbnail_ms: number; thumbnail_worker: boolean }
   delivered?: boolean
   visible?: boolean
   observers?: Map<HTMLElement, () => void>
@@ -117,11 +120,43 @@ export function generationRequest(intent: GenerationIntent | undefined, clientRe
   }
 }
 
+// 从下载结束开始累计，包含卡片尚未挂载的时间。每个文档只注册一个监听器。
+function visibilityChanged() {
+  const now = performance.now()
+  for (const delivery of deliveries.values()) {
+    if (delivery.fetched === undefined || delivery.visible) continue
+    if (document.visibilityState === 'hidden') {
+      delivery.hiddenSince ??= now
+    } else if (delivery.hiddenSince !== undefined) {
+      delivery.hiddenMs = (delivery.hiddenMs ?? 0) + now - delivery.hiddenSince
+      delivery.hiddenSince = undefined
+    }
+  }
+}
+
+function renderTiming(delivery: Delivery, now: number) {
+  if (delivery.fetched === undefined) return
+  const render_ms = Math.round(now - delivery.fetched)
+  const hidden = (delivery.hiddenMs ?? 0) + (delivery.hiddenSince === undefined ? 0 : now - delivery.hiddenSince)
+  const render_hidden_ms = Math.min(render_ms, Math.round(hidden))
+  return { render_ms, render_hidden_ms, render_foreground_ms: render_ms - render_hidden_ms }
+}
+
+export function recordThumbnailReady(taskId: string, started: number, worker: boolean) {
+  const delivery = deliveries.get(taskId)
+  if (!delivery?.intent.current() || delivery.visible) return
+  delivery.thumbnail = { thumbnail_ms: Math.round(performance.now() - started), thumbnail_worker: worker }
+}
+
 export function mediaFetchStarted(taskId: string) {
   const delivery = deliveries.get(taskId)
   if (!delivery?.intent.current()) return
   const start = performance.now()
   delivery.fetching = start
+  delivery.fetched = undefined
+  delivery.hiddenSince = undefined
+  delivery.hiddenMs = undefined
+  delivery.thumbnail = undefined
   return (
     count?: number,
     metrics?: { direct_count: number; fallback_count: number; output_bytes: number },
@@ -136,6 +171,10 @@ export function mediaFetchStarted(taskId: string) {
       })
     } else {
       delivery.fetched = end
+      if (!delivery.visible && typeof document !== 'undefined') {
+        if (document.visibilityState === 'hidden') delivery.hiddenSince = end
+        document.addEventListener('visibilitychange', visibilityChanged)
+      }
       trackEvent({
         event: 'generation_media_fetched',
         properties: { ...properties, output_count: count, ...metrics },
@@ -234,9 +273,8 @@ function observeGenerationResult(
         ...(delivery.fetching !== undefined
           ? { delivery_ms: Math.round(now - delivery.fetching) }
           : {}),
-        ...(delivery.fetched !== undefined
-          ? { render_ms: Math.round(now - delivery.fetched) }
-          : {}),
+        ...delivery.thumbnail,
+        ...renderTiming(delivery, now),
       },
     })
   }

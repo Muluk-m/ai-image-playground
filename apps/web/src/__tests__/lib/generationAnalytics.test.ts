@@ -7,6 +7,7 @@ import {
   generationResultRef,
   mediaFetchStarted,
   recordGenerationDelivery,
+  recordThumbnailReady,
 } from '../../lib/generationAnalytics'
 import { trackEvent } from '../../lib/posthog'
 
@@ -126,10 +127,58 @@ it('links fan-out to one intent and counts only the first loaded result visible 
         duration_ms: 170,
         delivery_ms: 80,
         render_ms: 40,
+        render_hidden_ms: 40,
+        render_foreground_ms: 0,
         surface: 'history',
       },
     },
   ])
+})
+
+it('subtracts multiple hidden periods before mounting and attributes only the latest fetch', () => {
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const change = (at: number, state: DocumentVisibilityState) => {
+    now = at
+    visibility.mockReturnValue(state)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const task = 'interrupted'
+  generationRequest(generationIntent('workbench', 'model', 1, 1, 0, false), 'req')?.(task)
+  mediaFetchStarted(task)?.(1)
+  change(5, 'hidden')
+  now = 80
+  const finish = mediaFetchStarted(task)
+  now = 100
+  finish?.(1)
+  change(120, 'visible')
+  now = 125
+  recordThumbnailReady(task, 100, true)
+  change(130, 'hidden')
+  change(170, 'visible')
+  now = 200
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe() {
+      this.callback([{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+    }
+    disconnect() {}
+  })
+  const img = document.createElement('img')
+  document.body.append(img)
+  Object.defineProperty(img, 'naturalWidth', { value: 720 })
+  const attach = generationResultRef<HTMLImageElement>(task, 'history')
+  if (typeof attach !== 'function') throw new Error('missing result ref')
+  attach(img)
+  expect(trackEvent).toHaveBeenLastCalledWith({
+    event: 'generation_result_visible',
+    properties: expect.objectContaining({
+      render_ms: 100, render_hidden_ms: 60, render_foreground_ms: 40,
+      thumbnail_ms: 25, thumbnail_worker: true,
+    }),
+  })
+  recordGenerationDelivery(task)
 })
 
 it('records an early preview once without counting it as batch delivery', () => {

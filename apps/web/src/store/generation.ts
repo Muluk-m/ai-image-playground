@@ -688,7 +688,7 @@ export function workbenchReport(): GenerationReport<WorkbenchJob> {
     firstImage(job, image) {
       const task = useStore.getState().tasks.find((t) => t.id === job.taskId)
       if (task?.status === 'running' && !task.transparentOutput) {
-        startGenerationPreview(job.taskId, image)
+        startGenerationPreview(job.taskId, image, task.bffRequestId)
       }
     },
 
