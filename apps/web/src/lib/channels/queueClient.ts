@@ -227,7 +227,7 @@ export async function callQueueChannelApi(
     }
   }
   opts.onQueueSubmitted?.(requestId)
-  return await pollAndFetch(channel, base, requestId, opts.onQueueStatus)
+  return await pollAndFetch(channel, base, requestId, opts)
 }
 
 /**
@@ -244,37 +244,42 @@ export async function resumeQueueChannelApi(
   if (!toQueueProvider(channel.kind)) {
     throw new UserFacingError(i18next.t('dispatch.unsupportedModel', { ns: 'lib' }))
   }
-  return await pollAndFetch(channel, bffBaseUrl(), requestId, opts.onQueueStatus)
+  return await pollAndFetch(channel, bffBaseUrl(), requestId, opts)
 }
 
 async function pollAndFetch(
   channel: PublicChannel,
   base: string,
   requestId: string,
-  onStatus?: CallApiOptions['onQueueStatus'],
+  opts: CallApiOptions,
 ): Promise<CallApiResult> {
   // poll 拿到 completed 时 status response 已经内联了 meta（BFF 新协议）；缺失时
   // 才回退到 GET /result。少一次 RTT 是常态路径，fallback 走旧 BFF 版本。
   const current = accountScope()
-  const inlined = await poll(base, requestId, onStatus, true)
+  const inlined = await poll(base, requestId, opts.onQueueStatus, true)
   if (!current()) throw new DOMException('Account changed', 'AbortError')
   return fetchCompletedImages(
     base,
     requestId,
     normalizeApiTimeout(channel.defaults.timeout),
+    opts.onFirstImage,
     inlined,
   )
 }
 
 /** 原任务已完成。模型下架、配置变化都不影响按任务号取回结果。 */
-export function reloadQueueImages(requestId: string): Promise<CallApiResult> {
-  return fetchCompletedImages(bffBaseUrl(), requestId, normalizeApiTimeout(undefined))
+export function reloadQueueImages(
+  requestId: string,
+  onFirstImage?: CallApiOptions['onFirstImage'],
+): Promise<CallApiResult> {
+  return fetchCompletedImages(bffBaseUrl(), requestId, normalizeApiTimeout(undefined), onFirstImage)
 }
 
 async function fetchCompletedImages(
   base: string,
   requestId: string,
   timeoutSeconds: number,
+  onFirstImage: CallApiOptions['onFirstImage'],
   inlined?: StatusResultMeta | ResultResponse,
 ): Promise<CallApiResult> {
   // 工作台直接存二进制。仅在画布等消费者读取 images 时编码一次。
@@ -305,6 +310,11 @@ async function fetchCompletedImages(
         result ??= await fetchImageBytes(base, requestId, image.index, image.mime, signal, {
           completedResult: true,
         })
+        signal.throwIfAborted()
+        if (onFirstImage) {
+          onFirstImage(result)
+          onFirstImage = undefined
+        }
         metrics.output_bytes += result.bytes.byteLength
         return result
       }),

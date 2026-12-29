@@ -39,6 +39,8 @@ export interface CallApiOptions {
   onUploadMetrics?: (metrics: DirectSubmitUploadMetrics) => void
   /** Durable queue phase reported by the BFF. */
   onQueueStatus?: (phase: TaskProgressPhase) => void
+  /** 最先下载完成的一张，仅供预览。最终结果仍按服务端顺序交付。 */
+  onFirstImage?: (image: DownloadedImage) => void
   /**
    * BFF queue 幂等键。callImageApi → queueClient.submit 透传给 BFF；BFF 用它
    * 去重，使「页面提交期间刷新→重提交」不会消耗双份上游配额。

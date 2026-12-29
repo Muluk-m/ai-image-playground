@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { useAuth } from '../../../auth/AuthContext'
 import { TooltipIconButton } from '../../../components/assistant-ui/elements/tooltip-icon-button'
+import { GenerationPreview } from '../../../components/GenerationPreview'
 import EmptyState from '../../../components/patterns/EmptyState'
 import SegmentedTabs from '../../../components/patterns/SegmentedTabs'
 import TaskBulkActions, { type BulkMatching } from '../../../components/TaskBulkActions'
@@ -520,7 +521,9 @@ const WorkTile = memo(function WorkTile({
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground">
           {task.status === 'running' ? (
-            <Icon name="loading" size="lg" className="animate-spin text-primary" />
+            <GenerationPreview task={task} surface="library">
+              <Icon name="loading" size="lg" className="animate-spin text-primary" />
+            </GenerationPreview>
           ) : task.status === 'error' ? (
             <Icon
               name="error"

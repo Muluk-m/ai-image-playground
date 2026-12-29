@@ -31,6 +31,7 @@ import { retryTask, setTasksFavorite, useStore } from '../store'
 import type { TaskRecord } from '../types'
 import { JobProgress } from './assistant-ui/elements/job-progress'
 import { Hint } from './assistant-ui/elements/tooltip-icon-button'
+import { GenerationPreview } from './GenerationPreview'
 import { GenerationTerminalFace, generationTerminalPhase } from './generationTerminal'
 import { compactModelName, ModelLogo } from './ModelIdentity'
 import { Button } from './ui/button'
@@ -359,19 +360,24 @@ export default function TaskCard({
         <div className="flex h-40 max-sm:grid max-sm:h-auto max-sm:grid-cols-[10rem_minmax(0,1fr)] max-sm:grid-rows-[minmax(0,1fr)_auto_auto]">
           {/* 左侧图片区域 */}
           <div className="w-40 min-w-[10rem] h-full max-sm:h-40 max-sm:row-span-2 bg-muted dark:bg-black/20 relative flex items-center justify-center overflow-hidden flex-shrink-0">
-            {showsGenerationTimer(activity) &&
-              (progressPercent != null ? (
-                <JobProgress
-                  label={runningLabel}
-                  progress={progressPercent}
-                  className="w-24 items-center"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 px-2">
-                  <Icon name="loading" size="lg" className="animate-spin text-primary" />
-                  <span className="text-center text-xs text-muted-foreground">{runningLabel}</span>
-                </div>
-              ))}
+            {showsGenerationTimer(activity) && (
+              <GenerationPreview task={task} surface="history">
+                {progressPercent != null ? (
+                  <JobProgress
+                    label={runningLabel}
+                    progress={progressPercent}
+                    className="w-24 items-center"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 px-2">
+                    <Icon name="loading" size="lg" className="animate-spin text-primary" />
+                    <span className="text-center text-xs text-muted-foreground">
+                      {runningLabel}
+                    </span>
+                  </div>
+                )}
+              </GenerationPreview>
+            )}
             {terminal && (
               <GenerationTerminalFace
                 layout="card"
