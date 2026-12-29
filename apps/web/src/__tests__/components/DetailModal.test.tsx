@@ -139,6 +139,29 @@ it('原图还在读时先铺缩略图，尺寸角标按缩略图记的原始宽�
   expect(mainImage()?.src).toBe(ORIGINAL)
 })
 
+it('迟到的缩略图不能覆盖原图实测尺寸，翻页后也不沿用上一张尺寸', async () => {
+  let finishPreview!: (value: { url: string; width: number; height: number }) => void
+  loadImagePreview.mockReturnValueOnce(new Promise((resolve) => { finishPreview = resolve }))
+  useStore.setState({ tasks: [{ ...task, outputImages: ['image-1', 'image-2'] }] })
+  await act(async () => root.render(<DetailModal />))
+  await act(async () => releaseOriginal(ORIGINAL))
+  const image = mainImage()!
+  Object.defineProperties(image, {
+    naturalWidth: { value: 1080 },
+    naturalHeight: { value: 1920 },
+  })
+  act(() => { image.dispatchEvent(new Event('load')) })
+  await act(async () => finishPreview({ url: THUMBNAIL, width: 4000, height: 3000 }))
+  expect(document.body.textContent).toContain('1080×1920')
+  expect(document.body.textContent).toContain('9:16')
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  })
+  expect(mainImage()?.dataset.imageId).toBe('image-2')
+  expect(document.body.textContent).toContain('4000×3000')
+  expect(document.body.textContent).not.toContain('1080×1920')
+})
+
 it('内容安全拒绝：卡上写可行动的那句、给改提示词的出路，不给原样重试', async () => {
   const upstream =
     'Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID 2b502fc3.'
