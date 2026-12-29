@@ -6,7 +6,9 @@ export function observeViewerGrid(grid: HTMLElement | null) {
   const modules = document.querySelector<HTMLMetaElement>(`meta[name="${VIEWER_MODULES_META}"]`)
   if (!modules) return
   const connection = (
-    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+    navigator as Navigator & {
+      connection?: EventTarget & { saveData?: boolean; effectiveType?: string }
+    }
   ).connection
   let idle: number | undefined
   let timer: number | undefined
@@ -14,15 +16,34 @@ export function observeViewerGrid(grid: HTMLElement | null) {
     if (idle !== undefined) window.cancelIdleCallback(idle)
     if (timer !== undefined) window.clearTimeout(timer)
   }
-  const preload = () => {
-    if (
-      !modules.isConnected ||
-      document.hidden ||
-      !navigator.onLine ||
-      connection?.saveData ||
-      ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
+  function stop() {
+    cancel()
+    document.removeEventListener('visibilitychange', schedule)
+    window.removeEventListener('online', schedule)
+    connection?.removeEventListener('change', schedule)
+  }
+  function disconnect() {
+    observer.disconnect()
+    stop()
+  }
+  function canPreload() {
+    return (
+      !document.hidden &&
+      navigator.onLine &&
+      !connection?.saveData &&
+      !['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
     )
-      return
+  }
+  function schedule() {
+    cancel()
+    if (!canPreload()) return
+    if (window.requestIdleCallback) idle = window.requestIdleCallback(preload)
+    else timer = window.setTimeout(preload, 200)
+  }
+  const preload = () => {
+    if (!canPreload()) return
+    disconnect()
+    if (!modules.isConnected) return
     modules.remove()
     for (const path of modules.content.split(' ')) {
       const link = document.createElement('link')
@@ -33,17 +54,14 @@ export function observeViewerGrid(grid: HTMLElement | null) {
       link.onerror = () => link.remove()
       document.head.append(link)
     }
-    observer.disconnect()
   }
-  const observer = new IntersectionObserver(([entry]) => {
-    cancel()
-    if (!entry?.isIntersecting) return
-    if (window.requestIdleCallback) idle = window.requestIdleCallback(preload)
-    else timer = window.setTimeout(preload, 200)
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries[entries.length - 1]?.isIntersecting) return stop()
+    document.addEventListener('visibilitychange', schedule)
+    window.addEventListener('online', schedule)
+    connection?.addEventListener('change', schedule)
+    schedule()
   })
   observer.observe(grid)
-  return () => {
-    observer.disconnect()
-    cancel()
-  }
+  return disconnect
 }
