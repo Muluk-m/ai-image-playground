@@ -1,5 +1,5 @@
 import { Component, type ReactNode, useEffect, useState } from 'react'
-import { reloadForChunkFailure } from '../lib/chunkLoad'
+import { reloadForChunkFailure, reportChunkFailureOnce } from '../lib/chunkLoad'
 import { reportClientError } from '../lib/errorReporting'
 import { Button } from './ui/button'
 
@@ -57,7 +57,7 @@ export class RouteChunkBoundary extends Component<
   componentDidCatch(error: unknown) {
     if (this.isChunkError(error)) {
       console.error('Route chunk failed to load', error)
-      reportClientError('error', error, { operation: 'route.chunk', stage: 'boundary' })
+      reportChunkFailureOnce(error, 'boundary')
       this.props.onChunkError?.()
     }
   }
