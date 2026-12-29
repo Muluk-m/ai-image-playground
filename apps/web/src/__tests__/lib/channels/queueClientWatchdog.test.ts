@@ -174,21 +174,18 @@ describe('队列轮询与取图的超时、兜底', () => {
 
   it.each([10, 600])('每 2 秒都有进展仍须给代理留时间（总期限 %i 秒）', async (timeout) => {
     const { callQueueChannelApi } = await load()
-    const { paths, init } = directRoutes(
-      () => {
-        const body = new ReadableStream({
-          start(controller) {
-            const timer = setInterval(() => controller.enqueue(Uint8Array.of(1)), 2000)
-            init()?.signal?.addEventListener('abort', () => {
-              clearInterval(timer)
-              controller.close()
-            })
-          },
-        })
-        return new Response(body, { headers: { 'content-type': 'image/png' } })
-      },
-      [{ ...directImage, direct: { url: directUrl, bytes: 1000 } }],
-    )
+    const { paths, init } = directRoutes(() => {
+      const body = new ReadableStream({
+        start(controller) {
+          const timer = setInterval(() => controller.enqueue(Uint8Array.of(1)), 2000)
+          init()?.signal?.addEventListener('abort', () => {
+            clearInterval(timer)
+            controller.close()
+          })
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png' } })
+    }, [{ ...directImage, direct: { url: directUrl, bytes: 1000 } }])
     const done = callQueueChannelApi(opts(), profile, {
       ...channel,
       defaults: { ...channel.defaults, timeout },
