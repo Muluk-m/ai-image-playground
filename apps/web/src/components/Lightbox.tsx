@@ -8,6 +8,7 @@ import { useTranslation } from '../i18n'
 import { createMaskPreviewDataUrl } from '../lib/canvasImage'
 import { downloadBlob } from '../lib/downloadImages'
 import { loadImageOriginal } from '../lib/imageSource'
+import { viewerImageLoaded } from '../lib/viewerAnalytics'
 import { useStore } from '../store'
 import Overlay, { type OverlayTier } from './patterns/Overlay'
 import { Button } from './ui/button'
@@ -67,11 +68,11 @@ export default function Lightbox() {
   const [retryKey, setRetryKey] = useState(0)
   const [maskImageSrc, setMaskImageSrc] = useState('')
   const [maskPreviewSrc, setMaskPreviewSrc] = useState('')
-  const thumbnail = useImagePreview(lightboxImageId ?? undefined)
+  const original = useOriginalImage(lightboxImageId, retryKey)
+  const thumbnail = useImagePreview(original?.src ? undefined : (lightboxImageId ?? undefined))
 
   const close = useCallback(() => setLightboxImageId(null), [setLightboxImageId])
 
-  const original = useOriginalImage(lightboxImageId, retryKey)
   const src = original?.src ?? ''
   const originalFailed = original?.src === ''
 
@@ -172,8 +173,7 @@ export default function Lightbox() {
     return () => window.removeEventListener('keydown', onKey)
   }, [lightboxImageId, showNav, goPrev, goNext])
 
-  // 原图读起来是几秒的事（本机几 MB 的 dataURL，平台图整张下载再转 base64）。在它到位前先
-  // 铺缩略图，缩略图也没有就先给个转圈——否则点开之后屏幕上什么都不发生，像是没点中。
+  // 从详情放大时直接复用原图。原图还没到时先铺缩略图，两者都没有时显示加载状态。
   const originalPending = !src && !originalFailed
   const displaySrc = src || thumbnail?.url || ''
   if (!lightboxImageId) return null
@@ -1084,6 +1084,7 @@ function LightboxInner({
               data-image-preview-only={originalUnavailable || undefined}
               className={`${originalUnavailable ? '' : 'saveable-image '}animate-fade-in max-w-[85vw] max-h-[85vh] object-contain rounded-lg shadow-2xl`}
               onLoad={() => {
+                if (imageId) viewerImageLoaded('lightbox', imageId, originalUnavailable)
                 const pending = pendingOpenFlipRectRef.current
                 if (pending && !didOpenFlipRef.current && playOpenFlip(pending)) {
                   didOpenFlipRef.current = true

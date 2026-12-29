@@ -23,6 +23,7 @@ import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'
 import { downloadTaskVideo, hasTaskOutput, isVideoTask, taskVideoOutputUrl } from '../lib/taskVideo'
+import { viewerImageLoaded, viewerOpened } from '../lib/viewerAnalytics'
 import { workProjectId, workSource } from '../lib/works'
 import {
   editOutputImage,
@@ -111,6 +112,10 @@ export default function DetailModal() {
   const videoTask = task ? isVideoTask(task) : false
   const videoUrl = task && videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
   const currentOutputImageId = videoTask ? '' : task?.outputImages?.[imageIndex] || ''
+  useEffect(() => {
+    // 打开仍在生成的作品，或原图到达前已翻页，都没有可比的首图耗时。
+    if (!currentOutputImageId || imageIndex !== 0) viewerOpened('detail', null)
+  }, [currentOutputImageId, imageIndex])
   const currentOutputPreviewSrc = useOriginalImage(currentOutputImageId)?.src
   const maskTargetId = task?.maskTargetImageId || null
   const maskTargetSrc = useOriginalImage(task?.maskImageId ? maskTargetId : null)?.src ?? ''
@@ -400,6 +405,7 @@ export default function DetailModal() {
                     const panel = imagePanelRef.current
                     const image = mainImageRef.current
                     if (!panel || !image) return
+                    if (imageIndex === 0) viewerImageLoaded('detail', task.id, outputOriginalPending)
 
                     if (
                       currentOutputImageId &&

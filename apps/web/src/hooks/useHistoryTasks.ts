@@ -5,6 +5,14 @@ import { mergeHistory } from '../lib/platformGenerations'
 import { useStore } from '../store'
 import type { TaskRecord } from '../types'
 
+// 网格、详情、灯箱和批量操作共享同一份投影。任务数组被替换后旧投影可随之回收。
+const projections = new WeakMap<TaskRecord[], {
+  rows: Parameters<typeof mergeHistory>[1]
+  favorites: ReturnType<typeof pendingFavorites>
+  language: string | undefined
+  history: TaskRecord[]
+}>()
+
 /**
  * 作品页那一条时间线。
  *
@@ -17,8 +25,14 @@ export function useHistoryTasks(): TaskRecord[] {
   const tasks = useStore((s) => s.tasks)
   const platformGenerations = useStore((s) => s.platformGenerations)
   const favorites = useSyncExternalStore(subscribeFavorites, pendingFavorites, pendingFavorites)
-  return useMemo(
-    () => mergeHistory(tasks, platformGenerations, favorites),
-    [tasks, platformGenerations, favorites, i18n.resolvedLanguage],
-  )
+  const language = i18n.resolvedLanguage
+  return useMemo(() => {
+    const cached = projections.get(tasks)
+    if (cached?.rows === platformGenerations && cached.favorites === favorites && cached.language === language) {
+      return cached.history
+    }
+    const history = mergeHistory(tasks, platformGenerations, favorites)
+    projections.set(tasks, { rows: platformGenerations, favorites, language, history })
+    return history
+  }, [tasks, platformGenerations, favorites, language])
 }

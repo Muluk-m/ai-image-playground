@@ -47,6 +47,7 @@ import {
 } from '../lib/referenceDraft'
 import { readRemoteGeneration } from '../lib/remoteGenerations'
 import { readPendingChanges, writePendingChanges } from '../lib/sync/pending'
+import { viewerOpened } from '../lib/viewerAnalytics'
 import { DEFAULT_PARAMS, type TaskParams, type TaskRecord } from '../types'
 import {
   clearPendingPersistedMaskDraft,
@@ -363,6 +364,7 @@ export const useStore = create<AppState>()(
       // UI
       detailTaskId: null,
       setDetailTaskId: (detailTaskId) => {
+        viewerOpened('detail', detailTaskId)
         set({ detailTaskId })
         if (detailTaskId) {
           const local = get().tasks.find((task) => task.id === detailTaskId)
@@ -372,6 +374,8 @@ export const useStore = create<AppState>()(
       lightboxImageId: null,
       lightboxImageList: [],
       setLightboxImageId: (lightboxImageId, list) => {
+        // 左右翻页不计作新开灯箱。
+        viewerOpened('lightbox', get().lightboxImageId ? null : lightboxImageId)
         set({
           lightboxImageId,
           lightboxImageList: list ?? (lightboxImageId ? [lightboxImageId] : []),

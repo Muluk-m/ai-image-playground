@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import DetailModal from '../../components/DetailModal'
+import Lightbox from '../../components/Lightbox'
 import { setChannels } from '../../lib/channels/channelStore'
 import { useStore } from '../../store'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
@@ -78,6 +79,40 @@ afterEach(() => {
 function mainImage(): HTMLImageElement | null {
   return document.body.querySelector<HTMLImageElement>('img.saveable-image')
 }
+
+it.each(['pending', 'loaded'])('放大共用 %s 原图，最后一个窗口关闭才释放', async (phase) => {
+  const create = vi.fn(() => 'blob:shared-original')
+  const revoke = vi.fn()
+  class TestURL extends URL {
+    static createObjectURL = create
+    static revokeObjectURL = revoke
+  }
+  vi.stubGlobal('URL', TestURL)
+  let finish!: (blob: Blob) => void
+  loadLocalOriginal.mockReturnValueOnce(new Promise<Blob>((resolve) => { finish = resolve }))
+  const complete = () => act(async () => finish(new Blob(['original'])))
+  try {
+    await act(async () => root.render(<DetailModal />))
+    if (phase === 'loaded') await complete()
+    await act(async () => {
+      mainImage()!.click()
+      root.render(<><DetailModal /><Lightbox /></>)
+    })
+    if (phase === 'pending') await complete()
+    const images = document.body.querySelectorAll<HTMLImageElement>('img.saveable-image')
+    expect(Array.from(images, (image) => image.src)).toEqual(['blob:shared-original', 'blob:shared-original'])
+    expect(loadLocalOriginal).toHaveBeenCalledTimes(1)
+    expect(create).toHaveBeenCalledTimes(1)
+    await act(async () => root.render(<DetailModal />))
+    expect(revoke).not.toHaveBeenCalled()
+    expect(mainImage()?.src).toBe('blob:shared-original')
+    await act(async () => root.render(null))
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:shared-original')
+  } finally {
+    act(() => useStore.setState({ lightboxImageId: null, lightboxImageList: [] }))
+    vi.unstubAllGlobals()
+  }
+})
 
 it('原图还在读时先铺缩略图，尺寸角标按缩略图记的原始宽高出', async () => {
   await act(async () => root.render(<DetailModal />))

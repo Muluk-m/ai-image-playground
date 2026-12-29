@@ -34,6 +34,7 @@ import {
   subscribeSubmittedTasks,
 } from '../lib/submittedTaskAttention'
 import { taskMatchesStatusFilter } from '../lib/taskStatusFilter'
+import { observeViewerGrid } from '../lib/viewerPreload'
 import { editOutputImage, removeTask, reuseConfig, sendTaskToCanvas, useStore } from '../store'
 import type { TaskRecord } from '../types'
 import SetHistoryCard, { type BatchItemHandlers } from './SetHistoryCard'
@@ -429,6 +430,9 @@ export default function TaskGrid({
       setSubmittedAnnouncement(phrase)
     }
   }, [submittedIds, filteredTasks, expandedSetIds, historyReady, t, scrollMargin, firstRow, items])
+
+  const hasGrid = (!hero || historyReady) && filteredTasks.length > 0
+  useEffect(() => hasGrid ? observeViewerGrid(rootRef.current) : undefined, [hasGrid])
 
   if (hero && !historyReady) return <HomeWorksSkeleton />
 
