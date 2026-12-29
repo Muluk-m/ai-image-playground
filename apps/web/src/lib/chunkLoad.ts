@@ -56,6 +56,27 @@ export function reloadForChunkFailure(): void {
 }
 
 /**
+ * 空闲时预下载稍后才用的分片，点开时不用再等。省流量模式和慢网不下载；失败无妨，点开时会照常再取。
+ * 返回取消函数。
+ */
+export function preloadWhenIdle(load: () => Promise<unknown>, delayMs = 3_000): () => void {
+  const network = (
+    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  ).connection
+  if (network?.saveData || ['slow-2g', '2g'].includes(network?.effectiveType ?? '')) return () => {}
+  let idle: number | undefined
+  const run = () => void load().catch(() => {})
+  const timer = window.setTimeout(() => {
+    if (window.requestIdleCallback) idle = window.requestIdleCallback(run)
+    else run()
+  }, delayMs)
+  return () => {
+    window.clearTimeout(timer)
+    if (idle !== undefined) window.cancelIdleCallback(idle)
+  }
+}
+
+/**
  * 发版后旧标签请求的分片可能已不存在：上报失败并刷新一次拿新 HTML。
  * 不对原生 `import()` 做硬超时 reject（避免弱网慢加载被判死、或用户切走路由后后台定时器强刷整页）；
  * 慢加载提示、手动无缓存刷新与卡顿上报统一挂在已挂载的 `RouteLoading` 生命周期内。
