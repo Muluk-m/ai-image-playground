@@ -253,6 +253,36 @@ describe('Overlay', () => {
       expect(document.activeElement).toBe(opener)
     })
 
+    it('skips hidden, disabled and inert controls when entering and wrapping focus', () => {
+      const rects = Element.prototype.getClientRects
+      vi.mocked(rects).mockImplementation(function (this: Element) {
+        return (this.hasAttribute('hidden') ? [] : [{}]) as unknown as DOMRectList
+      })
+      render(
+        <Overlay onClose={() => {}}>
+          <button type="button" hidden>
+            hidden
+          </button>
+          <button type="button" disabled>
+            disabled
+          </button>
+          <div inert>
+            <button type="button">inert</button>
+          </div>
+          <button type="button">first</button>
+          <button type="button">last</button>
+          <button type="button" tabIndex={-1}>
+            skip
+          </button>
+        </Overlay>,
+      )
+      expect(document.activeElement?.textContent).toBe('first')
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true }))
+      })
+      expect(document.activeElement?.textContent).toBe('last')
+    })
+
     it('still returns focus to the opener under StrictMode effect replays', () => {
       render(
         <StrictMode>

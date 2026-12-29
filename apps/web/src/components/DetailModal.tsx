@@ -1,4 +1,4 @@
-import { formatImageRatio, parseImageSize } from '@image-playground/shared'
+import { formatImageRatio } from '@image-playground/shared'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { taskExportSources } from '../features/image-export/sources'
 import { openImageExport, useImageExportStore } from '../features/image-export/store'
@@ -56,17 +56,15 @@ export default function DetailModal() {
   const platformGenerations = useStore((s) => s.platformGenerations)
 
   const [imageIndex, setImageIndex] = useState(0)
-  const [imageRatios, setImageRatios] = useState<Record<string, string>>({})
-  const [imageSizes, setImageSizes] = useState<Record<string, string>>({})
+  const [originalSize, setOriginalSize] = useState<{ id: string; width: number; height: number }>()
   const [maskPreviewSrc, setMaskPreviewSrc] = useState('')
   const [now, setNow] = useState(Date.now())
   const [showRawUrlsModal, setShowRawUrlsModal] = useState(false)
   const [showRawResponseModal, setShowRawResponseModal] = useState(false)
   // 长提示词默认折叠（保证弹窗一屏展示不出滚动条），点击可展开。
   const [promptExpanded, setPromptExpanded] = useState(false)
-  const imagePanelRef = useRef<HTMLDivElement>(null)
+  const imageLabelRef = useRef<HTMLDivElement>(null)
   const mainImageRef = useRef<HTMLImageElement>(null)
-  const [imageLabelLeft, setImageLabelLeft] = useState(8)
 
   const clearTextSelection = () => {
     const selection = window.getSelection()
@@ -126,30 +124,18 @@ export default function DetailModal() {
   const outputDisplaySrc = currentOutputPreviewSrc || outputThumbnail?.url || ''
   const outputOriginalPending = Boolean(currentOutputImageId) && !currentOutputPreviewSrc
 
-  // 缩略图记的是原图宽高，角标不用等原图读完。
+  // 图片居中，按布局后的宽度定位角标，避免在弹窗动画中同步测量变换过的坐标。
+  const hasOutputImage = task?.status === 'done' && Boolean(outputDisplaySrc)
   useEffect(() => {
-    const width = outputThumbnail?.width
-    const height = outputThumbnail?.height
-    if (!currentOutputImageId || !width || !height) return
-    setImageRatios((prev) => ({ ...prev, [currentOutputImageId]: formatImageRatio(width, height) }))
-    setImageSizes((prev) => ({ ...prev, [currentOutputImageId]: `${width}×${height}` }))
-  }, [currentOutputImageId, outputThumbnail?.width, outputThumbnail?.height])
-
-  useEffect(() => {
-    const updateImageLabelLeft = () => {
-      const panel = imagePanelRef.current
-      const image = mainImageRef.current
-      if (!panel || !image) return
-
-      const panelRect = panel.getBoundingClientRect()
-      const imageRect = image.getBoundingClientRect()
-      setImageLabelLeft(Math.max(8, imageRect.left - panelRect.left))
-    }
-
-    updateImageLabelLeft()
-    window.addEventListener('resize', updateImageLabelLeft)
-    return () => window.removeEventListener('resize', updateImageLabelLeft)
-  }, [outputDisplaySrc])
+    const image = mainImageRef.current
+    const label = imageLabelRef.current
+    if (!image || !label || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) label.style.left = `max(8px, calc(50% - ${entry.contentRect.width / 2}px))`
+    })
+    observer.observe(image)
+    return () => observer.disconnect()
+  }, [currentOutputImageId, hasOutputImage])
 
   useEffect(() => {
     let cancelled = false
@@ -199,8 +185,8 @@ export default function DetailModal() {
   if (!task) return null
 
   const outputLen = task.outputImages?.length || 0
-  const currentImageRatio = currentOutputImageId ? imageRatios[currentOutputImageId] : ''
-  const currentImageSize = currentOutputImageId ? imageSizes[currentOutputImageId] : ''
+  const dimensions = originalSize?.id === currentOutputImageId ? originalSize : outputThumbnail
+  const measuredSize = measuredSizeOf(dimensions)
   const currentActualParams = currentOutputImageId
     ? task.actualParamsByImage?.[currentOutputImageId]
     : undefined
@@ -388,11 +374,8 @@ export default function DetailModal() {
           </div>
 
           {/* 左侧：图片 */}
-          <div
-            ref={imagePanelRef}
-            className="md:w-1/2 w-full h-64 md:h-auto bg-muted dark:bg-black/20 relative flex items-center justify-center flex-shrink-0 min-h-[16rem]"
-          >
-            {task.status === 'done' && outputLen > 0 && outputDisplaySrc && (
+          <div className="md:w-1/2 w-full h-64 md:h-auto bg-muted dark:bg-black/20 relative flex items-center justify-center flex-shrink-0 min-h-[16rem]">
+            {hasOutputImage && (
               <>
                 <img
                   key={currentOutputImageId}
@@ -401,35 +384,15 @@ export default function DetailModal() {
                   data-image-id={currentOutputImageId}
                   decoding="async"
                   className="saveable-image animate-fade-in max-w-[calc(100%-2rem)] max-h-[calc(100%-2rem)] object-contain cursor-pointer"
-                  onLoad={() => {
-                    const panel = imagePanelRef.current
-                    const image = mainImageRef.current
-                    if (!panel || !image) return
+                  onLoad={({ currentTarget }) => {
                     if (imageIndex === 0)
                       viewerImageLoaded('detail', task.id, outputOriginalPending)
-
-                    if (
-                      currentOutputImageId &&
-                      !outputOriginalPending &&
-                      image.naturalWidth > 0 &&
-                      image.naturalHeight > 0
-                    ) {
-                      setImageRatios((prev) => ({
-                        ...prev,
-                        [currentOutputImageId]: formatImageRatio(
-                          image.naturalWidth,
-                          image.naturalHeight,
-                        ),
-                      }))
-                      setImageSizes((prev) => ({
-                        ...prev,
-                        [currentOutputImageId]: `${image.naturalWidth}×${image.naturalHeight}`,
-                      }))
+                    if (outputOriginalPending) return
+                    const { naturalWidth: width, naturalHeight: height } = currentTarget
+                    if (!width || !height) return
+                    if (width !== dimensions?.width || height !== dimensions?.height) {
+                      setOriginalSize({ id: currentOutputImageId, width, height })
                     }
-
-                    const panelRect = panel.getBoundingClientRect()
-                    const imageRect = image.getBoundingClientRect()
-                    setImageLabelLeft(Math.max(8, imageRect.left - panelRect.left))
                   }}
                   onClick={() =>
                     setLightboxImageId(task.outputImages[imageIndex], task.outputImages)
@@ -446,17 +409,17 @@ export default function DetailModal() {
                   </span>
                 )}
                 <div
+                  ref={imageLabelRef}
                   data-selectable-text
-                  className="absolute top-[15px] flex items-center gap-1.5"
-                  style={{ left: imageLabelLeft }}
+                  className="absolute left-4 top-[15px] flex items-center gap-1.5"
                 >
-                  {currentImageRatio && currentImageSize ? (
+                  {measuredSize && dimensions?.width && dimensions.height ? (
                     <>
                       <span className="bg-black/50 text-white text-xs px-2 py-0.5 rounded backdrop-blur-sm font-mono">
-                        {currentImageRatio}
+                        {formatImageRatio(dimensions.width, dimensions.height)}
                       </span>
                       <span className="bg-black/50 text-white/90 text-xs px-2 py-0.5 rounded backdrop-blur-sm font-medium">
-                        {currentImageSize}
+                        {dimensions.width}×{dimensions.height}
                       </span>
                     </>
                   ) : (
@@ -849,7 +812,7 @@ export default function DetailModal() {
                       paramKey="size"
                       className="font-medium"
                       actualParams={currentActualParams}
-                      measuredSize={measuredSizeOf(parseImageSize(currentImageSize ?? ''))}
+                      measuredSize={measuredSize}
                     />
                   </div>
                   <div className="bg-card rounded-lg px-3 py-2">

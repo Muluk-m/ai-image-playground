@@ -6,15 +6,19 @@ const CANDIDATES =
 /** 当前已打开的陷阱，只有栈顶那层接管 Tab；嵌套弹窗关闭后焦点回到下面那层。 */
 const trapStack: Array<RefObject<HTMLElement | null>> = []
 
-/** 按 Tab 顺序能落到的元素：排除禁用、tabIndex<0、inert 子树和不可见的。 */
-function tabbables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(CANDIDATES)].filter(
-    (el) =>
+/** 只查需要的边界，找到后不再测量后续控件的布局。 */
+function focusEdge(root: HTMLElement, last = false) {
+  const items = root.querySelectorAll<HTMLElement>(CANDIDATES)
+  for (let i = last ? items.length - 1 : 0; i >= 0 && i < items.length; i += last ? -1 : 1) {
+    const el = items.item(i)
+    if (
       el.tabIndex >= 0 &&
       !(el as HTMLButtonElement).disabled &&
       !el.closest('[inert]') &&
-      el.getClientRects().length > 0,
-  )
+      el.getClientRects().length > 0
+    )
+      return el
+  }
 }
 
 function focusContainer(container: HTMLElement) {
@@ -49,7 +53,7 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, enable
     trapStack.push(containerRef)
 
     if (!container.contains(document.activeElement)) {
-      const first = tabbables(container)[0]
+      const first = focusEdge(container)
       if (first) first.focus({ preventScroll: true })
       else focusContainer(container)
     }
@@ -63,23 +67,17 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, enable
       )
         return
       if (trapStack[trapStack.length - 1] !== containerRef) return
-      const items = tabbables(container)
-      if (items.length === 0) {
+      const edge = focusEdge(container, !event.shiftKey)
+      if (!edge) {
         event.preventDefault()
         focusContainer(container)
         return
       }
-      const first = items[0]
-      const last = items[items.length - 1]
       const active = document.activeElement
       // 焦点停在容器本身（tabIndex=-1）时它也是边界，否则 Shift+Tab 会直接跳到背景页。
-      const outside = active === container || !container.contains(active)
-      if (event.shiftKey && (active === first || outside)) {
+      if (active === container || !container.contains(active) || active === edge) {
         event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && (active === last || outside)) {
-        event.preventDefault()
-        first.focus()
+        focusEdge(container, event.shiftKey)?.focus()
       }
     }
     document.addEventListener('keydown', onKeyDown)
@@ -94,7 +92,7 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>, enable
       if (opener?.isConnected && (!below || below.contains(opener))) {
         opener.focus({ preventScroll: true })
       } else if (below) {
-        const target = tabbables(below)[0]
+        const target = focusEdge(below)
         if (target) target.focus({ preventScroll: true })
         else focusContainer(below)
       }
