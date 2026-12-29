@@ -70,6 +70,8 @@ export default function Overlay({
 }: OverlayProps) {
   const boundaryRef = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
+  // 先写滚动锁，再由焦点管理读取可见性，避免读完布局又立即使它失效。
+  usePreventBackgroundScroll(true, openBoundaries)
   useFocusTrap(surfaceRef)
   useEffect(() => {
     closeTooltips()
@@ -79,7 +81,6 @@ export default function Overlay({
     }
   }, [])
   useCloseOnEscape(true, onClose)
-  usePreventBackgroundScroll(true, openBoundaries)
 
   // pointerdown-guard：只有 press 起点落在表面本身（非内容），click 才触发关闭
   const surfaceDownRef = useRef(false)
