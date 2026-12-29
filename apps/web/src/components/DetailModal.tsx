@@ -405,7 +405,8 @@ export default function DetailModal() {
                     const panel = imagePanelRef.current
                     const image = mainImageRef.current
                     if (!panel || !image) return
-                    if (imageIndex === 0) viewerImageLoaded('detail', task.id, outputOriginalPending)
+                    if (imageIndex === 0)
+                      viewerImageLoaded('detail', task.id, outputOriginalPending)
 
                     if (
                       currentOutputImageId &&

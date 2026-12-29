@@ -432,7 +432,7 @@ export default function TaskGrid({
   }, [submittedIds, filteredTasks, expandedSetIds, historyReady, t, scrollMargin, firstRow, items])
 
   const hasGrid = (!hero || historyReady) && filteredTasks.length > 0
-  useEffect(() => hasGrid ? observeViewerGrid(rootRef.current) : undefined, [hasGrid])
+  useEffect(() => (hasGrid ? observeViewerGrid(rootRef.current) : undefined), [hasGrid])
 
   if (hero && !historyReady) return <HomeWorksSkeleton />
 

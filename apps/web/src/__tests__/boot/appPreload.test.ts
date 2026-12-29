@@ -138,9 +138,12 @@ describe('appPreloadLinks', () => {
     const links = appPreloadLinks(output, 'assets/index.js')
     const doc = new DOMParser().parseFromString(links.join(''), 'text/html')
     expect(doc.querySelector('link[href="/assets/detail.js"]')).toBeNull()
-    expect(doc.querySelector<HTMLMetaElement>('meta[name="aip-viewer-modules"]')?.content.split(' ').sort()).toEqual([
-      '/assets/detail.js', '/assets/image.js', '/assets/zoom.js',
-    ])
+    expect(
+      doc
+        .querySelector<HTMLMetaElement>('meta[name="aip-viewer-modules"]')
+        ?.content.split(' ')
+        .sort(),
+    ).toEqual(['/assets/detail.js', '/assets/image.js', '/assets/zoom.js'])
   })
 
   it('找不到 App 分片就什么都不加，不猜', () => {

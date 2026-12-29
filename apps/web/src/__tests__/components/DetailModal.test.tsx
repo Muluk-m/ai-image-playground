@@ -89,18 +89,30 @@ it.each(['pending', 'loaded'])('放大共用 %s 原图，最后一个窗口关�
   }
   vi.stubGlobal('URL', TestURL)
   let finish!: (blob: Blob) => void
-  loadLocalOriginal.mockReturnValueOnce(new Promise<Blob>((resolve) => { finish = resolve }))
+  loadLocalOriginal.mockReturnValueOnce(
+    new Promise<Blob>((resolve) => {
+      finish = resolve
+    }),
+  )
   const complete = () => act(async () => finish(new Blob(['original'])))
   try {
     await act(async () => root.render(<DetailModal />))
     if (phase === 'loaded') await complete()
     await act(async () => {
       mainImage()!.click()
-      root.render(<><DetailModal /><Lightbox /></>)
+      root.render(
+        <>
+          <DetailModal />
+          <Lightbox />
+        </>,
+      )
     })
     if (phase === 'pending') await complete()
     const images = document.body.querySelectorAll<HTMLImageElement>('img.saveable-image')
-    expect(Array.from(images, (image) => image.src)).toEqual(['blob:shared-original', 'blob:shared-original'])
+    expect(Array.from(images, (image) => image.src)).toEqual([
+      'blob:shared-original',
+      'blob:shared-original',
+    ])
     expect(loadLocalOriginal).toHaveBeenCalledTimes(1)
     expect(create).toHaveBeenCalledTimes(1)
     await act(async () => root.render(<DetailModal />))

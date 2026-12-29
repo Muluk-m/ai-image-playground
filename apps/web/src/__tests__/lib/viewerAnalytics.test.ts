@@ -27,8 +27,14 @@ it('counts only the first load for the current opening, separately for stacked v
   now.mockReturnValue(70)
   viewerImageLoaded('lightbox', 'pixels', false)
   expect(vi.mocked(trackEvent).mock.calls.map(([event]) => event)).toEqual([
-    { event: 'viewer_image_loaded', properties: { viewer: 'detail', preview: true, duration_ms: 15 } },
-    { event: 'viewer_image_loaded', properties: { viewer: 'lightbox', preview: false, duration_ms: 30 } },
+    {
+      event: 'viewer_image_loaded',
+      properties: { viewer: 'detail', preview: true, duration_ms: 15 },
+    },
+    {
+      event: 'viewer_image_loaded',
+      properties: { viewer: 'lightbox', preview: false, duration_ms: 30 },
+    },
   ])
 })
 

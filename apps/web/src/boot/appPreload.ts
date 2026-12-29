@@ -71,13 +71,17 @@ export function appPreloadLinks(bundle: Bundle | undefined, entry: string | unde
   // 只写清单，首屏不下载。作品区可见后再预取两个查看器及其静态依赖。
   const viewers = new Set<string>()
   for (const output of Object.values(bundle)) {
-    if (output.type === 'chunk' && output.isDynamicEntry &&
-      output.moduleIds.some((id) => /\/src\/components\/(DetailModal|Lightbox)\.tsx$/.test(id))) {
+    if (
+      output.type === 'chunk' &&
+      output.isDynamicEntry &&
+      output.moduleIds.some((id) => /\/src\/components\/(DetailModal|Lightbox)\.tsx$/.test(id))
+    ) {
       staticGraph(output.fileName, viewers)
     }
   }
   const paths = [...viewers].filter((file) => !eager.has(file) && !scripts.has(file))
-  if (paths.length) links.push(`<meta name="${VIEWER_MODULES_META}" content="/${paths.join(' /')}">`)
+  if (paths.length)
+    links.push(`<meta name="${VIEWER_MODULES_META}" content="/${paths.join(' /')}">`)
   return links
 }
 

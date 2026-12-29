@@ -5,7 +5,9 @@ export function observeViewerGrid(grid: HTMLElement | null) {
   if (!grid || typeof IntersectionObserver === 'undefined') return
   const modules = document.querySelector<HTMLMetaElement>(`meta[name="${VIEWER_MODULES_META}"]`)
   if (!modules) return
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  const connection = (
+    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  ).connection
   let idle: number | undefined
   let timer: number | undefined
   function cancel() {
@@ -13,8 +15,14 @@ export function observeViewerGrid(grid: HTMLElement | null) {
     if (timer !== undefined) window.clearTimeout(timer)
   }
   const preload = () => {
-    if (!modules.isConnected || document.hidden || !navigator.onLine || connection?.saveData ||
-      ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')) return
+    if (
+      !modules.isConnected ||
+      document.hidden ||
+      !navigator.onLine ||
+      connection?.saveData ||
+      ['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
+    )
+      return
     modules.remove()
     for (const path of modules.content.split(' ')) {
       const link = document.createElement('link')
