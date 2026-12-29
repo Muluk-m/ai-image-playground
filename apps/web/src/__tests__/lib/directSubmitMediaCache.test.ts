@@ -87,6 +87,11 @@ function makeLargePngDataUrl(seed: number): string {
   return `data:image/png;base64,${btoa(binary)}`
 }
 
+const SMALL_A =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgAAIAAAUAAeImBZsAAAAASUVORK5CYII='
+const SMALL_B =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAQAAAD4v3mOAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC'
+
 describe('directSubmitMediaCache', () => {
   beforeEach(() => {
     state.uploadSpy.mockReset()
@@ -349,19 +354,43 @@ describe('directSubmitMediaCache', () => {
     expect(state.uploadSpy).toHaveBeenCalledTimes(3)
   })
 
-  it('continues warming later eligible images after skipping small images in the same batch', async () => {
+  it('gives background slots to large images before small ones', async () => {
     state.uploadSpy.mockImplementation(() => new Promise(() => {}))
-    const smallA =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgAAIAAAUAAeImBZsAAAAASUVORK5CYII='
-    const smallB =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAQAAAD4v3mOAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC'
     const largeC = makeLargePngDataUrl(99)
 
-    // Budget is 2, batch has 3 images where first 2 are below upload threshold.
-    warmDirectSubmitMedia([smallA, smallB, largeC])
+    // Budget is 2, batch has 3 images: the large one must not lose its slot to the small ones.
+    warmDirectSubmitMedia([SMALL_A, SMALL_B, largeC])
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+    expect(state.uploadSpy).toHaveBeenCalledTimes(2)
     expect(state.uploadSpy.mock.calls[0]?.[0]).toBe(largeC)
+  })
+
+  it('reuses a warmed small image on submit', async () => {
+    state.uploadSpy.mockResolvedValue({ id: 'small-1', leaseExpiresAt: Date.now() + 60 * 60_000 })
+    warmDirectSubmitMedia([SMALL_A])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(await resolveDirectSubmitMedia(SMALL_A)).toEqual({
+      url: 'aip-media:small-1',
+      promoted: true,
+      cacheHit: true,
+    })
+    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('inlines a small image without waiting, then reuses it on the next submit', async () => {
+    let finish!: (value: { id: string; leaseExpiresAt: number }) => void
+    state.uploadSpy.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+
+    const inline = { url: SMALL_A, promoted: false, cacheHit: false }
+    expect(await resolveDirectSubmitMedia(SMALL_A)).toEqual(inline)
+    // Still uploading: a second submit neither waits nor starts another upload.
+    expect(await resolveDirectSubmitMedia(SMALL_A)).toEqual(inline)
+    expect(state.uploadSpy).toHaveBeenCalledTimes(1)
+
+    finish({ id: 'small-1', leaseExpiresAt: Date.now() + 60 * 60_000 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect((await resolveDirectSubmitMedia(SMALL_A)).url).toBe('aip-media:small-1')
   })
 })
