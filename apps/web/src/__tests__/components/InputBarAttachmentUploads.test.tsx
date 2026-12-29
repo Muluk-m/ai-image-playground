@@ -108,7 +108,7 @@ describe('首页交给智能体的参考图（BUG-27）', () => {
   it('读盘失败时保留可用图，移除失败图后恢复发送', () => {
     uploads.set(GOOD, { state: 'ready' })
     mountWith([GOOD, ''])
-    expect(primed.at(-1)).toEqual([GOOD])
+    expect(primed[primed.length - 1]).toEqual([GOOD])
     act(() =>
       useStore.setState({
         inputImages: [
