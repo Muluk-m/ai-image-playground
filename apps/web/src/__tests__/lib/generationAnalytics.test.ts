@@ -158,13 +158,19 @@ it('subtracts multiple hidden periods before mounting and attributes only the la
   change(130, 'hidden')
   change(170, 'visible')
   now = 200
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(private callback: IntersectionObserverCallback) {}
-    observe() {
-      this.callback([{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
-    }
-    disconnect() {}
-  })
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        )
+      }
+      disconnect() {}
+    },
+  )
   const img = document.createElement('img')
   document.body.append(img)
   Object.defineProperty(img, 'naturalWidth', { value: 720 })
@@ -174,8 +180,11 @@ it('subtracts multiple hidden periods before mounting and attributes only the la
   expect(trackEvent).toHaveBeenLastCalledWith({
     event: 'generation_result_visible',
     properties: expect.objectContaining({
-      render_ms: 100, render_hidden_ms: 60, render_foreground_ms: 40,
-      thumbnail_ms: 25, thumbnail_worker: true,
+      render_ms: 100,
+      render_hidden_ms: 60,
+      render_foreground_ms: 40,
+      thumbnail_ms: 25,
+      thumbnail_worker: true,
     }),
   })
   recordGenerationDelivery(task)

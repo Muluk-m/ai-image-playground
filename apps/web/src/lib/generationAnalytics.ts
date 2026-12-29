@@ -137,7 +137,8 @@ function visibilityChanged() {
 function renderTiming(delivery: Delivery, now: number) {
   if (delivery.fetched === undefined) return
   const render_ms = Math.round(now - delivery.fetched)
-  const hidden = (delivery.hiddenMs ?? 0) + (delivery.hiddenSince === undefined ? 0 : now - delivery.hiddenSince)
+  const hidden =
+    (delivery.hiddenMs ?? 0) + (delivery.hiddenSince === undefined ? 0 : now - delivery.hiddenSince)
   const render_hidden_ms = Math.min(render_ms, Math.round(hidden))
   return { render_ms, render_hidden_ms, render_foreground_ms: render_ms - render_hidden_ms }
 }
@@ -145,7 +146,10 @@ function renderTiming(delivery: Delivery, now: number) {
 export function recordThumbnailReady(taskId: string, started: number, worker: boolean) {
   const delivery = deliveries.get(taskId)
   if (!delivery?.intent.current() || delivery.visible) return
-  delivery.thumbnail = { thumbnail_ms: Math.round(performance.now() - started), thumbnail_worker: worker }
+  delivery.thumbnail = {
+    thumbnail_ms: Math.round(performance.now() - started),
+    thumbnail_worker: worker,
+  }
 }
 
 export function mediaFetchStarted(taskId: string) {

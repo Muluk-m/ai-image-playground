@@ -6,7 +6,12 @@ import type { StoredImage, StoredImageThumbnail, TaskRecord } from '../types'
 import { accountScope, scopedStorageName } from './authScope'
 import type { DownloadedImage } from './imageApiShared'
 import { bytesToDataUrl } from './imageBytes'
-import { THUMBNAIL_QUALITY, THUMBNAIL_VERSION, type Thumbnail, thumbnailSize } from './imagePreprocessing/thumbnail'
+import {
+  THUMBNAIL_QUALITY,
+  THUMBNAIL_VERSION,
+  type Thumbnail,
+  thumbnailSize,
+} from './imagePreprocessing/thumbnail'
 import { renderThumbnailInWorker } from './imagePreprocessing/thumbnailWorker'
 import type { LegacyProductJob, LegacyStoryboardRecord } from './legacyProductHistory'
 import type { PlatformGenerationRow } from './platformGenerations'

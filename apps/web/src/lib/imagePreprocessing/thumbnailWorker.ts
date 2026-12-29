@@ -23,7 +23,8 @@ export function warmThumbnailWorker() {
     typeof Worker === 'undefined' ||
     typeof OffscreenCanvas === 'undefined' ||
     typeof createImageBitmap === 'undefined'
-  ) return
+  )
+    return
   try {
     worker = new Worker(new URL('./thumbnail.worker.ts', import.meta.url), { type: 'module' })
     worker.onerror = () => {

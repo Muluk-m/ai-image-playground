@@ -63,16 +63,24 @@ it('persists only the downloaded range and reads both legacy and binary original
   }
 })
 
-it.each(['unsupported', 'worker-error'])('shares the first decoded thumbnail with storage after %s', async (mode) => {
+it.each([
+  'unsupported',
+  'worker-error',
+])('shares the first decoded thumbnail with storage after %s', async (mode) => {
   setClientStorageScope(`first-decoded-thumbnail-${mode}`)
   if (mode === 'worker-error') {
     vi.stubGlobal('OffscreenCanvas', class {})
     vi.stubGlobal('createImageBitmap', vi.fn())
-    vi.stubGlobal('Worker', class {
-      onerror?: () => void
-      postMessage() { this.onerror?.() }
-      terminate() {}
-    })
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onerror?: () => void
+        postMessage() {
+          this.onerror?.()
+        }
+        terminate() {}
+      },
+    )
   }
   vi.stubGlobal('crypto', webcrypto)
   const src = 'data:image/webp;base64,dGh1bWI='
