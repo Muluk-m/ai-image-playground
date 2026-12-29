@@ -47,6 +47,21 @@ export interface PlatformGenerationRow {
   fetchedAt: number
 }
 
+// 平台缓存整批替换。时间线、作品筛选和每张卡共用这批记录的索引。
+const indexes = new WeakMap<
+  readonly PlatformGenerationRow[],
+  ReadonlyMap<string, PlatformGenerationRow>
+>()
+
+export function generationIndex(rows: readonly PlatformGenerationRow[]) {
+  const cached = indexes.get(rows)
+  if (cached) return cached
+  const index = new Map<string, PlatformGenerationRow>()
+  for (const row of rows) index.set(row.id, row)
+  indexes.set(rows, index)
+  return index
+}
+
 /** 落盘只为下次打开时第一帧有东西看，不做无限增长的本机副本；内存里不设上限。 */
 const MAX_CACHED = 500
 
@@ -144,7 +159,7 @@ export async function receivePlatformPage(
     if (inWindow) dropped.push(row.id)
     else kept.push(row)
   }
-  const previousById = new Map(previous.map((row) => [row.id, row]))
+  const previousById = generationIndex(previous)
   const now = Date.now()
   const received = items.map((item): PlatformGenerationRow => {
     const prior = previousById.get(item.id)
@@ -292,7 +307,7 @@ export function mergeHistory(
   rows: readonly PlatformGenerationRow[],
   pending: Readonly<Record<string, boolean>> = {},
 ): TaskRecord[] {
-  const remoteById = new Map(rows.map((row) => [row.id, row]))
+  const remoteById = generationIndex(rows)
   const owned = new Set<string>()
   for (const task of tasks) {
     owned.add(task.id)
@@ -306,8 +321,8 @@ export function mergeHistory(
     )
     if (!remote || remote.record.status === 'queued' || remote.record.status === 'in_progress')
       return task
-    const settled = taskFromGeneration(remote.record)
     if (task.status === 'done' && task.outputImages.length) return task
+    const settled = taskFromGeneration(remote.record)
     // 本机完成的视频任务在队列期 outputImages 为空；云端归档就绪后接过持久化 `aip-media:` 引用。
     if (
       task.status === 'done' &&

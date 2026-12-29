@@ -19,6 +19,7 @@ import {
 import { image26DegradeNoticeKey } from '../lib/gptQuote'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, getParamDisplay, measuredSizeOf } from '../lib/paramDisplay'
+import { generationIndex } from '../lib/platformGenerations'
 import {
   downloadTaskVideo,
   formatVideoDuration,
@@ -77,9 +78,9 @@ export default function TaskCard({
       setRetrying(false)
     }
   }
-  const platformGenerations = useStore((s) => s.platformGenerations)
-  const canvasWork =
-    workSource(task, new Map(platformGenerations.map((row) => [row.id, row]))) === 'canvas'
+  const canvasWork = useStore(
+    (s) => workSource(task, generationIndex(s.platformGenerations)) === 'canvas',
+  )
   const videoTask = isVideoTask(task)
   const videoUrl = videoTask && task.status === 'done' ? taskVideoOutputUrl(task) : null
   const hasOutput = hasTaskOutput(task)
@@ -118,7 +119,7 @@ export default function TaskCard({
   const [swipeStartedSelected, setSwipeStartedSelected] = useState(false)
   const [swipeActionActive, setSwipeActionActive] = useState(false)
   const toggleTaskSelection = useStore((s) => s.toggleTaskSelection)
-  const settings = useStore((s) => s.settings)
+  const alwaysShowRetryButton = useStore((s) => s.settings.alwaysShowRetryButton)
   const activity = activityFromRecord(task)
   const terminal = generationTerminalPhase(activity.phase)
   const typicalMs = useStore((s) =>
@@ -646,7 +647,7 @@ export default function TaskCard({
                 className="flex w-full items-center justify-between flex-shrink-0 mt-0.5 max-sm:col-span-2 max-sm:m-0 max-sm:border-t max-sm:[&>button]:h-11 max-sm:[&>button]:flex-1 sm:w-auto sm:justify-end sm:gap-1"
                 onClick={(e) => e.stopPropagation()}
               >
-                {(task.status === 'error' || settings.alwaysShowRetryButton) &&
+                {(task.status === 'error' || alwaysShowRetryButton) &&
                   !(task.status === 'done' && !hasOutput) && (
                     <Hint tooltip={t('action.retryTask')}>
                       <Button

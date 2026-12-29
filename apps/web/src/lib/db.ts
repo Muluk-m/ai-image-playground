@@ -380,7 +380,15 @@ export async function getImageThumbnail(id: string): Promise<StoredImageThumbnai
   }
 
   const image = await getImageRow(id)
-  if (!image) return undefined
+  return image && backfillImageThumbnail(image)
+}
+
+/** 调度器已经为限制解码并发读出了原图，直接用这份快照补图。 */
+export async function backfillImageThumbnail(
+  image: ImageRow,
+): Promise<StoredImageThumbnail | undefined> {
+  const current = accountScope()
+  const { id } = image
   const legacyImage = image as StoredImage & Partial<StoredImageThumbnail>
   if (legacyImage.thumbnailDataUrl && legacyImage.thumbnailVersion === THUMBNAIL_VERSION) {
     const thumbnail: StoredImageThumbnail = {
@@ -391,14 +399,11 @@ export async function getImageThumbnail(id: string): Promise<StoredImageThumbnai
       thumbnailVersion: THUMBNAIL_VERSION,
     }
     await putImageThumbnail(thumbnail)
-    if ((!image.width || !image.height) && thumbnail.width && thumbnail.height) {
-      await putImage({ ...image, width: thumbnail.width, height: thumbnail.height })
-    }
     return thumbnail
   }
 
   const metadata = await safeCreateImageThumbnail(imageSourceOf(image))
-  if (!metadata.thumbnailDataUrl) return undefined
+  if (!metadata.thumbnailDataUrl || !current()) return undefined
   const thumbnail: StoredImageThumbnail = {
     id,
     thumbnailDataUrl: metadata.thumbnailDataUrl,
@@ -408,6 +413,7 @@ export async function getImageThumbnail(id: string): Promise<StoredImageThumbnai
   }
   await putImageThumbnail(thumbnail)
   if (
+    current() &&
     metadata.width &&
     metadata.height &&
     (image.width !== metadata.width || image.height !== metadata.height)

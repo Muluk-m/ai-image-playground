@@ -21,6 +21,7 @@ import { activityFromRecord, showsGenerationTimer } from '../lib/generationActiv
 import { generationResultRef } from '../lib/generationAnalytics'
 import { loadImageOriginal } from '../lib/imageSource'
 import { ActualValueBadge, DetailParamValue, measuredSizeOf } from '../lib/paramDisplay'
+import { generationIndex } from '../lib/platformGenerations'
 import { taskErrorText, taskRecordErrorText } from '../lib/taskError'
 import { downloadTaskVideo, hasTaskOutput, isVideoTask, taskVideoOutputUrl } from '../lib/taskVideo'
 import { viewerImageLoaded, viewerOpened } from '../lib/viewerAnalytics'
@@ -78,10 +79,7 @@ export default function DetailModal() {
   )
 
   // 对话里出的图能回到那个项目；快速生成的没有。画布入选带来源标签。
-  const generationRows = useMemo(
-    () => new Map(platformGenerations.map((row) => [row.id, row])),
-    [platformGenerations],
-  )
+  const generationRows = generationIndex(platformGenerations)
   const projectId = useMemo(
     () => (task ? workProjectId(task, generationRows) : null),
     [task, generationRows],

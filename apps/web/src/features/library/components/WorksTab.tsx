@@ -32,6 +32,7 @@ import { useTranslation } from '../../../i18n'
 import { getGenerationRetention, isClientCapabilityEnabled } from '../../../lib/clientCapabilities'
 import { generationResultRef } from '../../../lib/generationAnalytics'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
+import { generationIndex } from '../../../lib/platformGenerations'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
 import { observeViewerGrid } from '../../../lib/viewerPreload'
@@ -99,7 +100,7 @@ export default function WorksTab({ search }: { search: string }) {
   const historyReady = useSyncExternalStore(subscribeHistoryReady, isHistoryReady, () => false)
   const [filter, setFilter] = useState<WorksFilter>('all')
   const [mediaFilter, setMediaFilter] = useState<WorksMediaFilter>('all')
-  const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
+  const rowsById = generationIndex(rows)
   const [selecting, setSelecting] = useState(false)
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const choosing = useStore((s) => s.selectedTaskIds.length > 0) || selecting

@@ -1,12 +1,13 @@
 import { i18next, UserFacingError } from '../i18n'
-import type { TaskParams, TaskRecord } from '../types'
+import type { StoredImageThumbnail, TaskParams, TaskRecord } from '../types'
+import { accountScope } from './authScope'
 import { compressInputImageDataUrls } from './compressInputImage'
 import {
+  backfillImageThumbnail,
   CURRENT_THUMBNAIL_VERSION,
   createDownloadedThumbnail,
   getImage,
   getImageRow,
-  getImageThumbnail,
   getStoredFreshImageThumbnail,
   storeDownloadedImage,
   storeImage,
@@ -24,8 +25,8 @@ const thumbnailCache = new Map<
   string,
   { dataUrl: string; width?: number; height?: number; thumbnailVersion?: number }
 >()
-const thumbnailBackfillIds = new Map<string, 'visible' | 'background'>()
-const thumbnailBackfillRunningIds = new Set<string>()
+const visibleThumbnails = new Set<string>()
+const backgroundThumbnails = new Set<string>()
 const thumbnailSubscribers = new Map<
   string,
   Set<(thumbnail: { dataUrl: string; width?: number; height?: number }) => void>
@@ -47,7 +48,8 @@ export function deleteCachedImageAndThumbnail(id: string): void {
 export function clearImageCaches(): void {
   imageCache.clear()
   thumbnailCache.clear()
-  thumbnailBackfillIds.clear()
+  visibleThumbnails.clear()
+  backgroundThumbnails.clear()
 }
 
 export function getCachedImage(id: string): string | undefined {
@@ -238,22 +240,26 @@ export function scheduleThumbnailBackfill(
   priority: 'visible' | 'background' = 'background',
 ) {
   for (const id of ids) {
-    if (getCachedThumbnail(id) || thumbnailBackfillRunningIds.has(id)) continue
-    const currentPriority = thumbnailBackfillIds.get(id)
-    if (!currentPriority || priority === 'visible') thumbnailBackfillIds.set(id, priority)
+    // 读取期间原图可能才同步到本机，允许刷新再次入队。下一轮会先检查缓存。
+    if (getCachedThumbnail(id)) continue
+    if (priority === 'visible') {
+      backgroundThumbnails.delete(id)
+      visibleThumbnails.add(id)
+    } else if (!visibleThumbnails.has(id)) {
+      backgroundThumbnails.add(id)
+    }
   }
   scheduleThumbnailBackfillTick()
 }
 
 function scheduleThumbnailBackfillTick() {
-  if (thumbnailBackfillScheduled || thumbnailBackfillIds.size === 0) return
+  if (thumbnailBackfillScheduled || (!visibleThumbnails.size && !backgroundThumbnails.size)) return
   thumbnailBackfillScheduled = true
 
   const run = () => {
-    thumbnailBackfillScheduled = false
-    // The tick can outlive its page, so a rejection here has nowhere to go.
-    processNextThumbnailBackfill().catch((err) => {
-      console.warn('thumbnail backfill scheduling failed', err)
+    void processNextThumbnailBackfill().finally(() => {
+      thumbnailBackfillScheduled = false
+      scheduleThumbnailBackfillTick()
     })
   }
 
@@ -265,81 +271,63 @@ function scheduleThumbnailBackfillTick() {
 }
 
 async function processNextThumbnailBackfill() {
-  if (thumbnailBackfillRunningIds.size > 0) return
-
-  const ids = await getNextThumbnailBackfillBatch()
-  for (const id of ids) startThumbnailBackfill(id)
-
-  if (thumbnailBackfillIds.size > 0) scheduleThumbnailBackfillTick()
-}
-
-async function getNextThumbnailBackfillBatch() {
-  const candidates = getOrderedThumbnailBackfillIds().slice(0, MAX_THUMBNAIL_BACKFILL_CONCURRENT)
-  if (candidates.length === 0) return []
-
-  const sizes = await Promise.all(
-    candidates.map(async (id) => {
+  const current = accountScope()
+  const running: Promise<void>[] = []
+  let limit = MAX_THUMBNAIL_BACKFILL_CONCURRENT
+  for (let count = 0; count < MAX_THUMBNAIL_BACKFILL_CONCURRENT; count++) {
+    const queue = visibleThumbnails.size ? visibleThumbnails : backgroundThumbnails
+    const id = queue.values().next().value
+    if (id === undefined || !current()) break
+    queue.delete(id)
+    if (getCachedThumbnail(id)) continue
+    try {
+      // 排队期间可能已经补好。逐张读，遇到大图就停，不预读后面几张原图。
+      const stored = await getStoredFreshImageThumbnail(id)
+      if (!current()) break
+      if (stored) {
+        publishThumbnail(stored)
+        continue
+      }
       const image = await getImageRow(id)
-      return { width: image?.width, height: image?.height }
-    }),
-  )
-  const concurrency = getThumbnailConcurrencyForBatch(sizes)
-  const selected = candidates.slice(0, concurrency)
-  for (const id of selected) thumbnailBackfillIds.delete(id)
-  return selected
+      if (!current()) break
+      if (!image) continue
+      limit = Math.min(limit, thumbnailConcurrency(image))
+      if (running.length >= limit) {
+        await Promise.all(running)
+        if (!current()) break
+        running.length = 0
+      }
+      running.push(
+        backfillImageThumbnail(image)
+          .then((thumbnail) => {
+            if (thumbnail && current()) publishThumbnail(thumbnail)
+          })
+          .catch(() => {
+            // 写入失败时允许下次预览再补。
+          }),
+      )
+    } catch {
+      // 单张读取失败不影响同批其他卡片。
+      continue
+    }
+    if (running.length >= limit) break
+  }
+  await Promise.all(running)
 }
 
-function getOrderedThumbnailBackfillIds() {
-  const visible: string[] = []
-  const background: string[] = []
-  for (const [id, priority] of thumbnailBackfillIds) {
-    if (priority === 'visible') visible.push(id)
-    else background.push(id)
-  }
-  return [...visible, ...background]
-}
-
-function getThumbnailConcurrencyForBatch(sizes: Array<{ width?: number; height?: number }>) {
-  let maxMegapixels = 0
-  for (const { width, height } of sizes) {
-    if (!width || !height) return 1
-    maxMegapixels = Math.max(maxMegapixels, (width * height) / 1_000_000)
-  }
-  const megapixels = maxMegapixels
+function thumbnailConcurrency({ width, height }: { width?: number; height?: number }) {
+  if (!width || !height) return 1
+  const megapixels = (width * height) / 1_000_000
   if (megapixels >= 8) return 1
   if (megapixels >= 4) return 2
   if (megapixels >= 2) return 3
   return 4
 }
 
-function startThumbnailBackfill(id: string) {
-  thumbnailBackfillRunningIds.add(id)
-
-  void (async () => {
-    if (getCachedThumbnail(id)) return
-
-    const thumbnail = await getImageThumbnail(id)
-    if (thumbnail?.thumbnailDataUrl) {
-      cacheThumbnail(id, {
-        dataUrl: thumbnail.thumbnailDataUrl,
-        width: thumbnail.width,
-        height: thumbnail.height,
-        thumbnailVersion: thumbnail.thumbnailVersion,
-      })
-      notifyImageThumbnail(id, {
-        dataUrl: thumbnail.thumbnailDataUrl,
-        width: thumbnail.width,
-        height: thumbnail.height,
-      })
-    }
-  })()
-    .catch(() => {
-      // Keep thumbnail generation best-effort; cards remain on placeholders if it fails.
-    })
-    .finally(() => {
-      thumbnailBackfillRunningIds.delete(id)
-      scheduleThumbnailBackfillTick()
-    })
+function publishThumbnail(thumbnail: StoredImageThumbnail) {
+  const { id, thumbnailDataUrl: dataUrl, width, height, thumbnailVersion } = thumbnail
+  cacheThumbnail(id, { dataUrl, width, height, thumbnailVersion })
+  notifyImageThumbnail(id, { dataUrl, width, height })
 }
 
 function hasActualParams(params: Partial<TaskParams> | undefined): params is Partial<TaskParams> {

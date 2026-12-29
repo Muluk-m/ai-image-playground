@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import TaskCard from '../../components/TaskCard'
 import { ActualValueBadge } from '../../lib/paramDisplay'
+import { useStore } from '../../store'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -60,6 +61,34 @@ it('keeps every tag inside the card: tags may shrink to the row width and trunca
   }
   // 名字被省略时悬停仍能看到全名。
   expect(tags[0].getAttribute('title')).toBeTruthy()
+})
+
+it('平台缓存整批更新后，按请求 id 增删本机卡片的画布标签', () => {
+  const noop = () => {}
+  act(() =>
+    root.render(
+      <TaskCard
+        task={{ ...task, bffRequestId: 'remote' }}
+        onReuse={noop}
+        onEditOutputs={noop}
+        onSendToCanvas={noop}
+        onDelete={noop}
+        onClick={noop}
+      />,
+    ),
+  )
+  const tags = () => host.querySelector('[data-tag-scroll-area]')?.textContent
+  expect(tags()).not.toContain('画布')
+  act(() => {
+    useStore.setState({
+      platformGenerations: [
+        { id: 'remote', record: { source: { kind: 'canvas' } }, fetchedAt: 1 },
+      ] as never,
+    })
+  })
+  expect(tags()).toContain('画布')
+  act(() => useStore.setState({ platformGenerations: [] }))
+  expect(tags()).not.toContain('画布')
 })
 
 it('详情弹窗用的 ActualValueBadge 不截断，多行 revised prompt 能完整显示', () => {
