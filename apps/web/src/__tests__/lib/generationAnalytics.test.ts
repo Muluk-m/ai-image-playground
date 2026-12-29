@@ -51,7 +51,11 @@ it('links fan-out to one intent and counts only the first loaded result visible 
   now = 100
   const finish = mediaFetchStarted('task')
   now = 140
-  finish?.(2)
+  finish?.(2, { direct_count: 1, fallback_count: 1, output_bytes: 5000 })
+  expect(trackEvent).toHaveBeenCalledWith({
+    event: 'generation_media_fetched',
+    properties: { task_id: 'task', output_count: 2, fetch_ms: 40, direct_count: 1, fallback_count: 1, output_bytes: 5000 },
+  })
   const img = document.createElement('img')
   document.body.append(img)
   Object.defineProperty(img, 'naturalWidth', { value: 100 })

@@ -652,6 +652,11 @@ it('多图作品只删一张：列表封面顺延、详情不再返回那张，�
   expect(first.status).toBe(200)
   expect(await first.json()).toEqual({ generationDeleted: false })
   expect(await outputs()).toEqual([1, 2])
+  const status = await request(`/v1/queue/requests/${id}/status?direct=1`, deviceB)
+  const { images } = (await status.json()).result
+  expect(images[0].direct).toBeUndefined()
+  expect(images[1].direct.bytes).toBe(png.byteLength)
+  expect(images[2].direct.bytes).toBe(png.byteLength)
   const [item] = (await (await request('/api/generations', deviceB)).json()).items
   expect(item.cover.index).toBe(1)
   expect(item.outputCount).toBe(2)
@@ -694,6 +699,22 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   expect(detail.outputs).toHaveLength(1)
   const mediaId = detail.outputs[0].mediaId
   expect(detail.outputs[0]).toMatchObject({ index: 0, width: 8, height: 6 })
+  const statusPath = `/v1/queue/requests/${id}/status`
+  const normal = await request(statusPath, deviceA)
+  expect((await normal.json()).result.images[0].direct).toBeUndefined()
+  const signed = await request(`${statusPath}?direct=1`, deviceB)
+  expect(signed.headers.get('cache-control')).toContain('no-store')
+  const { direct } = (await signed.json()).result.images[0]
+  expect(direct.bytes).toBe(original.byteLength)
+  expect(await durable.read(new URL(direct.url).pathname.slice(1))).toEqual(new Uint8Array(original))
+  expect((await request(`${statusPath}?direct=1`, stranger)).status).toBe(404)
+  const sign = spyOn(durable, 'sign').mockImplementationOnce(() => { throw new Error('unavailable') })
+  try {
+    const unsigned = await request(`${statusPath}?direct=1`, deviceA)
+    expect(await unsigned.json()).toEqual(await (await request(statusPath, deviceA)).json())
+  } finally {
+    sign.mockRestore()
+  }
   const { objectStore } = await import('../../lib/objectStore')
   const read = spyOn(durable, 'read')
   try {

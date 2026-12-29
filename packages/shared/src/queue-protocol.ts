@@ -251,6 +251,8 @@ export interface StatusResponse {
 export interface ResultImageMeta {
   index: number
   mime: string
+  /** 仅供本次取图，短时签名不可持久化、上报或作为上游原始地址展示。 */
+  direct?: { url: string; bytes: number }
   /** OpenAI revised_prompt 或 Gemini text part；可空 */
   revised_prompt?: string
   /** 像素尺寸（OpenAI 不一定返；Gemini 通过 BFF 自己解析） */
