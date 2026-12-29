@@ -33,6 +33,7 @@ import { generationResultRef } from '../../../lib/generationAnalytics'
 import { isHistoryReady, subscribeHistoryReady } from '../../../lib/historyReady'
 import { formatVideoDuration, isVideoTask, taskVideoOutputUrl } from '../../../lib/taskVideo'
 import { cn } from '../../../lib/utils'
+import { observeViewerGrid } from '../../../lib/viewerPreload'
 import {
   matchesWorksFilter,
   matchesWorksMediaFilter,
@@ -280,6 +281,7 @@ interface GridProps {
 function WorksGrid({ tasks, rowsById, hasMore, loading, onLoadMore, selecting }: GridProps) {
   const compact = useCompact()
   const [node, setNode] = useState<HTMLDivElement | null>(null)
+  useEffect(() => observeViewerGrid(node), [node])
   const [width, setWidth] = useState(0)
   const [scrollMargin, setScrollMargin] = useState(0)
   const selectedTaskIds = useStore((s) => s.selectedTaskIds)

@@ -79,6 +79,7 @@ export const ANALYTICS_EVENTS = {
       account_data_ms: 'number',
       workspace_ms: 'number',
     },
+    viewer_image_loaded: { viewer: 'string', preview: 'boolean', duration_ms: 'number' },
     composer_ready: {
       duration_ms: 'number',
       has_prompt: 'boolean',

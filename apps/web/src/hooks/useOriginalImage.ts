@@ -1,45 +1,73 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
+import { onClientStorageScopeChange, scopedStorageName } from '../lib/authScope'
 import { mediaIdentity, resolveMediaBlob } from '../lib/cloudMedia'
 import { loadLocalOriginal } from '../lib/imageSource'
 
 interface Original {
-  id: string
-  attempt: number
   src: string
   blob?: Blob
 }
 
-// Each viewer owns its URL. Export retains the Blob even after the viewer closes.
+interface OpenImage {
+  controller: AbortController
+  listeners: Set<() => void>
+  image?: Original
+}
+
+// 只共享正在查看的原图。详情和灯箱都关闭后不持有像素，导出仍可持有 Blob。
+const openImages = new Map<string, OpenImage>()
+
+async function readOriginal(entry: OpenImage, id: string) {
+  const { signal } = entry.controller
+  try {
+    const source = mediaIdentity(id)
+      ? await resolveMediaBlob(id, 'original', true, signal)
+      : await loadLocalOriginal(id)
+    if (signal.aborted) return
+    entry.image =
+      source && typeof source !== 'string'
+        ? { src: URL.createObjectURL(source), blob: source }
+        : { src: source ?? '' }
+  } catch {
+    if (signal.aborted) return
+    entry.image = { src: '' }
+  }
+  for (const notify of entry.listeners) notify()
+}
+
+const currentScope = () => scopedStorageName('media')
+const empty = () => undefined
+
 export function useOriginalImage(id: string | null, attempt = 0) {
-  const [image, setImage] = useState<Original>()
-  useEffect(() => {
-    if (!id) {
-      setImage(undefined)
-      return
-    }
-    const controller = new AbortController()
-    let url: string | undefined
-    async function load(ref: string) {
-      try {
-        const source = mediaIdentity(ref)
-          ? await resolveMediaBlob(ref, 'original', true, controller.signal)
-          : await loadLocalOriginal(ref)
-        if (controller.signal.aborted) return
-        if (typeof source === 'string') {
-          setImage({ id: ref, attempt, src: source })
-          return
-        }
-        if (source) url = URL.createObjectURL(source)
-        setImage({ id: ref, attempt, src: url ?? '', blob: source })
-      } catch {
-        if (!controller.signal.aborted) setImage({ id: ref, attempt, src: '' })
+  const scope = useSyncExternalStore(onClientStorageScopeChange, currentScope, currentScope)
+  const key = id && `${scope}:${id}`
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!id || !key) return empty
+      let entry = openImages.get(key)
+      if (!entry) {
+        entry = { controller: new AbortController(), listeners: new Set() }
+        openImages.set(key, entry)
+        void readOriginal(entry, id)
+      } else if (entry.image?.src === '' && attempt > 0) {
+        entry.image = undefined
+        void readOriginal(entry, id)
+        for (const listener of entry.listeners) listener()
       }
-    }
-    void load(id)
-    return () => {
-      controller.abort()
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [id, attempt])
-  return image && image.id === id && image.attempt === attempt ? image : undefined
+      entry.listeners.add(notify)
+      return () => {
+        entry.listeners.delete(notify)
+        if (entry.listeners.size) return
+        openImages.delete(key)
+        entry.controller.abort()
+        if (entry.image?.blob) URL.revokeObjectURL(entry.image.src)
+      }
+    },
+    [id, key, attempt],
+  )
+  return useSyncExternalStore(
+    subscribe,
+    () => (key ? openImages.get(key)?.image : undefined),
+    empty,
+  )
 }
