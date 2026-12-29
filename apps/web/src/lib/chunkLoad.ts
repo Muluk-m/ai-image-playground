@@ -1,4 +1,4 @@
-import { type ComponentType, type LazyExoticComponent, lazy } from 'react'
+import { type ComponentType, createElement, type LazyExoticComponent, lazy, useEffect, useState } from 'react'
 import {
   BUILD_META_NAME,
   PRELOAD_RELOAD_STORAGE_KEY,
@@ -60,18 +60,46 @@ export function reloadForChunkFailure(): void {
  * 不对原生 `import()` 做硬超时 reject（避免弱网慢加载被判死、或用户切走路由后后台定时器强刷整页）；
  * 慢加载提示、手动无缓存刷新与卡顿上报统一挂在已挂载的 `RouteLoading` 生命周期内。
  */
+function loadWithReload<T>(load: () => Promise<T>): Promise<T> {
+  return Promise.resolve()
+    .then(load)
+    .catch((error: unknown) => {
+      if (isChunkFailure(error)) {
+        reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
+        if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
+      }
+      throw error
+    })
+}
+
 export function lazyWithReload<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
 ): LazyExoticComponent<T> {
-  return lazy(() =>
-    Promise.resolve()
-      .then(load)
-      .catch((error: unknown) => {
-        if (isChunkFailure(error)) {
-          reportClientError('error', error, { operation: 'route.chunk', stage: 'failed' })
-          if (reloadOnceForChunkFailure()) return new Promise<never>(() => {})
-        }
-        throw error
-      }),
-  )
+  return lazy(() => loadWithReload(load))
+}
+
+// 首次打开时即使模块已预取，React.lazy 也会挂起，空 fallback 可多停留约 300 ms。
+// 查看器由用户按需挂载，模块一到就更新。失败仍交给外层 DialogChunkBoundary。
+export function lazyViewer(load: () => Promise<{ default: ComponentType }>) {
+  type Result = { default: ComponentType } | { error: unknown }
+  let pending: Promise<Result> | undefined
+  let loaded: Result | undefined
+  return function Viewer() {
+    const [result, setResult] = useState(loaded)
+    useEffect(() => {
+      if (result) return
+      pending ??= loadWithReload(load).then(
+        (module) => { loaded = module; return module },
+        (error: unknown) => ({ error }),
+      )
+      let active = true
+      void pending.then((value) => {
+        if (active) setResult(value)
+      })
+      return () => { active = false }
+    }, [result])
+    if (!result) return null
+    if ('error' in result) throw result.error
+    return createElement(result.default)
+  }
 }

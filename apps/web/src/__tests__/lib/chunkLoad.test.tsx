@@ -10,6 +10,7 @@ import {
 } from '../../boot/constants'
 import {
   isChunkFailure,
+  lazyViewer,
   lazyWithReload,
   reloadForChunkFailure,
   reloadOnceForChunkFailure,
@@ -66,6 +67,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   sessionStorage.clear()
+})
+
+it('does not reopen a closed viewer when its chunk arrives, and reuses it on the next open', async () => {
+  let finish!: () => void
+  const Viewer = lazyViewer(() => new Promise((resolve) => {
+    finish = () => resolve({ default: () => <p>photo</p> })
+  }))
+  await act(async () => root.render(<Viewer />))
+  act(() => root.render(null))
+  await act(async () => finish())
+  expect(host.textContent).toBe('')
+  act(() => root.render(<Viewer />))
+  expect(host.textContent).toBe('photo')
+})
+
+it('hands a viewer chunk failure to the boundary after the automatic retry', async () => {
+  sessionStorage.setItem(PRELOAD_RELOAD_STORAGE_KEY, `${Date.now()}|`)
+  vi.spyOn(errorReporting, 'reportClientError').mockReturnValue(true)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const Viewer = lazyViewer(() => Promise.reject(missing()))
+  await act(async () => root.render(<Boundary><Viewer /></Boundary>))
+  expect(host.textContent).toBe('boundary')
+  expect(replace).not.toHaveBeenCalled()
 })
 
 it('recognizes module download failures but not a bare Safari fetch failure', () => {
