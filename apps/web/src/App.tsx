@@ -33,7 +33,7 @@ import {
   isPrivacyPath,
   isTermsPath,
 } from './lib/appPaths'
-import { lazyWithReload } from './lib/chunkLoad'
+import { lazyViewer, lazyWithReload } from './lib/chunkLoad'
 import { dragTargetIsImage } from './lib/dragTarget'
 import { installWorkbenchNavigation } from './lib/navigation/workbenchNavigation'
 import { usePathname } from './lib/pathname'
@@ -43,8 +43,8 @@ import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
 import { startUserEvents } from './lib/userEvents'
 import { initStore, useStore } from './store'
 
-const DetailModal = lazyWithReload(() => import('./components/DetailModal'))
-const Lightbox = lazyWithReload(() => import('./components/Lightbox'))
+const DetailModal = lazyViewer(() => import('./components/DetailModal'))
+const Lightbox = lazyViewer(() => import('./components/Lightbox'))
 const ImageExportDialog = lazyWithReload(() => import('./features/image-export/ImageExportDialog'))
 const SettingsModal = lazyWithReload(() => import('./components/SettingsModal'))
 const SaveAssetDialog = lazyWithReload(

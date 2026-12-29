@@ -117,6 +117,35 @@ describe('appPreloadLinks', () => {
     expect(hrefs).not.toContain('/assets/Lazy.js')
   })
 
+  it('keeps viewer modules inert and excludes already loaded and unrelated dependencies', () => {
+    const output = {
+      ...graph(),
+      ...bundle(
+        chunk('assets/detail.js', {
+          dynamic: true,
+          modules: ['/repo/apps/web/src/components/DetailModal.tsx'],
+          imports: ['assets/shared.js', 'assets/image.js'],
+          dynamicImports: ['assets/Lazy.js'],
+        }),
+        chunk('assets/zoom.js', {
+          dynamic: true,
+          modules: ['/repo/apps/web/src/components/Lightbox.tsx'],
+          imports: ['assets/vendor.js', 'assets/image.js'],
+        }),
+        chunk('assets/image.js'),
+      ),
+    }
+    const links = appPreloadLinks(output, 'assets/index.js')
+    const doc = new DOMParser().parseFromString(links.join(''), 'text/html')
+    expect(doc.querySelector('link[href="/assets/detail.js"]')).toBeNull()
+    expect(
+      doc
+        .querySelector<HTMLMetaElement>('meta[name="aip-viewer-modules"]')
+        ?.content.split(' ')
+        .sort(),
+    ).toEqual(['/assets/detail.js', '/assets/image.js', '/assets/zoom.js'])
+  })
+
   it('找不到 App 分片就什么都不加，不猜', () => {
     const b = graph()
     delete (b as Record<string, unknown>)['assets/App.js']
