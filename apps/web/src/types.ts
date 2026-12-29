@@ -91,6 +91,8 @@ export interface InputImage {
   id: string
   /** data URL，用于预览 */
   dataUrl: string
+  /** 本次读盘失败，保留 id 供刷新重试；用户也可以移除后重选。 */
+  restoreFailed?: boolean
 }
 
 export interface MaskDraft {
