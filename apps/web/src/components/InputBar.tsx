@@ -422,10 +422,15 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
   // 传失败的那几张（超限的另算）：缩略图上标红、出「!」、× 常显；能重传的再给一个「重试」。
   const failedIndexes = toCanvas
     ? [...uploads.failedIndexes, ...unreadable]
-    : [...quickCheck.failures.keys(), ...unreadable].filter((index) => !oversizedIndexes.includes(index))
+    : [...quickCheck.failures.keys(), ...unreadable].filter(
+        (index) => !oversizedIndexes.includes(index),
+      )
   const failureCode = (index: number) =>
-    inputImages[index]?.restoreFailed ? 'attachment_read_failed' :
-    toCanvas ? uploads.items[index]?.error : quickCheck.failures.get(index)
+    inputImages[index]?.restoreFailed
+      ? 'attachment_read_failed'
+      : toCanvas
+        ? uploads.items[index]?.error
+        : quickCheck.failures.get(index)
   const retryableIndexes = failedIndexes.filter((index) =>
     canRetryAttachmentUpload(failureCode(index)),
   )
@@ -509,7 +514,10 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     () =>
       isBatchMode
         ? batchSharedImages.flatMap((image, index) =>
-            (image.restoreFailed || quickSharedCheck.failures.has(index)) && !oversizedSharedIndexes.includes(index) ? [index] : [],
+            (image.restoreFailed || quickSharedCheck.failures.has(index)) &&
+            !oversizedSharedIndexes.includes(index)
+              ? [index]
+              : [],
           )
         : [],
     [isBatchMode, batchSharedImages, quickSharedCheck.failures, oversizedSharedIndexes],
@@ -518,7 +526,9 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
     t('composer:studio.referenceIssue', {
       index: index + 1,
       reason: attachmentUploadErrorMessage(
-        batchSharedImages[index]?.restoreFailed ? 'attachment_read_failed' : quickSharedCheck.failures.get(index),
+        batchSharedImages[index]?.restoreFailed
+          ? 'attachment_read_failed'
+          : quickSharedCheck.failures.get(index),
         getAttachmentLimits(),
       ),
     }),

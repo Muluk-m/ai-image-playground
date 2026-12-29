@@ -206,43 +206,47 @@ async function restoreDraftImages() {
     return result
   }
   try {
-  const current = useStore.getState()
-  const images = hydrate(current.inputImages)
-  if (images !== current.inputImages) current.replaceInputImages(images)
-  const currentShared = useStore.getState().batchSharedImages
-  const mergedShared = hydrate(currentShared)
-  if (mergedShared !== currentShared) {
-    const nextSharedIndexById = new Map(mergedShared.map((img, i) => [img.id, i + 1]))
-    const nextPrompt =
-      mergedShared.length === currentShared.length
-        ? useStore.getState().prompt
-        : remapImageMentions(useStore.getState().prompt, (imageIndex) => {
-            if (imageIndex === 0) return 0
-            const oldShared = currentShared[imageIndex - 1]
-            if (!oldShared) return null
-            return nextSharedIndexById.get(oldShared.id) ?? -1
-          })
-    useStore.setState({
-      batchSharedImages: mergedShared,
-      prompt: nextPrompt,
-    })
-  }
-  const state = useStore.getState()
-  const maskDataUrl = maskId && stored.get(maskId)
-  if (
-    pending &&
-    maskId &&
-    maskDataUrl &&
-    getPendingPersistedMaskDraft() === pending &&
-    !state.maskDraft &&
-    state.inputImages.some((img) => img.id === pending.targetImageId && img.dataUrl)
-  ) {
-    cacheImage(maskId, maskDataUrl)
-    state.setMaskDraft({ ...pending, maskDataUrl })
-  } else if (pending && getPendingPersistedMaskDraft() === pending && maskId &&
-    (failed.has(maskId) || failed.has(pending.targetImageId))) {
-    state.showToast(i18next.t('mask.restoreFailed', { ns: 'store' }), 'error')
-  }
+    const current = useStore.getState()
+    const images = hydrate(current.inputImages)
+    if (images !== current.inputImages) current.replaceInputImages(images)
+    const currentShared = useStore.getState().batchSharedImages
+    const mergedShared = hydrate(currentShared)
+    if (mergedShared !== currentShared) {
+      const nextSharedIndexById = new Map(mergedShared.map((img, i) => [img.id, i + 1]))
+      const nextPrompt =
+        mergedShared.length === currentShared.length
+          ? useStore.getState().prompt
+          : remapImageMentions(useStore.getState().prompt, (imageIndex) => {
+              if (imageIndex === 0) return 0
+              const oldShared = currentShared[imageIndex - 1]
+              if (!oldShared) return null
+              return nextSharedIndexById.get(oldShared.id) ?? -1
+            })
+      useStore.setState({
+        batchSharedImages: mergedShared,
+        prompt: nextPrompt,
+      })
+    }
+    const state = useStore.getState()
+    const maskDataUrl = maskId && stored.get(maskId)
+    if (
+      pending &&
+      maskId &&
+      maskDataUrl &&
+      getPendingPersistedMaskDraft() === pending &&
+      !state.maskDraft &&
+      state.inputImages.some((img) => img.id === pending.targetImageId && img.dataUrl)
+    ) {
+      cacheImage(maskId, maskDataUrl)
+      state.setMaskDraft({ ...pending, maskDataUrl })
+    } else if (
+      pending &&
+      getPendingPersistedMaskDraft() === pending &&
+      maskId &&
+      (failed.has(maskId) || failed.has(pending.targetImageId))
+    ) {
+      state.showToast(i18next.t('mask.restoreFailed', { ns: 'store' }), 'error')
+    }
   } finally {
     clearPendingPersistedMaskDraft(pending)
   }

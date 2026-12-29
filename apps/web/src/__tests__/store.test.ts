@@ -3937,11 +3937,14 @@ describe('batch dual-zone mode draft and submitTask guards', () => {
     await putImage({ ...imageB, createdAt: 1 })
     const inputImages = [imageA, imageB].map(({ id }) => ({ id, dataUrl: '' }))
     const settings = { ...useStore.getState().settings, persistInputOnRestart: true }
-    useStore.persist.getOptions().merge?.({
-      settings,
-      inputImages,
-      maskDraft: { targetImageId: imageA.id, maskImageId: 'mask-read-error', updatedAt: 1 },
-    }, useStore.getState())
+    useStore.persist.getOptions().merge?.(
+      {
+        settings,
+        inputImages,
+        maskDraft: { targetImageId: imageA.id, maskImageId: 'mask-read-error', updatedAt: 1 },
+      },
+      useStore.getState(),
+    )
     useStore.setState({ settings, inputImages })
     const read = database.getImage
     const spy = vi.spyOn(database, 'getImage').mockImplementation(async (id) => {
@@ -3950,11 +3953,17 @@ describe('batch dual-zone mode draft and submitTask guards', () => {
     })
     try {
       await initStore()
-      expect(useStore.getState().inputImages).toEqual([imageA, { ...inputImages[1], restoreFailed: true }])
+      expect(useStore.getState().inputImages).toEqual([
+        imageA,
+        { ...inputImages[1], restoreFailed: true },
+      ])
       const persisted = getPersistedState(useStore.getState())
       expect(persisted.maskDraft).toBeNull()
       expect(persisted.inputImages).toEqual(inputImages)
-      expect(useStore.getState().showToast).toHaveBeenCalledWith(expect.stringContaining('遮罩'), 'error')
+      expect(useStore.getState().showToast).toHaveBeenCalledWith(
+        expect.stringContaining('遮罩'),
+        'error',
+      )
       useStore.setState({ inputImages: persisted.inputImages! })
     } finally {
       spy.mockRestore()
