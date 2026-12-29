@@ -40,7 +40,7 @@ export function observeViewerGrid(grid: HTMLElement | null) {
     if (window.requestIdleCallback) idle = window.requestIdleCallback(preload)
     else timer = window.setTimeout(preload, 200)
   }
-  function preload() {
+  const preload = () => {
     if (!canPreload()) return
     disconnect()
     if (!modules.isConnected) return
@@ -56,7 +56,7 @@ export function observeViewerGrid(grid: HTMLElement | null) {
     }
   }
   const observer = new IntersectionObserver((entries) => {
-    if (!entries.at(-1)?.isIntersecting) return stop()
+    if (!entries[entries.length - 1]?.isIntersecting) return stop()
     document.addEventListener('visibilitychange', schedule)
     window.addEventListener('online', schedule)
     connection?.addEventListener('change', schedule)
