@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { onClientStorageScopeChange } from '../lib/authScope'
+import { recordThumbnailReady } from '../lib/generationAnalytics'
 import type { DownloadedImage } from '../lib/imageApiShared'
 import { prepareGeneratedPreview } from '../lib/imageCache'
 
@@ -11,11 +12,13 @@ export function useGenerationPreview(taskId: string) {
   return previews((state) => state[taskId])
 }
 
-export function startGenerationPreview(taskId: string, image: DownloadedImage) {
+export function startGenerationPreview(taskId: string, image: DownloadedImage, requestId?: string) {
+  const started = performance.now()
   const ready = prepareGeneratedPreview(image)
   pending.set(taskId, ready)
-  void ready.then(({ thumbnailDataUrl }) => {
+  void ready.then(({ thumbnailDataUrl, worker }) => {
     if (pending.get(taskId) !== ready || !thumbnailDataUrl) return
+    if (requestId) recordThumbnailReady(requestId, started, worker === true)
     previews.setState({ [taskId]: thumbnailDataUrl })
   })
 }
