@@ -16,7 +16,10 @@ import { imageMimeFromBytes } from './imageBytes'
 import { uploadMediaSource } from './mediaUpload'
 import { bffBaseUrl } from './runtimeConfig'
 
-/** 超过该编码体积的本地 data URL 走预签名直传（转成 `aip-media:<id>`），小图直接内联省一次 RTT。 */
+/**
+ * 达到该编码体积的本地 data URL 提交时走预签名直传（转成 `aip-media:<id>`）。更小的图只用后台预传好的结果，
+ * 没有就内联：现场直传要多跑几次往返，不如让服务端直接写。
+ */
 export const DIRECT_SUBMIT_UPLOAD_MIN_BYTES = 64 * 1024
 export const DIRECT_SUBMIT_UPLOAD_TIMEOUT_MS = 30_000
 
@@ -129,11 +132,7 @@ export function canUseDirectSubmitUpload(): boolean {
 }
 
 function isEligibleDataUrl(url: string): boolean {
-  if (
-    !url.startsWith('data:image/') ||
-    getDataUrlEncodedByteSize(url) < DIRECT_SUBMIT_UPLOAD_MIN_BYTES ||
-    !isCanonicalDirectUploadDataUrl(url)
-  ) {
+  if (!url.startsWith('data:image/') || !isCanonicalDirectUploadDataUrl(url)) {
     return false
   }
   const attachmentByteLimit = getAttachmentLimits()?.imageBytes ?? getMediaLimits()?.imageBytes
@@ -281,7 +280,10 @@ export function warmDirectSubmitMedia(
   const generation = cacheGeneration
   const sameAccount = accountScope()
   const expectedScope = cacheScope ?? currentCacheScope()
-  const unique = [...new Set(urls)].filter((url) => url.startsWith('data:image/'))
+  // 大图先占后台名额：小图没预传上，提交时内联的代价也小。
+  const unique = [...new Set(urls)]
+    .filter((url) => url.startsWith('data:image/'))
+    .sort((a, b) => b.length - a.length)
   if (!unique.length) return
   const compress = options?.compress !== false
 
@@ -306,8 +308,8 @@ export function warmDirectSubmitMedia(
     return
   }
 
-  // 在每次压缩前申请 1 个后台配额；若压缩后无需上传（过小/已缓存）立即释放并继续检查后续图片，
-  // 若槽位已满则直接停止，既不漏掉小图之后的待传大图，也不在满载时做无用压缩。
+  // 在每次压缩前申请 1 个后台配额；若压缩后无需上传（不合规/已缓存）立即释放并继续检查后续图片，
+  // 若槽位已满则直接停止，不在满载时做无用压缩。
   if (!acquireBackgroundSlot(generation)) return
 
   void (async () => {
@@ -362,6 +364,11 @@ export function resolveDirectSubmitMedia(
       promoted: true,
       cacheHit: true,
     })
+  }
+  if (getDataUrlEncodedByteSize(url) < DIRECT_SUBMIT_UPLOAD_MIN_BYTES) {
+    // 本次内联不等待；顺手预传，同一张图下次提交就能命中。
+    warmDirectSubmitMedia([url], { compress: false })
+    return Promise.resolve({ url, promoted: false, cacheHit: false })
   }
   const candidate = inFlight.get(key)
   const existing = candidate && !candidate.controller.signal.aborted ? candidate : undefined
