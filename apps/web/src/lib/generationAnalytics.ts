@@ -172,6 +172,7 @@ export function generationResultRef<T extends HTMLImageElement | HTMLVideoElemen
   taskId: string | undefined,
   surface: 'history' | 'detail' | 'library' | 'node_canvas',
   ref?: { current: T | null },
+  preview = false,
 ) {
   if (!taskId || typeof IntersectionObserver === 'undefined') return ref
   const delivery = deliveries.get(taskId)
@@ -179,7 +180,7 @@ export function generationResultRef<T extends HTMLImageElement | HTMLVideoElemen
   return (element: T | null) => {
     if (ref) ref.current = element
     if (!element) return
-    const cleanup = observeGenerationResult(taskId, element, surface, delivery)
+    const cleanup = observeGenerationResult(taskId, element, surface, delivery, preview)
     return () => {
       cleanup()
       if (ref) ref.current = null
@@ -192,6 +193,7 @@ function observeGenerationResult(
   element: HTMLImageElement | HTMLVideoElement,
   surface: string,
   delivery: Delivery,
+  preview: boolean,
 ) {
   let intersecting = false
   let active = true
@@ -226,6 +228,7 @@ function observeGenerationResult(
         task_id: taskId,
         surface,
         duration_ms: Math.round(now - delivery.intent.started),
+        ...(preview ? { preview: true, before_fetch_complete: delivery.fetched === undefined } : {}),
         ...(delivery.fetching !== undefined
           ? { delivery_ms: Math.round(now - delivery.fetching) }
           : {}),

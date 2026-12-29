@@ -21,7 +21,7 @@ import {
   generationRequest,
   recordGenerationDelivery,
 } from './generationAnalytics'
-import type { CallApiResult } from './imageApiShared'
+import type { CallApiResult, DownloadedImage } from './imageApiShared'
 import { composerImageRate, preparedComposerImageRate } from './imageCharge'
 import { trackEvent } from './posthog'
 import {
@@ -167,6 +167,7 @@ export interface GenerationReport<H> extends GenerationOutcomeReport<H, CallApiR
   persisted?(handle: H): Promise<void> | void
   /** 队列阶段推进。长任务只写「生成中」会让人以为卡死了。 */
   progress(handle: H, phase: TaskProgressPhase): void
+  firstImage?(handle: H, image: DownloadedImage): void
 }
 
 /** 起一批生成时还要能开记录：`open` 同步返回句柄（画布要求占位框在第一个 await 之前出现）。 */
@@ -358,6 +359,7 @@ export function resumeGeneration<H>(
           // 续跑不重传输入图：它们本来就没随记录持久化。
           inputImageDataUrls: [],
           onQueueStatus: (phase) => report.progress(handle, phase),
+          onFirstImage: (image) => report.firstImage?.(handle, image),
         },
         requestId,
       ),
@@ -431,6 +433,7 @@ function runUnit<H>(
               acknowledge()
             },
             onQueueStatus: (phase) => report.progress(handle, phase),
+            onFirstImage: (image) => report.firstImage?.(handle, image),
           })
         } catch (error) {
           finish?.(undefined, uploadMetrics, error)
@@ -457,7 +460,7 @@ export function redeliverGeneration<H>(
   return superviseGeneration(
     handle,
     report,
-    () => reloadQueueImages(requestId),
+    () => reloadQueueImages(requestId, (image) => report.firstImage?.(handle, image)),
     () => requestId,
   )
 }

@@ -3,6 +3,7 @@ import type { TaskParams, TaskRecord } from '../types'
 import { compressInputImageDataUrls } from './compressInputImage'
 import {
   CURRENT_THUMBNAIL_VERSION,
+  createDownloadedThumbnail,
   getImage,
   getImageRow,
   getImageThumbnail,
@@ -68,6 +69,15 @@ export function cacheImage(id: string, dataUrl: string) {
   }
 }
 
+// 预览和落盘共享同一次解码。只用下载对象作弱键，失败的批次不会留下原图或临时记录。
+const preparedThumbnails = new WeakMap<DownloadedImage, ReturnType<typeof createDownloadedThumbnail>>()
+
+export function prepareGeneratedPreview(image: DownloadedImage) {
+  const thumbnail = createDownloadedThumbnail(image)
+  preparedThumbnails.set(image, thumbnail)
+  return thumbnail
+}
+
 interface StoredGeneratedImagesResult {
   outputIds: string[]
   transparentOriginalImageIds?: string[]
@@ -85,8 +95,13 @@ export async function storeGeneratedImages(
   for (const image of images) {
     if (current && !current()) throw new Error('account_changed')
     if (typeof image !== 'string' && !task?.transparentOutput) {
-      const id = await storeDownloadedImage(image)
+      const prepared = preparedThumbnails.get(image)
+      const id = await storeDownloadedImage(image, prepared)
+      const thumbnail = prepared && (await prepared)
       if (current && !current()) throw new Error('account_changed')
+      if (thumbnail?.thumbnailDataUrl) {
+        cacheThumbnail(id, { ...thumbnail, dataUrl: thumbnail.thumbnailDataUrl })
+      }
       outputIds.push(id)
       continue
     }
@@ -119,6 +134,12 @@ export async function storeGeneratedImages(
       ? transparentOriginalImageIds
       : undefined,
   }
+}
+
+export function peekImagePreview(id: string) {
+  const thumbnail = thumbnailCache.get(id)
+  if (!thumbnail) return null
+  return { url: thumbnail.dataUrl, width: thumbnail.width, height: thumbnail.height }
 }
 
 function getCachedThumbnail(id: string) {

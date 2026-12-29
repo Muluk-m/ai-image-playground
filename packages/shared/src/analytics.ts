@@ -153,6 +153,8 @@ export const ANALYTICS_EVENTS = {
     generation_result_visible: {
       task_id: 'string',
       surface: 'string',
+      preview: 'boolean',
+      before_fetch_complete: 'boolean',
       delivery_ms: 'number',
       duration_ms: 'number',
       render_ms: 'number',
