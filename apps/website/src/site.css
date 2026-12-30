@@ -279,8 +279,13 @@ body { margin: 0; background: hsl(var(--background)); color: hsl(var(--foregroun
   .dl-qr-actions { justify-content: center; }
 }
 
-/* 窄屏把语言切换的命中区补到 44×44，不占布局，与首页顶栏一致。 */
+/* 命中区用真实占位，不用伪元素外扩：顶栏按钮间距只有 4–8px，外扩会盖住相邻按钮。 */
 @media (max-width: 760px) {
-  .site-language { position: relative; }
-  .site-language::before { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+  .site-language { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; }
+}
+/* 320px 顶栏没有余量，收紧间距换出 24px 宽。 */
+@media (max-width: 359px) {
+  .site-nav { gap: 4px; }
+  .site-nav-actions { gap: 2px; }
+  .site-language { min-width: 24px; }
 }
