@@ -1879,6 +1879,10 @@ body:has(.studio-project-viewbar--canvas) .studio-header-float > div > button[ar
 }
 @media (max-width: 767px) {
   .studio-project-viewbar--canvas { position: absolute; padding-inline: 12px; }
+  /* 全屏对话遮住面板内的项目栏时，复用账号区已腾出的首行。 */
+  .studio-project-viewbar--canvas:has(+ .studio-layout[data-node-canvas="true"] > .studio-chat-column) {
+    position: fixed;
+  }
 }
 
 @media (max-width: 374px) {
