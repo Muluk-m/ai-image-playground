@@ -3,6 +3,7 @@
  *
  * 钉住运行时的确定性行为（工具表面、直出跳过模型、提示词是否改写、出图/确认模式、
  * 系统事实、同错误熔断、过载重试）。模型输出全部脚本化，不打真实上游、不跑 worker。
+ * auto-thinking、canvas-next-step 覆盖创作深度选择和交付后的建议轮。
  * 怎么加用例见同目录 README.md。
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
@@ -45,6 +46,7 @@ process.env.LOG_LEVEL = 'silent'
 process.env.OPERATOR_CONFIG_FILE = resolve(import.meta.dir, '../../../evals-operator-config.json')
 
 const { app } = await import('../../../../app')
+const { appendAgentMessage } = await import('../../../../modules/agent')
 const { setAgentFetchForTesting, setAgentRetryBackoffForTesting } = await import(
   '../../../../lib/agent/model'
 )
@@ -198,6 +200,112 @@ afterEach(() => {
 afterAll(async () => {
   _setPrivateBffOverlayForTesting()
   await closeDb()
+})
+
+describe('黄金评测：按任务选档', () => {
+  it('auto-thinking：简单操作、常规创作和多步规划直接走对应档位，手动选择优先', async () => {
+    for (const [text, params, model] of [
+      ['把标题换成春天。', { autoThinking: true }, 'gpt-6-luna'],
+      [
+        '为一家开在海边的咖啡店设计一张清晨营业的海报，逆光下的玻璃杯放在窗边，桌面上保留水珠和木纹，远处是安静的码头和刚刚升起的太阳，画面不要人物。',
+        { autoThinking: true },
+        'gpt-6.2-sol',
+      ],
+      ['帮我做一本六格绘本，先出图再逐格检查角色。', { autoThinking: true }, 'gpt-6-astra'],
+      ['Plan a storyboard and a shot list.', { autoThinking: true }, 'gpt-6-astra'],
+      ['先设计角色再写旁白', { autoThinking: true, thinkingDepth: 'fast' }, 'gpt-6-luna'],
+      ['规划一组电商主图', { thinkingDepth: 'medium' }, 'gpt-6.2-sol'],
+    ] as const) {
+      const id = await startConversation(client)
+      calls.length = 0
+      setAgentFetchForTesting(scriptedAgentFetch(calls, [() => completionStream('好。')]))
+      await runTurn(client, id, { text, experience: 'canvas', params }, idle)
+      expect(calls.map((call) => call.model)).toEqual([model])
+      expect(toolNamesOf(calls[0]!)).toContain('readCanvas')
+    }
+  })
+
+  it('canvas-next-step：已完成的画布追问只给建议，换话题恢复工具与正常选档', async () => {
+    const id = await startConversation(client)
+    const params = { autoThinking: true }
+    const projectId = crypto.randomUUID()
+    const now = Date.now()
+    await db.insert(schema.canvas_projects).values({
+      id: projectId,
+      user_id: USER_ID,
+      conversation_id: id,
+      name: '小马过河',
+      document: { version: 1, elements: [], experience: 'canvas' },
+      revision: 1,
+      receipts: [],
+      element_count: 0,
+      created_at: now,
+      updated_at: now,
+    })
+    await appendAgentMessage(db, {
+      conversationId: id,
+      turnId: 'origin',
+      role: 'user',
+      content: [{ type: 'text', text: '做六格绘本并配旁白。' }],
+    })
+    const authorizationId = crypto.randomUUID()
+    const card = { projectId, nodeIds: ['book'], nodeNames: ['绘本'], stage: '分镜', budgetCap: 6 }
+    await db.insert(schema.agent_stage_authorizations).values({
+      id: authorizationId,
+      conversation_id: id,
+      project_id: card.projectId,
+      user_id: USER_ID,
+      proposal_key: 'origin:draw',
+      created_at: now,
+      updated_at: now,
+      state: {
+        ...card,
+        id: authorizationId,
+        conversationId: id,
+        estimatedCredits: 6,
+        spentCredits: 6,
+        status: 'ended',
+        attempts: [],
+        audit: [],
+        run: { reportedAt: now, nodes: [{ nodeId: 'book', outcome: 'completed' }] },
+      },
+    })
+    await appendAgentMessage(db, {
+      conversationId: id,
+      turnId: 'origin',
+      role: 'assistant',
+      content: [
+        {
+          type: 'toolResult',
+          toolCallId: 'draw',
+          toolName: 'runNodes',
+          title: '生成绘本',
+          status: 'succeeded',
+          canvasRun: { ...card, authorizationId, status: 'pending' },
+        },
+      ],
+    })
+    await appendAgentMessage(db, {
+      conversationId: id,
+      turnId: 'review',
+      role: 'assistant',
+      content: [{ type: 'text', text: '已检查画面，写好了六句旁白。' }],
+    })
+    setAgentFetchForTesting(
+      scriptedAgentFetch(calls, [
+        () => completionStream('可以逐格试读。'),
+        () => completionStream('好。'),
+      ]),
+    )
+    await runTurn(client, id, { text: '然后呢？', experience: 'canvas', params }, idle)
+    expect(calls.map((call) => call.model)).toEqual(['gpt-6-astra'])
+    expect(toolNamesOf(calls[0]!)).toEqual([])
+    expect(lastUserText(calls[0]!)).toContain('已完成 1/1')
+    expect(await queueTasks(id)).toHaveLength(0)
+    await runTurn(client, id, { text: '帮我修改标题。', experience: 'canvas', params }, idle)
+    expect(calls[1]?.model).toBe('gpt-6-luna')
+    expect(toolNamesOf(calls[1]!)).toContain('runNodes')
+  })
 })
 
 describe('黄金评测：工具表面', () => {

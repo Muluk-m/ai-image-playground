@@ -697,6 +697,31 @@ describe('发送反馈', () => {
     expect(conversationStarted(state().messages)).toBe(false)
   })
 
+  it('自动速度重试不受之后手动改档影响', async () => {
+    const previous = state().thinkingDepth
+    try {
+      useAgentStore.setState({ thinkingDepth: 'auto' })
+      turnResponse = () => new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429 })
+      await state().send('先规划画面再写分镜')
+      useAgentStore.setState({ thinkingDepth: 'fast' })
+      turnResponse = () => turnStream(TURN_START, TURN_END)
+      retryUnsent()
+      await vi.waitFor(() => {
+        const sent = fetchMock.mock.calls.filter(
+          ([url, init]) => /\/turns$/.test(String(url)) && init?.method === 'POST',
+        )
+        expect(sent).toHaveLength(2)
+        for (const [, init] of sent) {
+          const { params } = JSON.parse(String(init?.body))
+          expect(params.autoThinking).toBe(true)
+          expect(params.thinkingDepth).toBeUndefined()
+        }
+      })
+    } finally {
+      useAgentStore.setState({ thinkingDepth: previous })
+    }
+  })
+
   it('没收下的那条点「重试」沿用原来的消息 id，服务端其实收下过也认得出是同一条', async () => {
     turnResponse = () => new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429 })
     await state().send('画一只橘猫')

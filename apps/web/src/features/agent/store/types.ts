@@ -42,8 +42,8 @@ export type AgentPromptConfirmResult =
     }
 
 export interface AgentState {
-  thinkingDepth: AgentThinkingDepth
-  setThinkingDepth(depth: AgentThinkingDepth): void
+  thinkingDepth: AgentThinkingDepth | 'auto'
+  setThinkingDepth(depth: AgentThinkingDepth | 'auto'): void
   /**
    * 直接出图：生成工具拟好稿当场提交，不再逐张等确认（`AgentTurnParams.autoSubmit`）。
    * 与思考档位同属本机偏好，起轮时随参数快照送到服务端。没记下过选择时为开。

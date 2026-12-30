@@ -22,13 +22,14 @@ import { imageCountChoices, snapImageCount } from '../lib/turnParams'
 import { useAgentStore } from '../store'
 import { ThinkingDepthMark } from './ThinkingDepthMark'
 
-const DEPTHS = ['fast', 'medium', 'deep'] as const
+const DEPTHS = ['auto', 'fast', 'medium', 'deep'] as const
 const AGENT_RATIOS = ['auto', '1:1', '3:4', '4:3', '16:9'] as const
 const IMAGE_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'] as const
 
 function useDepthLabels() {
   const { t } = useTranslation('agent')
   return {
+    auto: t('params.thinkingAuto'),
     fast: t('params.thinkingFast'),
     medium: t('params.thinkingMedium'),
     deep: t('params.thinkingDeep'),
