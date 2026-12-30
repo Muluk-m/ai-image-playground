@@ -85,6 +85,8 @@ export interface StageAuthorization {
   readonly storyboard?: StageStoryboardFinalization
   /** 提案那一轮的直接出图偏好与出图参数，唤醒轮沿用。这个字段出现之前登记的授权没有它。 */
   readonly turn?: StageAuthorizationTurn
+  /** 自动续作所依据的运行授权。结束、过期和中断后仍按它去重。 */
+  readonly continuedFrom?: string
   readonly spentCredits: number
   readonly status: StageAuthorizationStatus
   readonly attempts: readonly StageAuthorizationAttempt[]

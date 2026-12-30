@@ -119,7 +119,6 @@ export const runNodes = defineAgentTool({
         if (!('specs' in scope)) return invalidCanvasToolParam('这次复查只能接着出原分镜表首帧。')
         const ids = new Set(input.nodeIds)
         if (
-          input.nodeIds.some((id) => scope.claimed.has(id)) ||
           !stageExecutionSpecsMatch(
             input.nodes,
             scope.specs.filter((spec) => ids.has(spec.nodeId)),
@@ -128,8 +127,6 @@ export const runNodes = defineAgentTool({
           return invalidCanvasToolParam(
             '复查只能按原规格重试被拦的节点一次，其他运行请先征得用户同意。',
           )
-        // 并行工具调用必须在登记提案前占用各自的节点，避免重复自动发起。
-        for (const id of ids) scope.claimed.add(id)
       }
       const authorization = await proposing(() => proposeStageAuthorization(input))
       return canvasStageResult(context, project.id, authorization)
