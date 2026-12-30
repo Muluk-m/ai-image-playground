@@ -1234,9 +1234,15 @@ describe('per-turn mode decides tools, prompt and context', () => {
         kind: 'wake',
         wake: { id: `wake-${turnId}`, turnId, taskIds: [TASK_ID], deviceId: DEVICE },
       }) as const
-    expect(await loadAgentRouting(conversationId, wake('canvas-origin'))).toBe('canvas')
-    expect(await loadAgentRouting(conversationId, wake('agent-origin'))).toBe('agent')
-    expect(await loadAgentRouting(conversationId, wake('legacy-origin'))).toBe('agent')
+    expect(await loadAgentRouting(conversationId, wake('canvas-origin'))).toEqual({
+      surface: 'canvas',
+    })
+    expect(await loadAgentRouting(conversationId, wake('agent-origin'))).toEqual({
+      surface: 'agent',
+    })
+    expect(await loadAgentRouting(conversationId, wake('legacy-origin'))).toEqual({
+      surface: 'agent',
+    })
     // 画布阶段运行的唤醒：授权只在画布模式里登记得出来，发起消息没声明模式也按画布。
     expect(
       await loadAgentRouting(conversationId, {
@@ -1288,7 +1294,11 @@ describe('per-turn mode decides tools, prompt and context', () => {
         wake: { id: `wake-${turnId}`, turnId, taskIds: [TASK_ID], deviceId: DEVICE },
       }) as const
     // 同一轮取走多条时取最新的用户消息。
-    expect(await loadAgentRouting(conversationId, wake('merged-origin'))).toBe('agent')
-    expect(await loadAgentRouting(conversationId, wake('merged-canvas'))).toBe('canvas')
+    expect(await loadAgentRouting(conversationId, wake('merged-origin'))).toEqual({
+      surface: 'agent',
+    })
+    expect(await loadAgentRouting(conversationId, wake('merged-canvas'))).toEqual({
+      surface: 'canvas',
+    })
   })
 })

@@ -114,8 +114,7 @@ export async function loadAgentRouting(
   // 追溯有上限：一串连续唤醒或续跑不该把一次起轮放大成几十次查询；追不到头就按默认（Agent 模式）。
   while (!visited.has(originTurnId) && visited.size < SURFACE_ORIGIN_MAX_HOPS) {
     visited.add(originTurnId)
-    // 同一轮可能合并取走了好几条；每跳只取一条：有用户消息就取用户消息（它直接给出答案），
-    // 否则取最新那条接着往回追。只选 payload 一列，走 `idx_agent_inbox_consumed_turn`（会话 + 消费轮次，只含已取走的），排序只在这一轮取走的那几条里做。
+    // 同一轮还可能消费插话或唤醒。续跑优先读起轮时写入路由的那一条，旧记录按用户消息优先。
     const [origin] = await db
       .select({ payload: schema.agent_inbox.payload })
       .from(schema.agent_inbox)
@@ -127,6 +126,9 @@ export async function loadAgentRouting(
         ),
       )
       .orderBy(
+        ...(source.kind === 'resume' && visited.size === 1
+          ? [sql`(${schema.agent_inbox.payload} -> 'routing') is not null desc`]
+          : []),
         sql`(${schema.agent_inbox.payload} ->> 'text') is not null desc`,
         desc(schema.agent_inbox.seq),
       )

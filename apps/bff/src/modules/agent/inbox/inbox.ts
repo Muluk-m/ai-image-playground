@@ -797,7 +797,7 @@ export async function consumeAgentMessage(
       consumed_turn_id: turnId,
       attachments: null,
       ...(routing
-        ? { payload: sql`${inbox.payload} || ${JSON.stringify({ routing })}::jsonb` }
+        ? { payload: sql`${inbox.payload} || ${JSON.stringify({ routing })}::text::jsonb` }
         : {}),
     })
     .where(
