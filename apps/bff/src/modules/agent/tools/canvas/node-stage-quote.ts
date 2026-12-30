@@ -208,9 +208,11 @@ function stageTurn(params: AgentToolContext['params']): StageAuthorizationTurn {
   const model = params?.model?.trim()
   const canvasImageModel = params?.canvasImageModel?.trim()
   const canvasImageCount = params?.canvasImageCount ?? params?.n
+  // 自动模式下复查独立选深度档，重启续跑仍从授权读取相同档位。
+  const reviewDepth = params?.thinkingDepth ?? (params?.autoThinking ? 'deep' : undefined)
   return {
     autoSubmit: canvasStageRunsDirectly(params),
-    ...(params?.thinkingDepth ? { thinkingDepth: params.thinkingDepth } : {}),
+    ...(reviewDepth ? { thinkingDepth: reviewDepth } : {}),
     ...(model ? { model } : {}),
     ...(canvasImageModel ? { canvasImageModel } : {}),
     ...(canvasImageCount !== undefined ? { canvasImageCount } : {}),

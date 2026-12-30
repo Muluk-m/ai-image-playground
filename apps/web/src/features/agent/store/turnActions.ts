@@ -342,6 +342,7 @@ export function createAgentTurnActions(deps: AgentTurnActionsDeps) {
     const imageDirect = createTarget === 'generate' && mode !== 'video' && !agentOnlyTurn
     const selected = clientProfileToApiProfile(getActiveApiProfile(settings)).model
     const model = imageDirect || !get().modelAuto ? selected : undefined
+    const { thinkingDepth } = get()
     return {
       ...toAgentTurnParams(params, model, imageDirect || get().autoSubmit, {
         includeCount: imageDirect,
@@ -351,7 +352,7 @@ export function createAgentTurnActions(deps: AgentTurnActionsDeps) {
       // 张数同理：画布轮不送 n，报价却要和原标签页 buildNodeBatch 提交的张数（同一个 agentImageCount）一致。
       canvasImageCount: agentImageCount({ n: params.n }),
       ...(imageDirect ? { directImage: true as const } : {}),
-      thinkingDepth: get().thinkingDepth,
+      ...(thinkingDepth === 'auto' ? { autoThinking: true as const } : { thinkingDepth }),
       ...(mode === 'video' && useVideoStore.getState().draft.model
         ? {
             video: {

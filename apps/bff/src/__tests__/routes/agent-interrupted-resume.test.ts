@@ -341,6 +341,28 @@ afterAll(async () => {
 })
 
 describe('中断续跑', () => {
+  it('自动选档在重启续跑时沿用多步任务的深度档', async () => {
+    const interrupted = controlledCompletion()
+    setAgentFetchForTesting(
+      scriptedAgentFetch(calls, [
+        () => interrupted.responseFor(),
+        () => completionStream('继续写旁白。'),
+      ]),
+    )
+    const conversationId = await startConversation()
+    const response = await request(`/api/agent/conversations/${conversationId}/turns`, {
+      method: 'POST',
+      body: { deviceId: DEVICE, text: '先设计角色再写旁白', params: { autoThinking: true } },
+    })
+    expect(response.ok).toBe(true)
+    await response.body?.cancel()
+    await crashMidReply(conversationId, interrupted, '主角是')
+    await snapshot(conversationId)
+    await waitForTurns(conversationId, 2)
+    expect(calls.map((call) => call.model)).toEqual(['gpt-6-astra', 'gpt-6-astra'])
+    expect(lastUserInput(calls[1]!)).toContain(RESUME_NOTICE)
+  })
+
   it('resumes an interrupted reply once, and a refresh then shows the complete reply', async () => {
     const interrupted = controlledCompletion()
     setAgentFetchForTesting(

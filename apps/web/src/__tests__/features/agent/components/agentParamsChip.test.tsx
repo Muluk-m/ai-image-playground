@@ -317,13 +317,15 @@ it('画幅只提供固定几档，选中后写回尺寸并显示在胶囊上', (
   expect(trigger().getAttribute('aria-label')).toContain('16:9')
 })
 
-it('速度三档只写文字，选了非默认档才写进胶囊', () => {
+it('速度选项只写文字，自动选档可以切回手动', () => {
   render()
   toggle()
-  const levels = [...(group('速度')?.querySelectorAll('button') ?? [])]
-  expect(levels.map((node) => node.textContent)).toEqual(['快速', '均衡', '深度'])
   expect(group('速度')?.querySelector('[data-thinking-depth]')).toBeNull()
   expect(trigger().textContent).not.toContain('均衡')
+  act(() => option('速度', '自动').click())
+  expect(option('速度', '自动').getAttribute('aria-pressed')).toBe('true')
+  expect(localStorage.getItem('image-playground-agent-thinking-depth')).toBe('auto')
+  expect(trigger().getAttribute('aria-label')).toContain('自动')
 
   act(() => option('速度', '深度').click())
   expect(option('速度', '深度').getAttribute('aria-pressed')).toBe('true')

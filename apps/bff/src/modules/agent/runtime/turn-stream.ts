@@ -78,7 +78,7 @@ export function createTurnStreamController(input: {
     const contextPipeline = getContextPipeline()
     // 确认范围后的那一轮：第一次调用按提议直接提交，不问模型（见 `confirmed-edit.ts`）。
     // 工具失败时下一次调用照常交给模型，它看得到这次调用和失败原因。
-    if (!state.directEditTried) {
+    if (!state.directEditTried && !prepared.input.audience.canvasAdvice) {
       state.directEditTried = true
       // 图片生成模式：原话直接进生图工具，不为「抄一遍原话」付一次对话模型（见 `direct-image.ts`）。
       const direct = ports.directEdit.directImageCall(prepared.input, Boolean(prepared.wake))

@@ -326,6 +326,7 @@
     "ratio": "Aspect",
     "outputCount": "Count",
     "thinkingFast": "Fast",
+    "thinkingAuto": "Auto",
     "thinkingMedium": "Balanced",
     "thinkingDeep": "Deep",
     "thinkingLegend": "Speed",

@@ -1,4 +1,3 @@
-import type { AgentThinkingDepth } from '@image-playground/shared'
 import { PROJECT_NAME_MAX_LENGTH, stripTitleMarkdown } from '@image-playground/shared'
 import { i18next } from '../../../i18n'
 import { AGENT_CONVERSATION_KEY, safeLocalStorage, scopedStorageName } from '../../../lib/authScope'
@@ -16,9 +15,9 @@ export const TURN_RATE_LIMITED = () => i18next.t('error.rateLimited', { ns: 'age
 export const conversationKey = () => scopedStorageName(AGENT_CONVERSATION_KEY)
 
 export const THINKING_DEPTH_KEY = 'image-playground-agent-thinking-depth'
-export function readThinkingDepth(): AgentThinkingDepth {
+export function readThinkingDepth(): AgentState['thinkingDepth'] {
   const value = safeLocalStorage.getItem(THINKING_DEPTH_KEY)
-  return value === 'fast' || value === 'deep' ? value : 'medium'
+  return value === 'fast' || value === 'deep' || value === 'auto' ? value : 'medium'
 }
 
 /**
