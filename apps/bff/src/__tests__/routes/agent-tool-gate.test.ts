@@ -168,6 +168,21 @@ afterAll(async () => {
 })
 
 describe('确认门', () => {
+  it('自动选档在确认续跑时沿用分镜任务的深度档', async () => {
+    setAgentFetchForTesting(
+      scriptedAgentFetch(calls, [
+        () => toolCallCompletion(generate('storyboard')),
+        () => completionStream('接下来写旁白。'),
+      ]),
+    )
+    const conversationId = await startConversation()
+    await runTurn(conversationId, '先画橘猫分镜再写旁白', { ...GATED, autoThinking: true })
+    const [pending] = await cardsOf(conversationId)
+    expect((await confirm(conversationId, pending!)).json.continued).toBe(true)
+    await waitForTurns(conversationId, 2)
+    expect(calls.map((call) => call.model)).toEqual(['gpt-6-astra', 'gpt-6-astra'])
+    expect(await tasksOf(conversationId)).toHaveLength(1)
+  })
   it('关掉直接出图时：拦下生成，智能体拿到的是已提交的回执；确认后同一件事接着往下走', async () => {
     setAgentFetchForTesting(
       scriptedAgentFetch(calls, [

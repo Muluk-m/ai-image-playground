@@ -26,7 +26,7 @@ process.env.OPERATOR_CONFIG_FILE = resolve(
 const billing = installRecordingTaskHooks()
 
 const { prepareAgentTurn } = await import('../../../lib/agent/turn-preparation')
-const { loadAgentExperience, loadAgentSurface, recordAgentExperience } = await import(
+const { loadAgentExperience, loadAgentRouting, recordAgentExperience } = await import(
   '../../../lib/agent/experience'
 )
 const experienceOf = async (...args: Parameters<typeof loadAgentExperience>) =>
@@ -920,6 +920,7 @@ describe('legacy projects without a recorded experience', () => {
           ...source,
           message: {
             ...source.message,
+            params: { autoThinking: true },
             surface: 'canvas',
             canvas: { elements: [], selectedNodeIds: [] },
           },
@@ -932,6 +933,15 @@ describe('legacy projects without a recorded experience', () => {
     expect(prompt).toContain('已按画面写好六句旁白')
     expect(prompt).not.toContain('没选中节点，无法确认')
     expect(turn.input.reviewImageIds).toEqual([])
+
+    await releaseConversation(conversationId, turn.turnId)
+    const resume = await queuedResume(conversationId, turn.turnId)
+    const resumed = preparedTurn((await prepare(conversationId, resume)).prepared)
+    const call = await runPrepared(resumed)
+    expect(call.model).toBe('gpt-6-astra')
+    expect(call.tools ?? []).toEqual([])
+    expect(sentPromptText(call)).toContain('已完成 1/1')
+    expect(sentPromptText(call)).toContain('已按画面写好六句旁白')
   })
 
   it('gives the canvas tools to a canvas message on a legacy project', async () => {
@@ -1224,12 +1234,18 @@ describe('per-turn mode decides tools, prompt and context', () => {
         kind: 'wake',
         wake: { id: `wake-${turnId}`, turnId, taskIds: [TASK_ID], deviceId: DEVICE },
       }) as const
-    expect(await loadAgentSurface(conversationId, wake('canvas-origin'))).toBe('canvas')
-    expect(await loadAgentSurface(conversationId, wake('agent-origin'))).toBe('agent')
-    expect(await loadAgentSurface(conversationId, wake('legacy-origin'))).toBe('agent')
+    expect(await loadAgentRouting(conversationId, wake('canvas-origin'))).toEqual({
+      surface: 'canvas',
+    })
+    expect(await loadAgentRouting(conversationId, wake('agent-origin'))).toEqual({
+      surface: 'agent',
+    })
+    expect(await loadAgentRouting(conversationId, wake('legacy-origin'))).toEqual({
+      surface: 'agent',
+    })
     // 画布阶段运行的唤醒：授权只在画布模式里登记得出来，发起消息没声明模式也按画布。
     expect(
-      await loadAgentSurface(conversationId, {
+      await loadAgentRouting(conversationId, {
         kind: 'wake',
         wake: {
           ...wake('legacy-origin').wake,
@@ -1237,9 +1253,9 @@ describe('per-turn mode decides tools, prompt and context', () => {
           stageRun: { authorizationId: 'auth', eventVersion: 1 },
         },
       }),
-    ).toBe('canvas')
+    ).toEqual({ surface: 'canvas' })
     expect(
-      await loadAgentSurface(conversationId, {
+      await loadAgentRouting(conversationId, {
         kind: 'resume',
         resume: {
           id: 'resume',
@@ -1248,10 +1264,10 @@ describe('per-turn mode decides tools, prompt and context', () => {
           mode: 'image',
         },
       }),
-    ).toBe('canvas')
+    ).toEqual({ surface: 'canvas' })
     // 服务重启后续跑一轮画布阶段运行的唤醒，同样是画布。
     expect(
-      await loadAgentSurface(conversationId, {
+      await loadAgentRouting(conversationId, {
         kind: 'resume',
         resume: {
           id: 'resume-stage',
@@ -1264,7 +1280,7 @@ describe('per-turn mode decides tools, prompt and context', () => {
           },
         },
       }),
-    ).toBe('canvas')
+    ).toEqual({ surface: 'canvas' })
   })
 
   it('reads the user message when one turn consumed several inbox rows', async () => {
@@ -1278,7 +1294,11 @@ describe('per-turn mode decides tools, prompt and context', () => {
         wake: { id: `wake-${turnId}`, turnId, taskIds: [TASK_ID], deviceId: DEVICE },
       }) as const
     // 同一轮取走多条时取最新的用户消息。
-    expect(await loadAgentSurface(conversationId, wake('merged-origin'))).toBe('agent')
-    expect(await loadAgentSurface(conversationId, wake('merged-canvas'))).toBe('canvas')
+    expect(await loadAgentRouting(conversationId, wake('merged-origin'))).toEqual({
+      surface: 'agent',
+    })
+    expect(await loadAgentRouting(conversationId, wake('merged-canvas'))).toEqual({
+      surface: 'canvas',
+    })
   })
 })
