@@ -1,4 +1,13 @@
-import { type ReactNode, Suspense, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  memo,
+  type ReactNode,
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import { useAuth } from './auth/AuthContext'
 import { resumePendingSubmission } from './auth/resumePendingSubmission'
 import { signalBootReady, workspaceTimings } from './boot/ready'
@@ -41,7 +50,7 @@ import { trackEvent } from './lib/posthog'
 import { startSyncEngine } from './lib/sync/engine'
 import { clearUrlSettingParams, hasUrlSettingParams } from './lib/urlSettings'
 import { startUserEvents } from './lib/userEvents'
-import { initStore, useStore } from './store'
+import { type AppMode, initStore, useStore } from './store'
 
 const DetailModal = lazyViewer(() => import('./components/DetailModal'))
 const Lightbox = lazyViewer(() => import('./components/Lightbox'))
@@ -116,28 +125,13 @@ const ToolboxPage = lazyWithReload(() => import('./features/toolbox/components/T
 export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: number }) {
   const setSettings = useStore((s) => s.setSettings)
   const appMode = useStore((s) => s.appMode)
-  const createTarget = useStore((s) => s.createTarget)
   const user = useAuth().user
-  const { t } = useTranslation('shell')
-  const homeBackdropRef = useRef<HTMLDivElement>(null)
   const pathname = usePathname()
-  const homeChrome =
-    appMode === 'image' &&
-    !isPricingPath(pathname) &&
-    !isTermsPath(pathname) &&
-    !isPrivacyPath(pathname) &&
-    !isCliDevicePath(pathname) &&
-    !isChangelogPath(pathname) &&
-    !isCliConnectPath(pathname)
-
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    if (homeChrome) root.dataset.home = 'true'
-    else delete root.dataset.home
-    return () => {
-      delete root.dataset.home
-    }
-  }, [homeChrome])
+  // 侧栏先响应点击，页面树随后以可中断的方式渲染。地址与模式成对推迟，不会拼出不存在的页面。
+  const target = useMemo(() => ({ appMode, pathname }), [appMode, pathname])
+  const deferred = useDeferredValue(target)
+  // 进出画布要同步：画布卸载时落盘，不能在模式切走后继续挂着。
+  const shown = appMode === 'canvas' || deferred.appMode === 'canvas' ? target : deferred
 
   useEffect(installWorkbenchNavigation, [])
   // 会话检查和懒加载期间闪屏继续盖着；工作台这一帧才淡出。
@@ -200,6 +194,39 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
       document.removeEventListener('drop', swallowStrayFileDrop)
     }
   }, [])
+
+  return <WorkbenchView appMode={shown.appMode} pathname={shown.pathname} />
+}
+
+/** memo 让推迟期间的那次紧急渲染跳过整棵旧页面。 */
+const WorkbenchView = memo(function WorkbenchView({
+  appMode,
+  pathname,
+}: {
+  appMode: AppMode
+  pathname: string
+}) {
+  const createTarget = useStore((s) => s.createTarget)
+  const user = useAuth().user
+  const { t } = useTranslation('shell')
+  const homeBackdropRef = useRef<HTMLDivElement>(null)
+  const homeChrome =
+    appMode === 'image' &&
+    !isPricingPath(pathname) &&
+    !isTermsPath(pathname) &&
+    !isPrivacyPath(pathname) &&
+    !isCliDevicePath(pathname) &&
+    !isChangelogPath(pathname) &&
+    !isCliConnectPath(pathname)
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (homeChrome) root.dataset.home = 'true'
+    else delete root.dataset.home
+    return () => {
+      delete root.dataset.home
+    }
+  }, [homeChrome])
 
   const route = (key: string, element: ReactNode) => (
     <RouteChunkBoundary
@@ -334,4 +361,4 @@ export default function App({ adoptedTaskCount = 0 }: { adoptedTaskCount?: numbe
       <ImageContextMenu />
     </>
   )
-}
+})

@@ -278,3 +278,14 @@ body { margin: 0; background: hsl(var(--background)); color: hsl(var(--foregroun
   .dl-qr-card { flex-direction: column; padding: 16px; text-align: center; }
   .dl-qr-actions { justify-content: center; }
 }
+
+/* 命中区用真实占位，不用伪元素外扩：顶栏按钮间距只有 4–8px，外扩会盖住相邻按钮。 */
+@media (max-width: 760px) {
+  .site-language { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; }
+}
+/* 320px 顶栏没有余量，收紧间距换出 24px 宽。 */
+@media (max-width: 359px) {
+  .site-nav { gap: 4px; }
+  .site-nav-actions { gap: 2px; }
+  .site-language { min-width: 24px; }
+}
