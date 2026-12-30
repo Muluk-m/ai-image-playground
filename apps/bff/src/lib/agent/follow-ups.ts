@@ -36,11 +36,38 @@ const FOLLOW_UP_MAX_LINES = 3
 const EMPTY_ASSISTANT = '（这一轮没有文字回复）'
 const EMPTY_CONTEXT = '（没有更早的对话）'
 
+const nextStepQuestion =
+  /^(?:然后|接下来|下一步|之后|再然后|继续|go on|continue|what(?:'s| is)? next|and then)[吧呀啊呢。！？?!…\s]*$/iu
+
+/** 跨过无用户消息的完成通知及只问下一步的轮次，遇到新的具体请求就停。 */
+function previousCanvasRun(history: readonly AgentMessageView[]) {
+  let ran = false
+  let reply = ''
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]!
+    if (message.role === 'user') {
+      const goal = agentMessageText(message).trim()
+      if (!ran) {
+        if (nextStepQuestion.test(goal)) continue
+        return null
+      }
+      const request = goal.slice(0, 500)
+      const context = [`用户：${request}`, reply && `助手：${reply}`].filter(Boolean).join('\n')
+      return { request, context }
+    }
+    if (message.role !== 'assistant') continue
+    if (!reply) reply = tailClip(agentMessageText(message), 400)
+    if (message.content.some((block) => block.type === 'toolResult' && block.canvasRun)) ran = true
+  }
+  return null
+}
+
 export interface FollowUpSource {
   readonly userText: string
   readonly assistantText: string
   /** 这一轮助手回复之外的近几句，按时间排，带「用户：」「助手：」。可空。 */
   readonly recentContext?: string
+  readonly afterCanvasRun?: boolean
   /** 会话里批次项的 key。不给模型看，也不留在建议句里（BUG-56）。 */
   readonly hiddenKeys?: readonly string[]
 }
@@ -108,6 +135,11 @@ export function followUpPrompt(source: FollowUpSource): string {
     '- 短。中文尽量不超过 40 个字；任何语言都不要超过 80 个字符。',
     '- 助手如果在问参数、选择或确认，就用合理的具体取值直接回答，不要反问。',
     '- 下一步很明显时，写成那条指令。',
+    ...(source.afterCanvasRun
+      ? [
+          '- 优先延续用户的画布创作目标。只预测具体的作品操作，不跟着助手跑题，不替用户续写故事或同意付费。用户明确换目标时跟随新要求。没有明确操作就留空。',
+        ]
+      : []),
     '- 不要写成助手的提问、建议清单或短标签。',
     '- 不要重复用户刚说的那一句。',
     '- 不要解释，不要编号。',
@@ -238,6 +270,7 @@ export async function suggestFollowUps(
   const prompt = followUpPrompt({
     userText,
     assistantText,
+    afterCanvasRun: source.afterCanvasRun,
     recentContext: tailClip(
       stripDisallowedScripts(stripInternalRefs(source.recentContext ?? '', keys), userText),
     ),
@@ -247,7 +280,15 @@ export async function suggestFollowUps(
       ask ?? ((next: string) => askFollowUpModel(next, userText)),
       prompt,
     )
-    return normalizeFollowUpLines(value, userText, keys)
+    const lines = normalizeFollowUpLines(value, userText, keys)
+    // 没有对象或动作的泛泛催促会把错误方向再带进下一轮。弃答即可，不重试。
+    if (
+      source.afterCanvasRun &&
+      (nextStepQuestion.test(lines[0] ?? '') ||
+        /^(?:继续|接着)(?:讲|说|写|做)[吧呀啊呢。！？?!…\s]*$/u.test(lines[0] ?? ''))
+    )
+      return []
+    return lines
   } catch (err) {
     log.warn(
       { event: 'agent.follow_ups_failed', err, model: config.agent.followUpModel },
@@ -311,6 +352,7 @@ export function scheduleAgentFollowUps(
     readonly conversationId: string
     readonly turnId: string
     readonly messages: readonly AgentMessageView[]
+    readonly canvasHistory?: readonly AgentMessageView[]
   },
   ask?: FollowUpAsk,
 ): void {
@@ -327,10 +369,16 @@ export function scheduleAgentFollowUps(
       )
     })
   const draft = followUpTexts(input.messages)
+  const previous = input.canvasHistory && previousCanvasRun(input.canvasHistory)
+  const afterCanvasRun =
+    Boolean(previous) ||
+    input.messages.some((message) =>
+      message.content.some((block) => block.type === 'toolResult' && block.canvasRun),
+    )
   const run = async () => {
     // 出图完成后的复查往往只有助手的话。沿用会话里上一句用户的话，否则预测没有口吻可跟。
-    let userText = draft.userText
-    let recentContext = draft.recentContext ?? ''
+    let userText = draft.userText || previous?.request || ''
+    let recentContext = [previous?.context, draft.recentContext].filter(Boolean).join('\n')
     if (!userText) {
       try {
         userText = await previousUserText(input.conversationId)
@@ -369,7 +417,7 @@ export function scheduleAgentFollowUps(
     })
     await write(
       await suggestFollowUps(
-        { userText, assistantText: draft.assistantText, recentContext, hiddenKeys },
+        { userText, assistantText: draft.assistantText, recentContext, hiddenKeys, afterCanvasRun },
         ask,
       ),
     )
