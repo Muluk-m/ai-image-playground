@@ -81,8 +81,12 @@ export interface AgentToolContext {
   readonly params?: AgentTurnParams
   /** 仅服务端可授予的自动续作范围。没有续作范围的阶段复查使用确认卡。 */
   readonly stageContinuation?:
-    | { readonly storyboardId: string; readonly fingerprint: string }
-    | { readonly specs: readonly StageNodeExecutionSpec[]; readonly claimed: Set<string> }
+    | {
+        readonly authorizationId: string
+        readonly storyboardId: string
+        readonly fingerprint: string
+      }
+    | { readonly authorizationId: string; readonly specs: readonly StageNodeExecutionSpec[] }
   /**
    * 出图模式的每轮自动提交额度；缺席即这一轮不自动提交（对话模式，生成工具只拟稿）。
    * 领得到额度的调用当场提交并计费，领不到的退回等待确认。

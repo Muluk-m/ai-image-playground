@@ -838,6 +838,62 @@ it('keeps result evidence but drops automatic storyboard continuation when the u
   expect(wake?.text).not.toContain('本轮直接调用 runStoryboardFrames')
 })
 
+it('does not recover a deleted first output from the task payload during a review', async () => {
+  const run = await proposal(['a'])
+  const token = await confirm(run.authorizationId)
+  expect((await preflight(run.authorizationId, token, 'a', 'a-1')).status).toBe(200)
+  const taskId = 'deleted-first'
+  await submitted(run.authorizationId, 'a-1', taskId, 'completed', 6, true)
+  const now = Date.now()
+  await db.insert(schema.generation_records).values({
+    id: taskId,
+    user_id: USER_ID,
+    provider: 'openai',
+    model: 'fixture',
+    status: 'completed',
+    prompt: '嫩芽',
+    created_at: now,
+    revision: 1n,
+  })
+  for (const position of [0, 1]) {
+    const id = `${taskId}-${position}`
+    await db.insert(schema.media_objects).values({
+      id,
+      user_id: USER_ID,
+      sha256: id,
+      bytes: 1,
+      content_type: 'image/png',
+      status: 'ready',
+      reserved_bytes: 0,
+      staging_key: `staging/${id}`,
+      object_key: `media/${id}`,
+      expires_at: now + 60_000,
+      created_at: now,
+      updated_at: now,
+    })
+    await db.insert(schema.generation_images).values({
+      generation_id: taskId,
+      role: 'output',
+      position,
+      media_id: id,
+      deleted_at: position === 0 ? now : null,
+    })
+  }
+  const report = await request(run.authorizationId, '/report', {
+    executionToken: token,
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'completed' }],
+  })
+  expect(report.status).toBe(200)
+  const wake = await stageRunWakeContent(
+    run.conversationId,
+    { kind: 'user', userId: USER_ID },
+    { authorizationId: run.authorizationId, eventVersion: 1 },
+  )
+  expect(wake?.stageReviews).toEqual([])
+  expect(wake?.text).not.toContain('候选预览')
+})
+
 it('keeps asking before the next paid stage when auto-submit was off', async () => {
   const wake = await completedAssetWake({ autoSubmit: false })
   expect(wake.text).toContain('这一轮不要自行发起新的付费运行；需要再跑时先向用户说明并等他同意。')

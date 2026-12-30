@@ -474,6 +474,8 @@ async function stageReviews(state: StageRow['state'], run: StageRunRecord, userI
         eq(tasks.user_id, userId),
         eq(tasks.status, 'completed'),
         isNull(g.deleted_at),
+        // 放在 WHERE，避免把已删除的首图当成尚未归档，改从任务结果读取。
+        isNull(gi.deleted_at),
         sql`(${g.id} is null or ${g.user_id} = ${userId})`,
       ),
     )
@@ -612,9 +614,13 @@ export async function stageRunWakeContent(
       : undefined
   const storyboardId = storyboard?.id
   const stageContinuation = storyboard
-    ? { storyboardId: storyboard.id, fingerprint: storyboard.fingerprint }
+    ? {
+        authorizationId: state.id,
+        storyboardId: storyboard.id,
+        fingerprint: storyboard.fingerprint,
+      }
     : selfFix && state.charges?.length
-      ? { specs: state.charges, claimed: new Set<string>() }
+      ? { authorizationId: state.id, specs: state.charges }
       : undefined
   if (storyboardId)
     guidance.push(
