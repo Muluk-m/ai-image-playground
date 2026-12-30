@@ -23,6 +23,14 @@
       "think"
     ]
   },
+  "gpt-6.3-astra": {
+    "contextWindow": 1050000,
+    "maxTokens": 128000,
+    "inlineReasoningTags": [
+      "thinking",
+      "think"
+    ]
+  },
   "gpt-6-astra": {
     "contextWindow": 1000000,
     "maxTokens": 128000,

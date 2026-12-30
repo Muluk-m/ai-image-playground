@@ -23,6 +23,9 @@ const { ChatTimeoutError, ChatUpstreamError, setChatFetchForTesting } = await im
 const { listAgentTurnSummaries, recordAgentTurnSummary } = await import('../../../modules/agent')
 const { appendAgentMessage, createAgentConversation } = await import('../../../modules/agent')
 const { close: closeDb, db, schema } = await import('../../../db/client')
+const { canvasAdviceQuestion, previousCanvasRun } = await import(
+  '../../../lib/agent/canvas-follow-up'
+)
 
 function message(role: 'user' | 'assistant', text: string, createdAt: number): AgentMessageView {
   return {
@@ -49,6 +52,40 @@ afterAll(async () => {
 })
 
 afterEach(() => setChatFetchForTesting())
+
+it.each([
+  '把这张图变成黑白的，可以吗？',
+  '帮我给第三格补一只松鼠，可以吗？',
+  'Can you turn this image into a watercolor?',
+  '把这张图裁剪一下好吗？',
+  '把这张图旋转一下好吗？',
+  '这张图缩放到一半好吗？',
+  '调整这张图的亮度好吗？',
+  '第三格里松鼠在哪里？然后把它移到左边。',
+  '删除图中背景再告诉我角色在哪里？',
+  '第三格裁剪后松鼠在哪？',
+  '生成的这张图删掉松鼠后角色在哪？',
+  '请放大图中角色再告诉我松鼠在哪？',
+  '图中松鼠在哪里？请根据实际画面核对一下并去掉背景。',
+  'Where is the squirrel in panel three and can we remove it?',
+  '图中有没有需要修改的地方？请删除背景。',
+  '这张图' + '很'.repeat(180) + '像什么颜色？',
+])('keeps creative tools available for %s', (text) => {
+  expect(canvasAdviceQuestion(text)).toBe(false)
+})
+
+it.each([
+  'Where is the squirrel in panel three?',
+  '图中有没有松鼠？',
+  '生成的这张图里有几只松鼠？',
+  '放大后的图中角色在哪里？',
+  '图中松鼠在哪里？请根据实际画面核对一下。',
+  '角色在哪？',
+  '这张图是什么？',
+  '第三格里水淹到松鼠身体的什么位置？请根据实际画面核对你刚才的建议。',
+])('recognizes a visual observation: %s', (text) => {
+  expect(canvasAdviceQuestion(text)).toBe(true)
+})
 
 describe('下一句的句子', () => {
   it('在真实 chat 请求接缝要求 JSON，保留句子校验与原有预算', async () => {
@@ -479,6 +516,32 @@ describe('下一句落库', () => {
     expect(repeated).toContain('做六格绘本')
     expect(repeated).toContain('角色已定稿')
     expect(await readAgentFollowUps(conversationId, 'again')).toEqual([])
+    expect(
+      previousCanvasRun([
+        ...canvasHistory,
+        message('user', '删除图中背景再告诉我角色在哪里？', 7),
+        message('assistant', '操作已取消。', 8),
+        message('user', '角色在哪？', 9),
+      ]),
+    ).toBeNull()
+    const withUpload: AgentMessageView = {
+      ...message('user', '', 8),
+      content: [
+        {
+          type: 'text',
+          text: '这张图里有几只兔子？',
+          references: [{ imageId: 'rabbit', mediaId: 'new-art' }],
+        },
+      ],
+    }
+    expect(
+      previousCanvasRun([
+        ...canvasHistory,
+        withUpload,
+        message('assistant', '两只。', 9),
+        message('user', '这张图里的角色在哪里？', 10),
+      ]),
+    ).toBeNull()
     canvasHistory.push(message('user', '另讲个故事', 9), message('assistant', '从前', 10))
     const changed = await predict('changed', [message('user', '然后呢', 11)])
     expect(changed).not.toContain('做六格绘本')

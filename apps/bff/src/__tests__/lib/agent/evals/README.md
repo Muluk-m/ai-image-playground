@@ -39,7 +39,7 @@ pnpm --dir apps/bff test --filter src/__tests__/lib/agent/evals/golden-evals.tes
 | id | 钉住的行为 |
 |---|---|
 | `auto-thinking` | 自动选档区分短操作、常规创作与多步规划，手选优先，不增加分类调用 |
-| `canvas-next-step` | 画布报告完成后追问下一步不提供工具，换任务恢复正常创作 |
+| `canvas-next-step` | 连续追问下一步及画面细节时保持只读，缺图不冒用历史产物，明确要求修改时恢复创作工具 |
 | `canvas-forbids-batch-tools` | 画布模式不向模型提供 `planImageBatch` / `proposeBatchGeneration`；对话模式在能力打开时提供 |
 | `direct-image-skips-model` | 直出模式用用户原话调用 `generateImage`，这一步不先问对话模型；结构化英文 prompt 不填 `designIntent`、不改写 |
 | `design-intent-rewrite` | 模型若填写了完整 `designIntent`，运行时会把它并入最终提示词（对照直出不改写） |

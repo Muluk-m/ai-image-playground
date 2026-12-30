@@ -49,6 +49,21 @@ it('reserves the entire output budget even with the old production 8K reserve', 
   }
 })
 
+it('reserves the full 6.3 Astra output window when configured explicitly', () => {
+  const previous = config.agent
+  try {
+    config.agent = { ...previous, model: 'gpt-6.3-astra', contextWindow: 64000, maxTokens: 16000 }
+    const settings = compactionSettings(agentThinking(), {
+      ...config.operator.quotas,
+      'agent:compaction-output-reserve-tokens': 8000,
+      'agent:compaction-buffer-tokens': 8000,
+    })
+    expect(compactionBudget(settings)).toEqual({ effectiveWindow: 922000, threshold: 914000 })
+  } finally {
+    config.agent = previous
+  }
+})
+
 it('keeps explicit legacy fallback only for unregistered custom models', () => {
   const previous = config.agent
   try {

@@ -6,7 +6,12 @@ import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing
 import type { AgentToolResultBlock, AgentTurnReference } from '@image-playground/shared'
 import { AGENT_MAX_CONSECUTIVE_WAKES } from '@image-playground/shared'
 import { eq } from 'drizzle-orm'
-import { type AgentCall, completionStream, recordingAgentFetch } from '../../helpers/agentStubs'
+import {
+  type AgentCall,
+  completionStream,
+  recordingAgentFetch,
+  TEST_RESULT_PAYLOAD,
+} from '../../helpers/agentStubs'
 import { silenceChatUpstream } from '../../helpers/chatStubs'
 import { TEST_IMAGE } from '../../helpers/imageFixtures'
 import { InMemoryObjectStore } from '../../helpers/inMemoryObjectStore'
@@ -860,15 +865,28 @@ describe('legacy projects without a recorded experience', () => {
     ).toBe('canvas')
   })
 
-  it('uses the reported canvas result on a short follow-up without a selection, not a later guess', async () => {
+  it.each([
+    false,
+    true,
+  ])('uses verified outputs for read-only follow-ups, including resume (partial: %s)', async (partial) => {
     const { id: conversationId } = await createAgentConversation(USER, '小马过河')
     const projectId = await legacyProject(conversationId)
     const authorizationId = crypto.randomUUID()
     const now = Date.now()
+    await insertTestTasks(db, {
+      id: 'book',
+      user_id: USER_ID,
+      provider: 'openai-compat',
+      model: 'gpt-image-2.5-flare',
+      status: 'completed',
+      request_payload: { device_id: DEVICE, prompt: '六格图', n: 1 },
+      result_payload: TEST_RESULT_PAYLOAD,
+      submitted_at: now,
+    })
     const card = {
       projectId,
-      nodeIds: ['pony'],
-      nodeNames: ['六格图'],
+      nodeIds: partial ? ['pony', 'cover'] : ['pony'],
+      nodeNames: partial ? ['六格图', '封面'] : ['六格图'],
       stage: '分镜',
       budgetCap: 6,
     }
@@ -887,9 +905,30 @@ describe('legacy projects without a recorded experience', () => {
         estimatedCredits: 6,
         spentCredits: 6,
         status: 'ended',
-        attempts: [],
+        bindings: [
+          { nodeId: 'pony', kind: 'image', inputCount: 0, prompt: '小马额头有白斑，六格保持一致' },
+        ],
+        attempts: [
+          {
+            id: 'a',
+            nodeId: 'pony',
+            model: 'gpt-image-2.5-flare',
+            quantity: 1,
+            unitMultiplier: 1,
+            reservedCredits: 6,
+            spentCredits: 6,
+            submittedQuantity: 1,
+            taskIds: ['book'],
+          },
+        ],
         audit: [],
-        run: { reportedAt: now, nodes: [{ nodeId: 'pony', outcome: 'completed' }] },
+        run: {
+          reportedAt: now,
+          nodes: [
+            { nodeId: 'pony', outcome: 'completed' },
+            ...(partial ? [{ nodeId: 'cover', outcome: 'failed' as const }] : []),
+          ],
+        },
       },
     })
     const say = (turnId: string, role: 'user' | 'assistant', text: string) =>
@@ -913,7 +952,24 @@ describe('legacy projects without a recorded experience', () => {
     await say('review', 'assistant', '已按画面写好六句旁白。')
     await say('follow', 'user', '然后呢？')
     await say('follow', 'assistant', '没选中节点，无法确认。')
-    const source = await queuedMessage(conversationId, '接下来呢？')
+    await say('identify', 'user', '这张图是什么？')
+    await say('identify', 'assistant', '小马过河绘本。')
+    await say('presence', 'user', '图中有没有松鼠？')
+    await say('presence', 'assistant', '有。')
+    await say('position', 'user', '角色在哪？')
+    await say('position', 'assistant', '在第三格。')
+    await say('count', 'user', '生成的这张图里有几只松鼠？')
+    await say('count', 'assistant', '一只。')
+    await say('zoom', 'user', '放大后的图中角色在哪里？')
+    await say('zoom', 'assistant', '树枝上。')
+    await say('verify', 'user', '图中松鼠在哪里？请根据实际画面核对一下。')
+    await say('verify', 'assistant', '在右上角。')
+    await say('detail', 'user', '第三格里松鼠在哪里？')
+    await say('detail', 'assistant', '水到了松鼠的腰。')
+    const source = await queuedMessage(
+      conversationId,
+      partial ? '第一页图里有几只兔子？' : '接下来呢？',
+    )
     const turn = preparedTurn(
       (
         await prepare(conversationId, {
@@ -928,11 +984,16 @@ describe('legacy projects without a recorded experience', () => {
       ).prepared,
     )
     const prompt = turnPromptBody(turn.input)
-    expect(prompt).toContain('已完成 1/1')
+    const progress = partial ? '已完成 1/2' : '已完成 1/1'
+    expect(prompt).toContain(progress)
+    if (partial) expect(prompt).toContain('封面')
     expect(prompt).toContain('只出一张图')
     expect(prompt).toContain('已按画面写好六句旁白')
     expect(prompt).not.toContain('没选中节点，无法确认')
     expect(turn.input.reviewImageIds).toEqual([])
+    expect(turn.input.optionalReviewImageIds).toEqual(['agent_book_0'])
+    expect(prompt).toContain('小马额头有白斑')
+    expect(prompt).not.toContain('水到了松鼠的腰')
 
     await releaseConversation(conversationId, turn.turnId)
     const resume = await queuedResume(conversationId, turn.turnId)
@@ -940,8 +1001,10 @@ describe('legacy projects without a recorded experience', () => {
     const call = await runPrepared(resumed)
     expect(call.model).toBe('gpt-6-astra')
     expect(call.tools ?? []).toEqual([])
-    expect(sentPromptText(call)).toContain('已完成 1/1')
+    expect(sentPromptText(call)).toContain(progress)
     expect(sentPromptText(call)).toContain('已按画面写好六句旁白')
+    expect(JSON.stringify(call.messages.at(-1)?.content)).toContain('data:image/')
+    expect(sentPromptText(call)).toContain('agent_book_0')
   })
 
   it('gives the canvas tools to a canvas message on a legacy project', async () => {
