@@ -36,16 +36,24 @@ const FOLLOW_UP_MAX_LINES = 3
 const EMPTY_ASSISTANT = '（这一轮没有文字回复）'
 const EMPTY_CONTEXT = '（没有更早的对话）'
 
-/** 只取上一个用户请求及其最终回复，跨过无用户消息的完成通知。工具回执只作判断。 */
-function previousCanvasRun(history: readonly AgentMessageView[]): string | null {
+const nextStepQuestion =
+  /^(?:然后|接下来|下一步|之后|再然后|继续|go on|continue|what(?:'s| is)? next|and then)[吧呀啊呢。！？?!…\s]*$/iu
+
+/** 跨过无用户消息的完成通知及只问下一步的轮次，遇到新的具体请求就停。 */
+function previousCanvasRun(history: readonly AgentMessageView[]) {
   let ran = false
   let reply = ''
   for (let index = history.length - 1; index >= 0; index--) {
     const message = history[index]!
     if (message.role === 'user') {
-      if (!ran) return null
-      const goal = agentMessageText(message).trim().slice(0, 500)
-      return [`用户：${goal}`, reply && `助手：${reply}`].filter(Boolean).join('\n')
+      const goal = agentMessageText(message).trim()
+      if (!ran) {
+        if (nextStepQuestion.test(goal)) continue
+        return null
+      }
+      const request = goal.slice(0, 500)
+      const context = [`用户：${request}`, reply && `助手：${reply}`].filter(Boolean).join('\n')
+      return { request, context }
     }
     if (message.role !== 'assistant') continue
     if (!reply) reply = tailClip(agentMessageText(message), 400)
@@ -276,9 +284,8 @@ export async function suggestFollowUps(
     // 没有对象或动作的泛泛催促会把错误方向再带进下一轮。弃答即可，不重试。
     if (
       source.afterCanvasRun &&
-      /^(?:然后呢|接下来呢|继续(?:讲|说|写|吧|做)?|接着(?:讲|说|写)|go on|continue|what next)[吧呀啊呢。！？?!…\s]*$/iu.test(
-        lines[0] ?? '',
-      )
+      (nextStepQuestion.test(lines[0] ?? '') ||
+        /^(?:继续|接着)(?:讲|说|写|做)[吧呀啊呢。！？?!…\s]*$/u.test(lines[0] ?? ''))
     )
       return []
     return lines
@@ -370,11 +377,8 @@ export function scheduleAgentFollowUps(
     )
   const run = async () => {
     // 出图完成后的复查往往只有助手的话。沿用会话里上一句用户的话，否则预测没有口吻可跟。
-    let userText = draft.userText
-    let recentContext =
-      previous && draft.userText
-        ? [previous, draft.recentContext].filter(Boolean).join('\n')
-        : (draft.recentContext ?? '')
+    let userText = draft.userText || previous?.request || ''
+    let recentContext = [previous?.context, draft.recentContext].filter(Boolean).join('\n')
     if (!userText) {
       try {
         userText = await previousUserText(input.conversationId)

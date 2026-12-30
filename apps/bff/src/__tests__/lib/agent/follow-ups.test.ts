@@ -432,6 +432,57 @@ describe('下一句落库', () => {
     expect(await readAgentFollowUps(conversationId, turnId)).toEqual([])
   })
 
+  it('单独唤醒和连续追问保留画布进度，换任务后停止回溯', async () => {
+    const conversationId = await conversation()
+    const canvasHistory: AgentMessageView[] = [
+      message('user', '做六格绘本', 1),
+      {
+        ...message('assistant', '', 2),
+        content: [
+          {
+            type: 'toolResult',
+            title: '阶段授权',
+            toolName: 'runNodes',
+            toolCallId: 'run',
+            status: 'succeeded',
+            canvasRun: { projectId: 'project', nodeIds: ['node'] },
+          },
+        ],
+      },
+      message('assistant', '角色已定稿', 3),
+    ]
+    const predict = async (turnId: string, messages: AgentMessageView[]) => {
+      await recordAgentTurnSummary({
+        conversationId,
+        turnId,
+        durationMs: 10,
+        stopReason: 'completed',
+      })
+      let seen = ''
+      scheduleAgentFollowUps(
+        { conversationId, turnId, canvasHistory, messages },
+        async (prompt) => {
+          seen = prompt
+          return { lines: ['继续讲吧'] }
+        },
+      )
+      await settled(conversationId, turnId)
+      return seen
+    }
+    const wake = await predict('wake', [message('assistant', '封面已完成', 4)])
+    expect(wake).toContain('角色已定稿')
+    expect(wake).toContain('封面已完成')
+    expect(wake).toContain('做六格绘本')
+    canvasHistory.push(message('user', '然后呢？', 5), message('assistant', '可以配对白', 6))
+    const ask = [message('user', '接下来呢', 7), message('assistant', '先看第一格', 8)]
+    expect(await predict('again', ask)).toContain('做六格绘本')
+    expect(await readAgentFollowUps(conversationId, 'again')).toEqual([])
+    canvasHistory.push(message('user', '另讲个故事', 9), message('assistant', '从前', 10))
+    const changed = await predict('changed', [message('user', '然后呢', 11)])
+    expect(changed).not.toContain('做六格绘本')
+    expect(await readAgentFollowUps(conversationId, 'changed')).toEqual(['继续讲吧'])
+  })
+
   it('出图后仍保留具体的下一步，普通故事对话允许接着讲', async () => {
     const source = { userText: '然后呢', assistantText: '下一步可以给每格加上对白。' }
     expect(
