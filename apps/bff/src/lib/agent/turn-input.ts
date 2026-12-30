@@ -508,6 +508,8 @@ export interface AgentTurnInput {
    * 就让整轮失败。预扣按全部附上估。
    */
   readonly optionalReviewImageIds?: readonly string[]
+  /** 服务端从当前会话的阶段授权核实，只供本轮预览。 */
+  readonly stageReviews?: readonly {imageId: string; taskId: string; mediaId: string | null}[]
   /**
    * 跟在引用清单后面的附注：并进这一轮的唤醒说明。它不是用户的话，不落库、不算授权原文。
    * 位置在清单之后——实发与估算都照这一条，两边才对得上。

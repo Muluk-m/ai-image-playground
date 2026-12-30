@@ -54,6 +54,8 @@ export interface StageStoryboardFinalization {
 export interface StageAuthorizationTurn {
   /** 那一轮画布 runNodes 是否直接开跑（缺席按开算之后的结果）。 */
   readonly autoSubmit: boolean
+  /** 复查按原档位走当前模型路由，不冻结供应商。 */
+  readonly thinkingDepth?: AgentTurnParams['thinkingDepth']
   readonly model?: string
   readonly canvasImageModel?: string
   readonly canvasImageCount?: number
