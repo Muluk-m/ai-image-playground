@@ -83,8 +83,8 @@ beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   await act(async () => root.render(<App />))
   globalThis.IS_REACT_ACT_ENVIRONMENT = false
-  // 先各打开一次，让懒加载分片就位，后面的断言只看切换时机。
-  for (const mode of ['explore', 'library', 'tools', 'canvas', 'image'] as const) {
+  // 先各打开一次，让懒加载分片就位。画布排最前：刚离开画布的那次点击也走同步。
+  for (const mode of ['canvas', 'explore', 'library', 'tools', 'image'] as const) {
     click(mode)
     await vi.waitFor(() => expect(page()).toBe(mode))
   }
