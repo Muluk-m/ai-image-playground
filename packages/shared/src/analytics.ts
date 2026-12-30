@@ -19,6 +19,7 @@ const terminal = {
 } as const
 const request = { generation_id: 'string', client_request_id: 'string', surface: 'string' } as const
 const work = { task_id: 'string', media_type: 'string' } as const
+const canvasTiming = { node_count: 'number', edge_count: 'number', duration_ms: 'number' } as const
 export const ANALYTICS_EVENTS = {
   server: {
     cli_device_connected: { grant: 'string' },
@@ -86,6 +87,8 @@ export const ANALYTICS_EVENTS = {
       account_data_ms: 'number',
       workspace_ms: 'number',
     },
+    canvas_ready: canvasTiming,
+    canvas_interaction: { ...canvasTiming, action: 'string' },
     viewer_image_loaded: { viewer: 'string', preview: 'boolean', duration_ms: 'number' },
     composer_ready: {
       duration_ms: 'number',

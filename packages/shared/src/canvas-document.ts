@@ -215,40 +215,132 @@ function nodeForLink(doc: Y.Doc, id: string): CanvasNode | undefined {
   return node
 }
 
+function projectNode(doc: Y.Doc, map: Y.Map<unknown>): CanvasNode {
+  const node = storedNode(map)
+  if (node.type === 'storyboard') node.data = { ...node.data, shots: readStoryboard(map) }
+  const text = canvasText(doc, node.id)
+  if (node.type === 'text' && text) {
+    const delta = text.toDelta() as CanvasTextRun[]
+    const formatted = delta.some((run) => run.attributes || typeof run.insert !== 'string')
+    const { richText: _previous, ...data } = node.data
+    node.data = {
+      ...data,
+      text: plainCanvasText(text),
+      ...(formatted ? { richText: delta } : {}),
+    }
+  }
+  if (node.type === 'image' || node.type === 'video') {
+    if (!canvasMediaData(node)) return node
+    const pending = canvasPendingJob(doc, node.id)
+    if (pending) node.data = { ...node.data, pending }
+    return withMainResult(doc, node)
+  }
+  if (node.type === 'timeline')
+    node.data = {
+      clips: canvasTimelineSlots(doc, node.id, node.data.clips).map(([, slot]) => slot.clip),
+    }
+  return node
+}
+
 /** 节点按写入顺序给出；叠放看 `z`。标注按 `z` 排好，绘制层直接按序画。 */
 export function readCanvasDocument(doc: Y.Doc): CanvasSnapshot {
-  const nodes = [...nodesOf(doc).values()].map((map) => {
-    const node = storedNode(map)
-    if (node.type === 'storyboard') node.data = { ...node.data, shots: readStoryboard(map) }
-    const text = canvasText(doc, node.id)
-    if (node.type === 'text' && text) {
-      const delta = text.toDelta() as CanvasTextRun[]
-      const formatted = delta.some((run) => run.attributes || typeof run.insert !== 'string')
-      const { richText: _previous, ...data } = node.data
-      node.data = {
-        ...data,
-        text: plainCanvasText(text),
-        ...(formatted ? { richText: delta } : {}),
-      }
-    }
-    if (node.type === 'image' || node.type === 'video') {
-      if (!canvasMediaData(node)) return node
-      const pending = canvasPendingJob(doc, node.id)
-      if (pending) node.data = { ...node.data, pending }
-      return withMainResult(doc, node)
-    }
-    return node
-  })
+  const nodes = Array.from(nodesOf(doc).values(), (map) => projectNode(doc, map))
   const annotations = [...annotationsOf(doc).values()].sort((a, b) => a.z - b.z)
   const edges = [...edgesOf(doc).values()]
-  for (const node of nodes) {
-    if (node.type === 'timeline')
-      node.data = {
-        clips: canvasTimelineSlots(doc, node.id, node.data.clips).map(([, slot]) => slot.clip),
-      }
-  }
   const groups = readCanvasGroups(doc)
   return { nodes, annotations, edges, ...(groups.length ? { groups } : {}) }
+}
+
+const snapshots = new WeakMap<Y.Doc, () => CanvasSnapshot>()
+
+/** 视图共享最近一次提交的快照。事务内要看未提交的写入仍用 readCanvasDocument。 */
+export function committedCanvasSnapshot(doc: Y.Doc): CanvasSnapshot {
+  const cached = snapshots.get(doc)
+  if (cached) return cached()
+  let snapshot = readCanvasDocument(doc)
+  const nodes = nodesOf(doc)
+  const positions = new Map<string, number>()
+  const indexNodes = () => {
+    positions.clear()
+    let index = 0
+    for (const id of nodes.keys()) positions.set(id, index++)
+  }
+  indexNodes()
+  const dirty = new Set<string>()
+  let structure = false,
+    groups = false,
+    edges = false,
+    annotations = false
+  nodes.observeDeep((events) => {
+    for (const event of events) {
+      if (event.target === nodes) {
+        structure = true
+        for (const id of event.keys.keys()) dirty.add(id)
+      } else {
+        // 富文本和分镜表可能再嵌套多层，路径第一段始终是节点键。
+        dirty.add(String(event.path[0]))
+      }
+    }
+  })
+  for (const name of ['nodeJobs', 'nodeResults']) {
+    const entries = doc.getMap<{ nodeId: string }>(name)
+    entries.observe((event) => {
+      for (const [key, change] of event.changes.keys) {
+        const old = change.oldValue as { nodeId: string } | undefined
+        const next = entries.get(key)
+        if (old) dirty.add(old.nodeId)
+        if (next) dirty.add(next.nodeId)
+      }
+    })
+  }
+  doc.getMap('mainResults').observe((event) => {
+    for (const id of event.keysChanged) dirty.add(id)
+  })
+  timelineSlotsOf(doc).observe((event) => {
+    for (const key of event.keysChanged) dirty.add(JSON.parse(key)[0])
+  })
+  const groupsChanged = () => {
+    groups = true
+  }
+  doc.getMap('groups').observeDeep(groupsChanged)
+  doc.getMap('groupMembers').observe(groupsChanged)
+  edgesOf(doc).observe(() => {
+    edges = true
+  })
+  annotationsOf(doc).observe(() => {
+    annotations = true
+  })
+  doc.on('afterTransaction', () => {
+    if (!structure && !dirty.size && !groups && !edges && !annotations) return
+    let next = snapshot.nodes
+    if (structure) {
+      next = Array.from(nodes, ([id, map]) => {
+        const index = positions.get(id)
+        return index === undefined || dirty.has(id) ? projectNode(doc, map) : snapshot.nodes[index]!
+      })
+      indexNodes()
+    } else if (dirty.size) {
+      next = next.slice()
+      for (const id of dirty) {
+        const index = positions.get(id)
+        const map = nodes.get(id)
+        if (index !== undefined && map) next[index] = projectNode(doc, map)
+      }
+    }
+    const frames = structure || groups ? readCanvasGroups(doc) : snapshot.groups
+    snapshot = {
+      nodes: next,
+      annotations: annotations
+        ? [...annotationsOf(doc).values()].sort((a, b) => a.z - b.z)
+        : snapshot.annotations,
+      edges: edges ? [...edgesOf(doc).values()] : snapshot.edges,
+      ...(frames?.length ? { groups: frames } : {}),
+    }
+    dirty.clear()
+    structure = groups = edges = annotations = false
+  })
+  snapshots.set(doc, () => snapshot)
+  return snapshot
 }
 
 function nextZ(doc: Y.Doc): number {

@@ -37,6 +37,7 @@ import {
   subscribeCanvasWorkspace,
 } from '../lib/activeProject'
 import { useCanvasAssetsEntry } from '../lib/assetsEntry'
+import { useCanvasOpening } from '../lib/canvasPerformance'
 import { clearProjectView, setProjectView as setShownProjectView } from '../lib/canvasView'
 import type { ProjectSyncSnapshot } from '../lib/cloudProjects'
 import type { CanvasEditor } from '../lib/editor'
@@ -237,6 +238,8 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
       .catch(failed)
   }
   const hasAgent = agentPanelPresent()
+  const canvasActive = projectView === 'canvas' || (!hasAgent && !mobile)
+  const opening = useCanvasOpening(nodeCanvas && canvasActive)
   useEffect(() => {
     if (nodeCanvas) {
       setOpen(false)
@@ -883,7 +886,8 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
                             }
                           : undefined
                       }
-                      active={projectView === 'canvas' || (!hasAgent && !mobile)}
+                      active={canvasActive}
+                      opening={opening}
                     />
                   </Suspense>
                 )
