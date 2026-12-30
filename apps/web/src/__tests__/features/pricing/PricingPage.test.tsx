@@ -185,6 +185,26 @@ describe('定价页', () => {
     expect(prices).toEqual(['¥39/月', '¥79/月', '¥159/月'])
   })
 
+  it('价目未到时用占位撑满首屏，到了再换成方案卡', async () => {
+    let respond: (value: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (respond = resolve))),
+    )
+    await renderPage()
+    const plans = host.querySelector('#plans')
+    expect(plans?.getAttribute('aria-busy')).toBe('true')
+    expect(plans?.classList.contains('min-h-svh')).toBe(true)
+    expect(plans?.querySelector('[role="status"]')?.textContent).toBe('正在加载方案…')
+    expect(plans?.querySelectorAll('article')).toHaveLength(0)
+
+    await act(async () => respond(Response.json(LIVE_CATALOG)))
+    expect(plans?.getAttribute('aria-busy')).toBe('false')
+    expect(plans?.classList.contains('min-h-svh')).toBe(false)
+    expect(plans?.querySelector('[role="status"]')).toBeNull()
+    expect(plans?.querySelectorAll('article')).toHaveLength(3)
+  })
+
   it('接口改价后页面跟着变，不再使用写死的快照', async () => {
     const changed = structuredClone(LIVE_CATALOG)
     changed.plans[0]?.prices[0] && (changed.plans[0].prices[0].effective_price_cents = 1200)
