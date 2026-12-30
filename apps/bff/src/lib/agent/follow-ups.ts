@@ -11,6 +11,7 @@ import { trackAgentBackgroundWork } from '../../modules/agent/contracts'
 import { askChatModel, isTransientChatError } from '../chatCompletion'
 import { log } from '../logger'
 import { isObject } from '../type-guards'
+import { continueRequest, nextStepQuestion, previousCanvasRun } from './canvas-follow-up'
 
 /**
  * 中文一句加上 Haiku 的思考会顶满旧的 180：线上 claude-haiku-5-5 以
@@ -35,32 +36,6 @@ const FOLLOW_UP_PREDICT_LINES = 1
 const FOLLOW_UP_MAX_LINES = 3
 const EMPTY_ASSISTANT = '（这一轮没有文字回复）'
 const EMPTY_CONTEXT = '（没有更早的对话）'
-
-const nextStepQuestion =
-  /^(?:然后|接下来|下一步|之后|再然后|继续|go on|continue|what(?:'s| is)? next|and then)[吧呀啊呢。！？?!…\s]*$/iu
-
-/** 跨过无用户消息的完成通知及只问下一步的轮次，遇到新的具体请求就停。 */
-function previousCanvasRun(history: readonly AgentMessageView[]) {
-  let ran = false
-  let reply = ''
-  for (let index = history.length - 1; index >= 0; index--) {
-    const message = history[index]!
-    if (message.role === 'user') {
-      const goal = agentMessageText(message).trim()
-      if (!ran) {
-        if (nextStepQuestion.test(goal)) continue
-        return null
-      }
-      const request = goal.slice(0, 500)
-      const context = [`用户：${request}`, reply && `助手：${reply}`].filter(Boolean).join('\n')
-      return { request, context }
-    }
-    if (message.role !== 'assistant') continue
-    if (!reply) reply = tailClip(agentMessageText(message), 400)
-    if (message.content.some((block) => block.type === 'toolResult' && block.canvasRun)) ran = true
-  }
-  return null
-}
 
 export interface FollowUpSource {
   readonly userText: string
@@ -137,7 +112,7 @@ export function followUpPrompt(source: FollowUpSource): string {
     ...(source.afterCanvasRun
       ? [
           '- 优先延续用户的画布创作目标。只预测具体的作品操作，不跟着助手跑题，不替用户续写故事或同意付费。用户明确换目标时跟随新要求。没有明确操作就留空。',
-          '- 从复查发现的缺口中选一项未完成的操作。不要替用户表示满意、认可、验收通过或选择方案。只剩主观决定、付费确认或已经交付时留空。',
+          '- 从复查发现的缺口中选一项未完成的操作。不要声称用户已选中节点、已操作、满意、认可、验收通过或选择了方案。只剩主观决定、付费确认或已经交付时留空。',
         ]
       : ['- 助手如果在问参数、选择或确认，就用合理的具体取值直接回答，不要反问。']),
     '- 不要写成助手的提问、建议清单或短标签。',
@@ -285,6 +260,10 @@ export async function suggestFollowUps(
     if (
       source.afterCanvasRun &&
       (nextStepQuestion.test(lines[0] ?? '') ||
+        continueRequest.test(lines[0] ?? '') ||
+        /(?:^我(?:已经|已|刚刚?|现在)?|已经|已)选(?:中|好|了)|^(?:选中|选好)了|\bi(?:['’]ve| have)? (?:already )?selected\b/iu.test(
+          lines[0] ?? '',
+        ) ||
         /^(?:继续|接着)(?:讲|说|写|做)[吧呀啊呢。！？?!…\s]*$/u.test(lines[0] ?? '') ||
         /满意|验收通过|我(?:很)?(?:喜欢|认可|同意)|确认(?:付费|扣费|生成)|\b(?:i(?:'m| am) (?:happy|satisfied)|i (?:love|like|approve) (?:it|this)|looks (?:good|great))\b/iu.test(
           lines[0] ?? '',
