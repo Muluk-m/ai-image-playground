@@ -303,7 +303,7 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
     const audience: AgentTurnAudience = {
       ...loadedAudience,
       experience: turnExperience,
-      ...(progress?.complete || routing.canvasAdvice ? { canvasAdvice: true } : {}),
+      ...(progress || routing.canvasAdvice ? { canvasAdvice: true } : {}),
     }
     const thinkingDepth =
       routing.thinkingDepth ??

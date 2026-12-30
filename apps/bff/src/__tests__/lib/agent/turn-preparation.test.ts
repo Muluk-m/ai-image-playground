@@ -865,7 +865,10 @@ describe('legacy projects without a recorded experience', () => {
     ).toBe('canvas')
   })
 
-  it('uses the reported canvas result on a short follow-up without a selection, not a later guess', async () => {
+  it.each([
+    false,
+    true,
+  ])('uses verified outputs for read-only follow-ups, including resume (partial: %s)', async (partial) => {
     const { id: conversationId } = await createAgentConversation(USER, '小马过河')
     const projectId = await legacyProject(conversationId)
     const authorizationId = crypto.randomUUID()
@@ -882,8 +885,8 @@ describe('legacy projects without a recorded experience', () => {
     })
     const card = {
       projectId,
-      nodeIds: ['pony'],
-      nodeNames: ['六格图'],
+      nodeIds: partial ? ['pony', 'cover'] : ['pony'],
+      nodeNames: partial ? ['六格图', '封面'] : ['六格图'],
       stage: '分镜',
       budgetCap: 6,
     }
@@ -919,7 +922,13 @@ describe('legacy projects without a recorded experience', () => {
           },
         ],
         audit: [],
-        run: { reportedAt: now, nodes: [{ nodeId: 'pony', outcome: 'completed' }] },
+        run: {
+          reportedAt: now,
+          nodes: [
+            { nodeId: 'pony', outcome: 'completed' },
+            ...(partial ? [{ nodeId: 'cover', outcome: 'failed' as const }] : []),
+          ],
+        },
       },
     })
     const say = (turnId: string, role: 'user' | 'assistant', text: string) =>
@@ -945,7 +954,10 @@ describe('legacy projects without a recorded experience', () => {
     await say('follow', 'assistant', '没选中节点，无法确认。')
     await say('detail', 'user', '第三格里松鼠在哪里？')
     await say('detail', 'assistant', '水到了松鼠的腰。')
-    const source = await queuedMessage(conversationId, '接下来呢？')
+    const source = await queuedMessage(
+      conversationId,
+      partial ? '第一页图里有几只兔子？' : '接下来呢？',
+    )
     const turn = preparedTurn(
       (
         await prepare(conversationId, {
@@ -960,7 +972,9 @@ describe('legacy projects without a recorded experience', () => {
       ).prepared,
     )
     const prompt = turnPromptBody(turn.input)
-    expect(prompt).toContain('已完成 1/1')
+    const progress = partial ? '已完成 1/2' : '已完成 1/1'
+    expect(prompt).toContain(progress)
+    if (partial) expect(prompt).toContain('封面')
     expect(prompt).toContain('只出一张图')
     expect(prompt).toContain('已按画面写好六句旁白')
     expect(prompt).not.toContain('没选中节点，无法确认')
@@ -975,7 +989,7 @@ describe('legacy projects without a recorded experience', () => {
     const call = await runPrepared(resumed)
     expect(call.model).toBe('gpt-6-astra')
     expect(call.tools ?? []).toEqual([])
-    expect(sentPromptText(call)).toContain('已完成 1/1')
+    expect(sentPromptText(call)).toContain(progress)
     expect(sentPromptText(call)).toContain('已按画面写好六句旁白')
     expect(JSON.stringify(call.messages.at(-1)?.content)).toContain('data:image/')
     expect(sentPromptText(call)).toContain('agent_book_0')
