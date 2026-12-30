@@ -74,6 +74,7 @@ export interface PreparedAgentTurn {
    */
   readonly wake?: {
     readonly authorizationPrompt: string
+    readonly stageContinuation?: AgentToolContext['stageContinuation']
     readonly plan?: MaskedPlanCarry
     /** 中断续跑才有：被打断那一轮已经提交的任务，同样的调用再来一次时交回它们（见 `interrupted.ts`）。 */
     readonly replay?: AgentSubmissionReplay

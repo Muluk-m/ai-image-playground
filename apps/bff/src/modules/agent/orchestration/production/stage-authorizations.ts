@@ -293,6 +293,7 @@ function proposalAgrees(
   input: {
     userId: string
     projectId: string
+    continuedFrom?: string
     stage: string
     nodeIds: readonly string[]
     nodeNames: readonly string[]
@@ -304,6 +305,7 @@ function proposalAgrees(
   const state = row.state
   return (
     row.user_id === input.userId &&
+    (!input.continuedFrom || state.continuedFrom === input.continuedFrom) &&
     state.storyboard?.storyboardId === input.storyboard?.storyboardId &&
     state.storyboard?.fingerprint === input.storyboard?.fingerprint &&
     row.project_id === input.projectId &&
@@ -410,6 +412,7 @@ export interface StageProposalInput {
   conversationId: string
   projectId: string
   proposalKey: string
+  continuedFrom?: string
   stage: string
   nodeIds: string[]
   nodeNames: string[]
@@ -436,6 +439,33 @@ export async function proposeStageAuthorizationInTransaction(
     )
   )
     throw new StageAuthorizationError('stage_authorization_scope')
+  // 在项目锁内以实际登记成功的提案占用续作范围。事务回滚不占用，换轮续跑也不能重复领取。
+  if (input.continuedFrom) {
+    const prior = await tx
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.conversation_id, input.conversationId),
+          sql`${table.state}->>'continuedFrom' = ${input.continuedFrom}`,
+        ),
+      )
+      .for('update')
+    const replay = prior.find((row) => row.proposal_key === input.proposalKey)
+    if (replay) {
+      if (!proposalAgrees(replay, input))
+        throw new StageAuthorizationError('stage_authorization_conflict')
+      return (await maybeExpire(tx, replay)).state
+    }
+    const ids = new Set(input.nodeIds)
+    if (
+      prior.some(
+        ({ state }) =>
+          input.storyboard || state.storyboard || state.nodeIds.some((id) => ids.has(id)),
+      )
+    )
+      throw new StageAuthorizationError('stage_continuation_used')
+  }
   // 首帧阶段按分镜表去重：上面 assertStageOwnership 已对项目行 FOR UPDATE，同一项目的提案在这里串行，
   // 后到的事务一定看得到先到的那份。同一张表、同一份镜头表任何时候最多一份没结束的授权：
   // - 节点、规格都一致的直接交回，重复或并发的唤醒不会铺出两份首帧、扣两次费；
@@ -449,6 +479,9 @@ export async function proposeStageAuthorizationInTransaction(
       input.storyboard,
       input.proposalKey,
     )
+    // 复查不能替换用户或其他批次已登记的首帧授权。
+    if (input.continuedFrom && open.length)
+      throw new StageAuthorizationError('stage_continuation_used')
     // 先清理其余没结束的行再决定复用：以前留下的多份（比如修复前登记的）也收敛成一份。
     const reusable = open.find((row) => proposalAgrees(row, input))
     const others = open.filter((row) => row !== reusable)
@@ -483,6 +516,7 @@ export async function proposeStageAuthorizationInTransaction(
         }
       : {}),
     ...(input.turn ? { turn: input.turn } : {}),
+    ...(input.continuedFrom ? { continuedFrom: input.continuedFrom } : {}),
     spentCredits: 0,
     status: 'pending',
     attempts: [],

@@ -475,7 +475,9 @@ describe('下一句落库', () => {
     expect(wake).toContain('做六格绘本')
     canvasHistory.push(message('user', '然后呢？', 5), message('assistant', '可以配对白', 6))
     const ask = [message('user', '接下来呢', 7), message('assistant', '先看第一格', 8)]
-    expect(await predict('again', ask)).toContain('做六格绘本')
+    const repeated = await predict('again', ask)
+    expect(repeated).toContain('做六格绘本')
+    expect(repeated).toContain('角色已定稿')
     expect(await readAgentFollowUps(conversationId, 'again')).toEqual([])
     canvasHistory.push(message('user', '另讲个故事', 9), message('assistant', '从前', 10))
     const changed = await predict('changed', [message('user', '然后呢', 11)])
@@ -483,6 +485,19 @@ describe('下一句落库', () => {
     expect(await readAgentFollowUps(conversationId, 'changed')).toEqual(['继续讲吧'])
   })
 
+  it('画布复查后不替用户验收作品或同意花费', async () => {
+    const source = { userText: '然后呢', assistantText: '还缺每格的对白。', afterCanvasRun: true }
+    for (const line of [
+      '画面我满意，开始排版',
+      '确认付费重画',
+      'Looks good, go ahead',
+      '我已经选中六格绘本节点了，请检查画面并配旁白。',
+      '已选中，请继续',
+      "I've selected the image, please continue.",
+    ]) {
+      expect(await suggestFollowUps(source, async () => ({ lines: [line] }))).toEqual([])
+    }
+  })
   it('出图后仍保留具体的下一步，普通故事对话允许接着讲', async () => {
     const source = { userText: '然后呢', assistantText: '下一步可以给每格加上对白。' }
     expect(

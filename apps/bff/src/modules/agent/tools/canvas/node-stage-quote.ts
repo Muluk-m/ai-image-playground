@@ -210,6 +210,7 @@ function stageTurn(params: AgentToolContext['params']): StageAuthorizationTurn {
   const canvasImageCount = params?.canvasImageCount ?? params?.n
   return {
     autoSubmit: canvasStageRunsDirectly(params),
+    ...(params?.thinkingDepth ? { thinkingDepth: params.thinkingDepth } : {}),
     ...(model ? { model } : {}),
     ...(canvasImageModel ? { canvasImageModel } : {}),
     ...(canvasImageCount !== undefined ? { canvasImageCount } : {}),
@@ -237,6 +238,7 @@ export async function stageProposalInput(
     conversationId: context.conversationId,
     projectId,
     proposalKey: `${context.turnId}:${callId}`,
+    continuedFrom: context.stageContinuation?.authorizationId,
     stage,
     nodeIds: nodes.map((node) => node.id),
     nodeNames: nodes.map((node) => canvasStageNodeName(node)),
@@ -252,6 +254,8 @@ export async function proposing<T>(propose: () => Promise<T>): Promise<T> {
   try {
     return await propose()
   } catch (error) {
+    if (error instanceof StageAuthorizationError && error.code === 'stage_continuation_used')
+      return invalidCanvasToolParam('这次自动续作已登记，请查看原授权，不要重复发起。')
     if (
       error instanceof StageAuthorizationError &&
       error.code === 'stage_authorization_price_unavailable'

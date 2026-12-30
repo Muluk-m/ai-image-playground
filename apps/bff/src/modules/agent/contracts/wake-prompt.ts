@@ -12,6 +12,8 @@ import { agentTextFromBlocks, agentToolResultSummary } from '@image-playground/s
  * 并把要复核的产物作为视觉证据附上。
  */
 
+/** 批次和画布阶段合并唤醒时共用一份预览预算。 */
+export const BATCH_WAKE_REVIEW_IMAGE_MAX = 6
 export interface WakeJob {
   readonly messageId: string
   readonly block: AgentToolResultBlock

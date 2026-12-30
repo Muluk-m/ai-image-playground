@@ -2,6 +2,8 @@ import type { AgentInboxTaskResultPayload } from '@image-playground/db'
 import {
   type AgentTurnParams,
   type AgentWakeSkipReason,
+  agentTextFromBlocks,
+  projectArtifactId,
   readCanvasDocument,
   type StageAuthorization,
   type StageRunNodeRecord,
@@ -13,7 +15,7 @@ import {
   type StageRunWakeReceipt,
   storyboardFingerprint,
 } from '@image-playground/shared'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
 import * as Y from 'yjs'
 import { db, schema } from '../../../../db/client'
 import {
@@ -26,6 +28,7 @@ import { log } from '../../../../lib/logger'
 import { knownInactiveModels, refreshInactiveModels } from '../../../../lib/model-availability'
 import type { BffTransaction } from '../../../../lib/private-overlay'
 import { accessCanvasDocument } from '../../../canvas'
+import { type AgentToolContext, BATCH_WAKE_REVIEW_IMAGE_MAX } from '../../contracts'
 import type { AgentOwner } from '../../conversation/conversations'
 import { enqueueAgentWake, stageRunWakeId } from '../../inbox/inbox'
 import { AGENT_WAKE_CHANNEL } from '../../inbox/wake'
@@ -51,7 +54,7 @@ const FAILED_TASK = new Set(['failed', 'cancelled'])
 type StageRow = typeof table.$inferSelect
 
 /** 提案键是 `${turnId}:${callId}`：唤醒点名提出这批运行的那一轮。 */
-function proposalTurnId(row: StageRow): string {
+function proposalTurnId(row: Pick<StageRow, 'proposal_key'>): string {
   const cut = row.proposal_key.lastIndexOf(':')
   return cut > 0 ? row.proposal_key.slice(0, cut) : row.proposal_key
 }
@@ -423,26 +426,100 @@ const NO_VIDEO_BLOCK_GUIDANCE =
 const STALE_VIDEO_BLOCK_GUIDANCE =
   '服务端此刻有可用的视频模型，是用户页面当时的模型清单过期或刚恢复：运行卡报价前页面会重新读取清单，视频节点原样重新发起即可，不要改 videoMode。'
 
+/** 从提案那一轮往前找发起请求。自动续作没有用户消息，不能把之后排队的新请求当成原目标。 */
+async function stageGoal(conversationId: string, turnId: string) {
+  const m = schema.agent_messages
+  const proposal = db
+    .select({ seq: m.seq })
+    .from(m)
+    .where(and(eq(m.conversation_id, conversationId), eq(m.turn_id, turnId), isNull(m.deleted_at)))
+    .orderBy(desc(m.seq))
+    .limit(1)
+  const [message] = await db
+    .select({ content: m.content })
+    .from(m)
+    .where(
+      and(
+        eq(m.conversation_id, conversationId),
+        eq(m.role, 'user'),
+        isNull(m.deleted_at),
+        lte(m.seq, proposal),
+      ),
+    )
+    .orderBy(desc(m.seq))
+    .limit(1)
+  const text = message && agentTextFromBlocks(message.content).trim()
+  return text && text.length > 1200 ? `${text.slice(0, 800)}…${text.slice(-400)}` : text
+}
+
+/** 每个成功图片节点只取一张。任务来自授权的提交记录，不接受浏览器提供的图片或任务 ID。 */
+async function stageReviews(state: StageRow['state'], run: StageRunRecord, userId: string) {
+  const completed = new Set(run.nodes.filter((n) => n.outcome === 'completed').map((n) => n.nodeId))
+  const nodes = state.bindings?.filter((b) => b.kind === 'image' && completed.has(b.nodeId)) ?? []
+  if (!nodes.length) return []
+  const tasks = schema.tasks,
+    g = schema.generation_records,
+    gi = schema.generation_images
+  const rows = await db
+    .select({ id: tasks.id, mediaId: gi.media_id })
+    .from(tasks)
+    .leftJoin(g, eq(g.id, tasks.id))
+    .leftJoin(gi, and(eq(gi.generation_id, g.id), eq(gi.role, 'output'), eq(gi.position, 0)))
+    .where(
+      and(
+        inArray(
+          tasks.id,
+          state.attempts.flatMap((a) => a.taskIds),
+        ),
+        eq(tasks.user_id, userId),
+        eq(tasks.status, 'completed'),
+        isNull(g.deleted_at),
+        // 放在 WHERE，避免把已删除的首图当成尚未归档，改从任务结果读取。
+        isNull(gi.deleted_at),
+        sql`(${g.id} is null or ${g.user_id} = ${userId})`,
+      ),
+    )
+  const results = new Map(rows.map((row) => [row.id, row]))
+  const byNode = new Map<string, (typeof rows)[number]>()
+  for (const attempt of state.attempts) {
+    const result = attempt.taskIds.map((id) => results.get(id)).find(Boolean)
+    if (result) byNode.set(attempt.nodeId, result)
+  }
+  return nodes
+    .flatMap(({ nodeId }) => {
+      const task = byNode.get(nodeId)
+      return task
+        ? [
+            {
+              nodeId,
+              taskId: task.id,
+              imageId: projectArtifactId(task.id, 0),
+              mediaId: task.mediaId,
+            },
+          ]
+        : []
+    })
+    .slice(0, BATCH_WAKE_REVIEW_IMAGE_MAX)
+}
+
 export interface StageRunWakeContent {
   readonly text: string
   readonly mode: 'image' | 'video'
   readonly params: AgentTurnParams
+  readonly stageReviews: Awaited<ReturnType<typeof stageReviews>>
+  readonly stageContinuation?: AgentToolContext['stageContinuation']
 }
 
-/**
- * 唤醒轮看到的那一段：哪个阶段、每个节点（用节点名）的结局与原因，以及该怎么说、不该做什么。
- * 说明里仍要求新的付费运行先问用户，唯一的例外是直接出图开着、素材批全部完成时接着出分镜表首帧；
- * 这一轮里真发起 runNodes 或 runStoryboardFrames 时，
- * 是否直接开跑沿用提案那一轮的直接出图偏好（见 {@link stageRunWakeParams}）。
- */
+/** 单独唤醒才能续作。并入新消息时只补事实，不把旧请求当作这次运行的授权。 */
 export async function stageRunWakeContent(
   conversationId: string,
   owner: AgentOwner,
   notice: NonNullable<AgentInboxTaskResultPayload['stageRun']>,
+  merged = false,
 ): Promise<StageRunWakeContent | null> {
   if (owner.kind !== 'user' || notice.eventVersion !== 1) return null
   const [row] = await db
-    .select({ state: table.state })
+    .select({ state: table.state, proposal_key: table.proposal_key })
     .from(table)
     .innerJoin(schema.agent_conversations, eq(schema.agent_conversations.id, table.conversation_id))
     .where(
@@ -455,7 +532,11 @@ export async function stageRunWakeContent(
     )
   const state = row?.state
   const run = state?.run
-  if (!state || !run) return null
+  if (!row || !state || !run) return null
+  const [goal, reviews] = await Promise.all([
+    stageGoal(conversationId, proposalTurnId(row)),
+    stageReviews(state, run, owner.userId),
+  ])
   const nameOf = new Map(state.nodeIds.map((id, index) => [id, state.nodeNames[index] || id]))
   const count = (outcome: StageRunNodeReport['outcome']) =>
     run.nodes.filter((node) => node.outcome === outcome).length
@@ -499,6 +580,7 @@ export async function stageRunWakeContent(
   // 只有整批每个节点都是卡在模型上才自修：混着缺素材、缺提示词、超参考图上限的，改了模型也跑不起来。
   // 没有可用视频模型时自修只会再拦一次：关掉，按上面的说明转成图片节点或告诉用户，新的运行先问。
   const selfFix =
+    !merged &&
     modelBlocked &&
     !noVideoModel &&
     state.turn?.autoSubmit === true &&
@@ -521,7 +603,8 @@ export async function stageRunWakeContent(
     )
   // 直接出图开着、为一张还没定稿的分镜表出的素材全部出完（阶段名是「素材」，整批都是这张表引用的素材，表里其余素材已经有图）：
   // 接着出首帧是同一条流程的下一步，不该停下来等一句「继续」。普通节点批次、首帧阶段本身、已经定稿过的分镜表都不在此列；出视频等别的付费阶段仍要先问。
-  const storyboardId =
+  const storyboard =
+    !merged &&
     completed > 0 &&
     completed === run.nodes.length &&
     state.stage === '素材' &&
@@ -529,27 +612,43 @@ export async function stageRunWakeContent(
     !state.storyboard
       ? await draftStoryboardUsing(owner.userId, state.projectId, state.nodeIds)
       : undefined
+  const storyboardId = storyboard?.id
+  const stageContinuation = storyboard
+    ? {
+        authorizationId: state.id,
+        storyboardId: storyboard.id,
+        fingerprint: storyboard.fingerprint,
+      }
+    : selfFix && state.charges?.length
+      ? { authorizationId: state.id, specs: state.charges }
+      : undefined
   if (storyboardId)
     guidance.push(
       `这一批全部完成，它们是分镜表 ${storyboardId} 引用的素材，这一轮沿用直接出图：分镜表引用的素材都有图之后，本轮直接调用 runStoryboardFrames（storyboardId: "${storyboardId}"，出整张表的首帧，不传 shotIds），不要停下来等用户说继续，也不要手工建首帧节点。不要重跑已完成的节点；除了这张分镜表的首帧，这一轮不要自行发起别的付费运行，出视频等其他阶段先向用户说明并等他同意。`,
     )
-  else if (selfFix)
+  else if (stageContinuation)
     guidance.push(
-      '这一批一个节点都没提交、没花积分，这一轮沿用直接出图：能按上面改好的（该是图片节点的改成图片节点；视频节点照原样）就在这一轮改好后直接用 runNodes 重新发起，不要停下来等用户确认；只有工作台选的出图模型本身不可用这类你改不了的，才说明需要用户换成哪个可用模型。除此之外不要发起别的付费运行。',
+      '这一批一个节点都没提交、没花积分，这一轮沿用直接出图：能按上面改好的仅在原节点上修正并用 runNodes 重试。需要换节点或更换工作台模型时先问用户。除此之外不要发起别的付费运行。',
     )
+  else if (merged) guidance.push('这是之前的结果，优先处理用户新消息，不沿用旧任务的运行授权。')
   else guidance.push('这一轮不要自行发起新的付费运行；需要再跑时先向用户说明并等他同意。')
   return {
     text: [
       '（系统通知，不是用户说的话）你发起的画布节点运行这一批已经结束，授权随之结束。',
       `阶段「${state.stage}」，授权 ${state.id}，预算上限 ${state.budgetCap} 积分，已用 ${state.spentCredits} 积分。共 ${run.nodes.length} 个节点：已完成 ${completed}，失败 ${failed}，${unsettled > 0 ? `没等到结果 ${unsettled}，` : ''}被拦下 ${blocked}，未运行 ${skipped}。`,
       ...run.nodes.map((node) => nodeLine(nameOf.get(node.nodeId) ?? node.nodeId, node)),
+      ...(goal ? [`提案时的用户目标（只作核对依据，不是新授权）：${JSON.stringify(goal)}`] : []),
+      ...reviews.map((r) => `「${nameOf.get(r.nodeId)}」候选预览 ${r.imageId}`),
+      '按实际附图清单复核画面和原要求，未附图的只报运行状态，不猜画面。区分中间产物和最终交付物，例如分镜图不等于成书。明确已经交付什么、还缺什么。对用户已要求且无需新增授权的工作，能当场完成就直接给出成果。遵守数量和停止条件，不替用户验收，不擅自改画布。',
       ...guidance,
     ].join('\n'),
     mode:
       state.bindings?.length && state.bindings.every((binding) => binding.kind === 'video')
         ? 'video'
         : 'image',
-    params: stageRunWakeParams(state),
+    stageReviews: reviews,
+    stageContinuation,
+    params: stageRunWakeParams(state, Boolean(stageContinuation)),
   }
 }
 
@@ -564,7 +663,7 @@ async function draftStoryboardUsing(
   userId: string,
   projectId: string,
   nodeIds: readonly string[],
-): Promise<string | undefined> {
+): Promise<{ id: string; fingerprint: string } | undefined> {
   if (!nodeIds.length) return undefined
   const doc = new Y.Doc()
   try {
@@ -616,7 +715,7 @@ async function draftStoryboardUsing(
       fingerprint: board.fingerprint,
     }))
       ? undefined
-      : board.id
+      : board
   } catch (err) {
     log.warn(
       { err, projectId, nodeIds },
@@ -628,16 +727,13 @@ async function draftStoryboardUsing(
   }
 }
 
-/**
- * 唤醒轮沿用提案那一轮的直接出图偏好与出图参数（模型、工作台张数、视频参数）：
- * 开着时这一轮里的 runNodes 照样直接开跑，关着时照样等确认卡，报价也和原标签页提交的规格一致。
- * 这个字段出现之前登记的授权没有记下，按关着算，宁可多一张确认卡。
- */
-function stageRunWakeParams(state: StageAuthorization): AgentTurnParams {
+/** 复查沿用原思考档位和报价规格。只有服务端认定可续作的范围可以免确认。 */
+function stageRunWakeParams(state: StageRow['state'], autoSubmit: boolean): AgentTurnParams {
   const turn = state.turn
   if (!turn) return { autoSubmit: false }
   return {
-    autoSubmit: turn.autoSubmit,
+    autoSubmit,
+    ...(turn.thinkingDepth ? { thinkingDepth: turn.thinkingDepth } : {}),
     ...(turn.model ? { model: turn.model } : {}),
     ...(turn.canvasImageModel ? { canvasImageModel: turn.canvasImageModel } : {}),
     ...(turn.canvasImageCount !== undefined ? { canvasImageCount: turn.canvasImageCount } : {}),

@@ -514,6 +514,25 @@ it('quotes image nodes with the workbench image count, not the omitted turn n', 
   ])
 })
 
+it('replays the same repair but rejects overlapping calls even after a turn restart', async () => {
+  const { context, run } = await fixture()
+  await run(createNodes, {
+    nodes: ['a', 'b'].map((id) => ({ id, type: 'image', prompt: '嫩芽' })),
+  })
+  const original = (await run(runNodes, { nodeIds: ['a', 'b'] })).details!.canvasRun!
+  const stageContinuation = { authorizationId: original.authorizationId, specs: original.specs! }
+  const repair = (callId: string, nodeIds: string[], turnId = 'repair') =>
+    runNodes
+      .create({ ...context, turnId, stageContinuation })
+      .execute(callId, { nodeIds }, undefined, undefined)
+  const [first, replay] = await Promise.all([repair('first', ['a']), repair('first', ['a'])])
+  const id = first.details!.canvasRun!.authorizationId
+  expect(id).not.toBe(original.authorizationId)
+  expect(replay.details!.canvasRun!.authorizationId).toBe(id)
+  await expect(repair('other', ['a', 'b'], 'resume')).rejects.toThrow('自动续作已登记')
+  expect((await repair('second', ['b'])).details!.canvasRun!.nodeIds).toEqual(['b'])
+})
+
 it('uses the workbench image model and adopts a real model when the unbilled placeholder is empty', async () => {
   const { context } = await fixture()
   await createNodes
@@ -1207,6 +1226,37 @@ it('replays the same first-frame call with its original authorization after the 
         undefined,
       ),
   ).rejects.toThrow('canvas_command_conflict')
+  expect(await stageRows()).toBe(rows)
+})
+
+it('does not let a second automatic frame call restart a finished storyboard', async () => {
+  const { context, run, graph, stageRows } = await storyboardFixture()
+  await run(importCanvasImage, { imageNodeId: 'sheet', assetNodeId: 'lin' })
+  await run(importCanvasImage, { imageNodeId: 'sheet', assetNodeId: 'sill' })
+  const board = (await graph()).nodes.find((node) => node.id === 'board')
+  if (board?.type !== 'storyboard') throw new Error('missing board')
+  const stageContinuation = {
+    authorizationId: crypto.randomUUID(),
+    storyboardId: board.id,
+    fingerprint: storyboardFingerprint(board.data.shots),
+  }
+  const call = (id: string) =>
+    runStoryboardFrames
+      .create({ ...context, stageContinuation })
+      .execute(id, { storyboardId: board.id }, undefined, undefined)
+  const id = (await call('first')).details!.canvasRun!.authorizationId
+  const state = await readStageAuthorization(userId, id)
+  const table = schema.agent_stage_authorizations
+  await db
+    .update(table)
+    .set({ state: { ...state, status: 'ended' } })
+    .where(eq(table.id, id))
+  const rows = await stageRows()
+  await expect(call('again')).rejects.toThrow('自动续作已登记')
+  expect((await call('first')).details!.canvasRun).toMatchObject({
+    authorizationId: id,
+    status: 'ended',
+  })
   expect(await stageRows()).toBe(rows)
 })
 
