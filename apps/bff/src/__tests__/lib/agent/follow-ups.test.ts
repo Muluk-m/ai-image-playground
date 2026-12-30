@@ -459,10 +459,13 @@ describe('下一句落库', () => {
         stopReason: 'completed',
       })
       let seen = ''
-      scheduleAgentFollowUps({ conversationId, turnId, canvasHistory, messages }, async (prompt) => {
-        seen = prompt
-        return { lines: ['继续讲吧'] }
-      })
+      scheduleAgentFollowUps(
+        { conversationId, turnId, canvasHistory, messages },
+        async (prompt) => {
+          seen = prompt
+          return { lines: ['继续讲吧'] }
+        },
+      )
       await settled(conversationId, turnId)
       return seen
     }
