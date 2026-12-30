@@ -294,6 +294,7 @@ describe('黄金评测：按任务选档', () => {
     setAgentFetchForTesting(
       scriptedAgentFetch(calls, [
         () => completionStream('可以逐格试读。'),
+        () => completionStream('这次没有可用的图片。'),
         () => completionStream('好。'),
       ]),
     )
@@ -302,9 +303,20 @@ describe('黄金评测：按任务选档', () => {
     expect(toolNamesOf(calls[0]!)).toEqual([])
     expect(lastUserText(calls[0]!)).toContain('已完成 1/1')
     expect(await queueTasks(id)).toHaveLength(0)
-    await runTurn(client, id, { text: '帮我修改标题。', experience: 'canvas', params }, idle)
-    expect(calls[1]?.model).toBe('gpt-6-luna')
-    expect(toolNamesOf(calls[1]!)).toContain('runNodes')
+    await runTurn(client, id, { text: '第三格里松鼠在哪里？', experience: 'canvas', params }, idle)
+    expect(calls[1]?.model).toBe('gpt-6-astra')
+    expect(toolNamesOf(calls[1]!)).toEqual([])
+    expect(lastUserText(calls[1]!)).toContain('已完成 1/1')
+    expect(JSON.stringify(calls[1]!.messages.at(-1)?.content)).not.toContain('data:image/')
+    expect(await queueTasks(id)).toHaveLength(0)
+    await runTurn(
+      client,
+      id,
+      { text: '把第三格里的松鼠改成兔子，可以吗？', experience: 'canvas', params },
+      idle,
+    )
+    expect(calls[2]?.model).toBe('gpt-6-luna')
+    expect(toolNamesOf(calls[2]!)).toContain('runNodes')
   })
 })
 

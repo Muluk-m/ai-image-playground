@@ -453,7 +453,7 @@ async function stageGoal(conversationId: string, turnId: string) {
 }
 
 /** 每个成功图片节点只取一张。任务来自授权的提交记录，不接受浏览器提供的图片或任务 ID。 */
-async function stageReviews(state: StageRow['state'], run: StageRunRecord, userId: string) {
+export async function stageReviews(state: StageRow['state'], run: StageRunRecord, userId: string) {
   const completed = new Set(run.nodes.filter((n) => n.outcome === 'completed').map((n) => n.nodeId))
   const nodes = state.bindings?.filter((b) => b.kind === 'image' && completed.has(b.nodeId)) ?? []
   if (!nodes.length) return []

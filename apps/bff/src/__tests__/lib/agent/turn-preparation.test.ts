@@ -6,7 +6,12 @@ import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing
 import type { AgentToolResultBlock, AgentTurnReference } from '@image-playground/shared'
 import { AGENT_MAX_CONSECUTIVE_WAKES } from '@image-playground/shared'
 import { eq } from 'drizzle-orm'
-import { type AgentCall, completionStream, recordingAgentFetch } from '../../helpers/agentStubs'
+import {
+  type AgentCall,
+  completionStream,
+  recordingAgentFetch,
+  TEST_RESULT_PAYLOAD,
+} from '../../helpers/agentStubs'
 import { silenceChatUpstream } from '../../helpers/chatStubs'
 import { TEST_IMAGE } from '../../helpers/imageFixtures'
 import { InMemoryObjectStore } from '../../helpers/inMemoryObjectStore'
@@ -865,6 +870,16 @@ describe('legacy projects without a recorded experience', () => {
     const projectId = await legacyProject(conversationId)
     const authorizationId = crypto.randomUUID()
     const now = Date.now()
+    await insertTestTasks(db, {
+      id: 'book',
+      user_id: USER_ID,
+      provider: 'openai-compat',
+      model: 'gpt-image-2.5-flare',
+      status: 'completed',
+      request_payload: { device_id: DEVICE, prompt: '六格图', n: 1 },
+      result_payload: TEST_RESULT_PAYLOAD,
+      submitted_at: now,
+    })
     const card = {
       projectId,
       nodeIds: ['pony'],
@@ -887,7 +902,22 @@ describe('legacy projects without a recorded experience', () => {
         estimatedCredits: 6,
         spentCredits: 6,
         status: 'ended',
-        attempts: [],
+        bindings: [
+          { nodeId: 'pony', kind: 'image', inputCount: 0, prompt: '小马额头有白斑，六格保持一致' },
+        ],
+        attempts: [
+          {
+            id: 'a',
+            nodeId: 'pony',
+            model: 'gpt-image-2.5-flare',
+            quantity: 1,
+            unitMultiplier: 1,
+            reservedCredits: 6,
+            spentCredits: 6,
+            submittedQuantity: 1,
+            taskIds: ['book'],
+          },
+        ],
         audit: [],
         run: { reportedAt: now, nodes: [{ nodeId: 'pony', outcome: 'completed' }] },
       },
@@ -913,6 +943,8 @@ describe('legacy projects without a recorded experience', () => {
     await say('review', 'assistant', '已按画面写好六句旁白。')
     await say('follow', 'user', '然后呢？')
     await say('follow', 'assistant', '没选中节点，无法确认。')
+    await say('detail', 'user', '第三格里松鼠在哪里？')
+    await say('detail', 'assistant', '水到了松鼠的腰。')
     const source = await queuedMessage(conversationId, '接下来呢？')
     const turn = preparedTurn(
       (
@@ -933,6 +965,9 @@ describe('legacy projects without a recorded experience', () => {
     expect(prompt).toContain('已按画面写好六句旁白')
     expect(prompt).not.toContain('没选中节点，无法确认')
     expect(turn.input.reviewImageIds).toEqual([])
+    expect(turn.input.optionalReviewImageIds).toEqual(['agent_book_0'])
+    expect(prompt).toContain('小马额头有白斑')
+    expect(prompt).not.toContain('水到了松鼠的腰')
 
     await releaseConversation(conversationId, turn.turnId)
     const resume = await queuedResume(conversationId, turn.turnId)
@@ -942,6 +977,8 @@ describe('legacy projects without a recorded experience', () => {
     expect(call.tools ?? []).toEqual([])
     expect(sentPromptText(call)).toContain('已完成 1/1')
     expect(sentPromptText(call)).toContain('已按画面写好六句旁白')
+    expect(JSON.stringify(call.messages.at(-1)?.content)).toContain('data:image/')
+    expect(sentPromptText(call)).toContain('agent_book_0')
   })
 
   it('gives the canvas tools to a canvas message on a legacy project', async () => {

@@ -46,6 +46,7 @@ import {
 import {
   batchWakeContent,
   confirmedMaskProposalParams,
+  stageReviews,
   stageRunWakeContent,
 } from '../../modules/agent/orchestration'
 import { createSubmissionReplay, resolveAgentMode } from '../../modules/agent/tools'
@@ -61,7 +62,7 @@ import { meteringDecisionOrDenied } from '../metering-decision'
 import { modelUnavailable, refreshInactiveModels } from '../model-availability'
 import { isObject } from '../type-guards'
 import { clearAgentWakeSkippedForWakes } from './background-jobs'
-import { canvasFollowUpProgress, nextStepQuestion } from './canvas-follow-up'
+import { canvasAdviceQuestion, canvasFollowUpProgress } from './canvas-follow-up'
 import {
   type ChatTaskPricing,
   type ChatTaskReserved,
@@ -296,8 +297,8 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
           !content.wakes?.note &&
           !content.references.length &&
           !content.canvas?.selectedNodeIds?.length &&
-          nextStepQuestion.test(content.text.trim())))
-        ? await canvasFollowUpProgress(conversationId, userId, window.messages)
+          canvasAdviceQuestion(content.text.trim())))
+        ? await canvasFollowUpProgress(conversationId, userId, window.messages, stageReviews)
         : undefined
     const audience: AgentTurnAudience = {
       ...loadedAudience,
@@ -404,7 +405,9 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
       }
       return { input, estimatedInputTokens: estimateTurnInputTokens(input, model) }
     }
-    const withNote = estimated(content)
+    const withNote = estimated(
+      progress?.stageReviews.length ? { ...content, stageReviews: progress.stageReviews } : content,
+    )
     // 并进来的那段说明带不带得起，要到预扣那一步才知道：扣不下就退到这一份。
     const withoutNote = content.wakes?.note
       ? estimated({ ...content, wakes: { ids: content.wakes.ids } })
