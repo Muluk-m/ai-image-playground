@@ -1,7 +1,7 @@
 import { type AgentMessageView, agentMessageText } from '@image-playground/shared'
 import { and, eq } from 'drizzle-orm'
 import { db, schema } from '../../db/client'
-import { stageReviews } from '../../modules/agent/orchestration'
+import type { stageReviews } from '../../modules/agent/orchestration'
 
 export const nextStepQuestion =
   /^(?:然后|接下来|下一步|之后|再然后|what(?:'s| is)? next|and then)[吧呀啊呢。！？?!…\s]*$/iu
@@ -69,6 +69,7 @@ export async function canvasFollowUpProgress(
   conversationId: string,
   userId: string,
   history: readonly AgentMessageView[],
+  loadReviews: typeof stageReviews,
 ) {
   const previous = previousCanvasRun(history)
   if (!previous?.authorizationId) return undefined
@@ -89,7 +90,7 @@ export async function canvasFollowUpProgress(
   const nodes = run.nodes
   const pending = nodes.filter((node) => node.outcome !== 'completed')
   const complete = pending.length === 0
-  const reviews = complete ? await stageReviews(state, run, userId) : []
+  const reviews = complete ? await loadReviews(state, run, userId) : []
   const names = new Map(
     state.nodeIds.map((id, index) => [id, state.nodeNames[index] || '未命名节点']),
   )

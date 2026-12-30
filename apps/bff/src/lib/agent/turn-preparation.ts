@@ -46,6 +46,7 @@ import {
 import {
   batchWakeContent,
   confirmedMaskProposalParams,
+  stageReviews,
   stageRunWakeContent,
 } from '../../modules/agent/orchestration'
 import { createSubmissionReplay, resolveAgentMode } from '../../modules/agent/tools'
@@ -297,7 +298,7 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
           !content.references.length &&
           !content.canvas?.selectedNodeIds?.length &&
           canvasAdviceQuestion(content.text.trim())))
-        ? await canvasFollowUpProgress(conversationId, userId, window.messages)
+        ? await canvasFollowUpProgress(conversationId, userId, window.messages, stageReviews)
         : undefined
     const audience: AgentTurnAudience = {
       ...loadedAudience,
