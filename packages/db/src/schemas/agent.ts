@@ -6,6 +6,8 @@ import type {
   AgentMode,
   AgentQueuedMessageFailure,
   AgentQueuedMessageState,
+  AgentSurface,
+  AgentThinkingDepth,
   AgentToolCallSnapshot,
   AgentTurnCost,
   AgentTurnEvent,
@@ -191,10 +193,18 @@ export interface AgentInboxResumePayload {
   readonly gate?: true
 }
 
-export type AgentInboxPayload =
+export type AgentInboxPayload = (
   | AgentInboxUserMessagePayload
   | AgentInboxTaskResultPayload
   | AgentInboxResumePayload
+) & {
+  /** 取件时由服务端决定，只有同一任务的续跑继承。 */
+  readonly routing?: {
+    readonly surface: AgentSurface
+    readonly thinkingDepth?: AgentThinkingDepth
+    readonly canvasAdvice?: true
+  }
+}
 
 /**
  * 会话收件箱：智能体还没取走的东西。忙时用户发的话排在这里，按 `seq` 在当前回复可以结束时

@@ -71,7 +71,7 @@ import {
   reserveChatTask,
 } from './chat-task'
 import { voidPendingToolGates } from './confirmations'
-import { loadAgentExperience, loadAgentSurface, recordAgentExperience } from './experience'
+import { loadAgentExperience, loadAgentRouting, recordAgentExperience } from './experience'
 import { interruptedSubmissions, resumeTurnPrompt } from './interrupted'
 import {
   canRetainModelHistory,
@@ -247,17 +247,17 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
   await refreshInactiveModels()
   // 可能抛的那两件事先落定，再让来源去备内容：用户消息那一路会把参考图写进对象存储，跟它们
   // 并排跑的话，它们抛出时那些字节还没有任何东西指着，也没有谁去清。
-  const [metering, loadedAudience, resolved, surface] = await Promise.all([
+  const [metering, loadedAudience, resolved, routing] = await Promise.all([
     loadMeteringPort(),
     // 技能与这个用户自建的模板一起取：两者都要进系统提示词，预扣也按它们算。
     ensureAgentSkills().then(() => loadAgentTurnAudience(userId)),
     loadAgentExperience(conversationId, userId, source),
-    loadAgentSurface(conversationId, source),
+    loadAgentRouting(conversationId, source),
   ])
   // 项目入口只用来记项目归在哪个分组；这一轮的工具与提示按本轮模式：Agent 模式一律按对话那套，
   // 只有画布模式才是节点画布。
   const { experience } = resolved
-  const turnExperience = surface === 'canvas' ? ('canvas' as const) : ('chat' as const)
+  const turnExperience = routing.surface === 'canvas' ? ('canvas' as const) : ('chat' as const)
   let content =
     source.kind === 'wake'
       ? await wakeContent(conversationId, owner, turnId, history, source.wake)
@@ -301,20 +301,22 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
     const audience: AgentTurnAudience = {
       ...loadedAudience,
       experience: turnExperience,
-      ...(progress?.complete ? { canvasAdvice: true } : {}),
+      ...(progress?.complete || routing.canvasAdvice ? { canvasAdvice: true } : {}),
     }
-    const thinkingDepth = turnThinkingDepth(
-      content.params,
-      content.text,
-      Boolean(content.references.length || turnContent.canvas?.selectedNodeIds?.length),
-      Boolean(
-        progress ||
-          content.stageReviews?.length ||
-          content.wakes?.note?.stageReviews?.length ||
-          content.reviewImageIds.length ||
-          content.optionalReviewImageIds?.length,
-      ),
-    )
+    const thinkingDepth =
+      routing.thinkingDepth ??
+      turnThinkingDepth(
+        content.params,
+        content.text,
+        Boolean(content.references.length || turnContent.canvas?.selectedNodeIds?.length),
+        Boolean(
+          progress ||
+            content.stageReviews?.length ||
+            content.wakes?.note?.stageReviews?.length ||
+            content.reviewImageIds.length ||
+            content.optionalReviewImageIds?.length,
+        ),
+      )
     selectedRuntime = await resolveConfiguredAgentRuntime(thinkingDepth)
     const model = selectedRuntime.model
     const selectedModel = model.id
@@ -412,7 +414,15 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
       if (await modelUnavailable(tx, selectedModel))
         throw new TurnStartRollback({ kind: 'price_unavailable', model: selectedModel })
       // 先取走再预扣：两步同在这个事务里，任一步不成立就整笔回滚，那一条原样待处理。
-      if (!(await consumeAgentMessage(tx, conversationId, sourceId(source), turnId)))
+      const resumeRouting =
+        content.params?.autoThinking || audience.canvasAdvice
+          ? {
+              surface: routing.surface,
+              thinkingDepth,
+              ...(audience.canvasAdvice ? { canvasAdvice: true as const } : {}),
+            }
+          : undefined
+      if (!(await consumeAgentMessage(tx, conversationId, sourceId(source), turnId, resumeRouting)))
         throw new TurnStartRollback({ kind: 'withdrawn' })
       // 入口在这一轮取走消息时才定下；被并发保存抢先定成另一种，整笔回滚，消息留在队里，
       // 起轮循环按新的入口重新准备（`withdrawn` 在那里就是「再来一次」）。

@@ -788,6 +788,7 @@ export async function consumeAgentMessage(
   conversationId: string,
   id: string,
   turnId: string,
+  routing?: AgentInboxPayload['routing'],
 ): Promise<boolean> {
   const rows = await tx
     .update(inbox)
@@ -795,6 +796,9 @@ export async function consumeAgentMessage(
       status: agentInbox.step('pending', 'consume'),
       consumed_turn_id: turnId,
       attachments: null,
+      ...(routing
+        ? { payload: sql`${inbox.payload} || ${JSON.stringify({ routing })}::jsonb` }
+        : {}),
     })
     .where(
       and(eq(inbox.conversation_id, conversationId), eq(inbox.id, id), eq(inbox.status, 'pending')),
