@@ -33,12 +33,6 @@
 .studio-project-viewbar--chat .studio-project-pill { width: auto; height: 40px; border-color: transparent; background: transparent; }
 .studio-project-viewbar--chat .studio-project-pill-name { font-size: theme('fontSize.title'); }
 .studio-project-viewbar--chat .studio-project-pill-toggle { background: transparent; }
-@media (min-width: 768px) {
-  .studio-project-viewbar--canvas { padding: 0 0 0 12px; }
-  .studio-project-viewbar--canvas > .studio-agent-project { flex: 1 1 0; }
-  .studio-project-viewbar--canvas .studio-project-pill { width: 100%; min-width: 0; }
-  .studio-project-viewbar--canvas > .studio-source-chat-link { position: absolute; left: 100%; margin-left: 8px; white-space: nowrap; }
-}
 .studio-project-switch {
   display: flex; flex: 0 0 auto; gap: 3px; margin-left: clamp(12px, 2vw, 24px); padding: 3px;
   border: 1px solid hsl(var(--border)); border-radius: 10px; background: hsl(var(--muted));
@@ -1852,3 +1846,49 @@ html[data-home='true'] .app-inset-panel { overflow: clip; }
 .studio-transfer-status { color: hsl(var(--muted-foreground)); font-size: theme('fontSize.xs'); white-space: nowrap; }
 /* 资产弹窗开着时：跟进弹窗那一层，压在弹窗上面、抬到底部操作条之上。 */
 .studio-transfer[data-lifted] { position: fixed; bottom: 84px; z-index: 1; }
+
+/* 画布的账号区固定在视口上，项目栏按 Header 实测宽度让位。 */
+body:has(.studio-project-viewbar--canvas) .studio-global-account {
+  right: calc(12px + var(--app-header-inset));
+  height: var(--studio-account-cluster-control);
+}
+body:has(.studio-project-viewbar--canvas) .studio-header-float > div > button[aria-haspopup="menu"] {
+  display: flex;
+}
+.studio-project-viewbar--canvas .studio-project-pill { width: 100%; min-width: 0; }
+@media (min-width: 768px) {
+  .studio-shell:has(> .studio-project-viewbar--canvas) { display: flex; flex-direction: column; }
+  .studio-project-viewbar--canvas {
+    position: relative; flex: none; height: auto; padding: 0 12px;
+    flex-wrap: wrap-reverse; gap: 0 12px;
+  }
+  /* 放不下项目名称和切换按钮时，账号仍在首行，项目与画布一起下移。 */
+  .studio-project-viewbar--canvas::after {
+    content: ""; flex: 0 0 var(--studio-header-actions-width, 162px); height: 56px; margin-left: auto;
+  }
+  .studio-project-viewbar--canvas > .studio-agent-project {
+    display: flex; align-items: center; flex: 1 1 144px; max-width: 460px; height: 56px;
+  }
+  .studio-project-viewbar--canvas > .studio-source-chat-link { margin-left: 0; }
+  .studio-project-viewbar--canvas + .studio-layout[data-project-view] {
+    flex: 1; min-height: 0; padding-top: 0;
+  }
+  .studio-project-viewbar--canvas + .studio-layout[data-node-canvas="true"] > .studio-canvas {
+    margin-top: 0; height: 100%;
+  }
+}
+@media (max-width: 767px) {
+  .studio-project-viewbar--canvas { position: absolute; padding-inline: 12px; }
+  /* 全屏对话遮住面板内的项目栏时，复用账号区已腾出的首行。 */
+  .studio-project-viewbar--canvas:has(+ .studio-layout[data-node-canvas="true"] > .studio-chat-column) {
+    position: fixed;
+  }
+}
+
+@media (max-width: 374px) {
+  body:has(.studio-project-viewbar--canvas) .studio-global-account { right: 4px; gap: 0; }
+  body:has(.studio-project-viewbar--canvas) .studio-header-float { gap: 0; }
+  body:has(.studio-project-viewbar--canvas) :is(.studio-agent-job-inbox > button, .studio-canvas-assets-entry) {
+    padding-inline: 4px;
+  }
+}
