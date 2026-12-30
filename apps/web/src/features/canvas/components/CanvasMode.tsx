@@ -165,7 +165,6 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
   const mobile = useMobileWorkspace()
   const compactHeader = useCompactWorkspaceHeader()
   const headerIconSize = mobile ? 'icon-lg' : 'icon-sm'
-  const panelWidth = useAgentStore((state) => state.panelWidth)
   const project = useCanvasProjectStore((state) =>
     state.projects.find((one) => one.id === state.activeId),
   )
@@ -530,10 +529,7 @@ function CanvasWorkspaceView({ workspace }: { workspace: CanvasWorkspace }) {
       ) : (
         <>
           {hasAgent && (
-            <div
-              className={`studio-project-viewbar studio-project-viewbar--${projectView}`}
-              style={projectView === 'canvas' && !mobile ? { width: panelWidth + 12 } : undefined}
-            >
+            <div className={`studio-project-viewbar studio-project-viewbar--${projectView}`}>
               <ProjectNavigation leading={sidebarOpen ? undefined : homeMark} />
               {projectView === 'canvas' && !nodeCanvas && !open && !mobile && (
                 <Button
