@@ -128,6 +128,8 @@ export interface AgentTurnParams {
   readonly productionMode?: true
   readonly production?: ProductionContext
   readonly thinkingDepth?: AgentThinkingDepth
+  /** 自动按任务选择已有档位。显式 thinkingDepth 总是优先。 */
+  readonly autoThinking?: true
   /** 生成模型。解析不出来（模型下线、介质不符）就退回部署配置的那一个。 */
   readonly model?: string
   /**

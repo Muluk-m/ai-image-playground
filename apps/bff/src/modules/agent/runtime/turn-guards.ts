@@ -83,40 +83,44 @@ export function createTurnGuards(input: {
   ].join('\n')
   // 智能体模式关掉了直接出图：生成调用由确认门拦下，智能体不知道（见 `tool-gate.ts`）。
   const gate = createAgentToolGate(prepared.input.toolGate === true)
-  const turnTools = ports.tools.agentTurnTools(
-    {
-      mode,
-      experience: audience.experience,
-      conversationId,
-      turnId,
-      userId: prepared.userId,
-      deviceId: prepared.deviceId,
-      images,
-      visualWorkset,
-      imageCombinations,
-      maskProposals: new Set<string>(),
-      ...(!prepared.wake && wholeImageEditIntent(userAsk)
-        ? { wholeImageEdit: { nudged: false } }
-        : {}),
-      authorization: () => authorization.current(),
-      maskedEditPlan,
-      assertExecution: execution.assert,
-      recordWebSearch,
-      ...(prepared.params ? { params: prepared.params } : {}),
-      ...(prepared.wake?.stageContinuation
-        ? { stageContinuation: prepared.wake.stageContinuation }
-        : {}),
-      // 画布快照只交给画布模式的工具；Agent 模式这一轮不感知画布。
-      ...(prepared.canvas && audience.experience === 'canvas' ? { canvas: prepared.canvas } : {}),
-      // Canvas has one authorization mechanism; per-turn image quota is chat-only.
-      ...(prepared.input.autoSubmit && audience.experience !== 'canvas'
-        ? { autoSubmit: createAutoSubmitBudget() }
-        : {}),
-      ...(prepared.wake?.replay ? { replay: prepared.wake.replay } : {}),
-      ...(prepared.input.toolGate ? { gate: gate.view } : {}),
-    },
-    toolFailures,
-  )
+  const turnTools = audience.canvasAdvice
+    ? []
+    : ports.tools.agentTurnTools(
+        {
+          mode,
+          experience: audience.experience,
+          conversationId,
+          turnId,
+          userId: prepared.userId,
+          deviceId: prepared.deviceId,
+          images,
+          visualWorkset,
+          imageCombinations,
+          maskProposals: new Set<string>(),
+          ...(!prepared.wake && wholeImageEditIntent(userAsk)
+            ? { wholeImageEdit: { nudged: false } }
+            : {}),
+          authorization: () => authorization.current(),
+          maskedEditPlan,
+          assertExecution: execution.assert,
+          recordWebSearch,
+          ...(prepared.params ? { params: prepared.params } : {}),
+          ...(prepared.wake?.stageContinuation
+            ? { stageContinuation: prepared.wake.stageContinuation }
+            : {}),
+          // 画布快照只交给画布模式的工具；Agent 模式这一轮不感知画布。
+          ...(prepared.canvas && audience.experience === 'canvas'
+            ? { canvas: prepared.canvas }
+            : {}),
+          // Canvas has one authorization mechanism; per-turn image quota is chat-only.
+          ...(prepared.input.autoSubmit && audience.experience !== 'canvas'
+            ? { autoSubmit: createAutoSubmitBudget() }
+            : {}),
+          ...(prepared.wake?.replay ? { replay: prepared.wake.replay } : {}),
+          ...(prepared.input.toolGate ? { gate: gate.view } : {}),
+        },
+        toolFailures,
+      )
   return {
     images,
     authorization,

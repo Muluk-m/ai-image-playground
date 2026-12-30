@@ -90,6 +90,7 @@ export const paramsSchema = t.Optional(
       }),
     ),
     thinkingDepth: t.Optional(t.Union([t.Literal('fast'), t.Literal('medium'), t.Literal('deep')])),
+    autoThinking: t.Optional(t.Literal(true)),
     model: t.Optional(t.String({ maxLength: 128 })),
     /** 原标签页工作台的出图模型。只用于阶段授权报价，不改变对话模型。 */
     canvasImageModel: t.Optional(t.String({ minLength: 1, maxLength: 128 })),

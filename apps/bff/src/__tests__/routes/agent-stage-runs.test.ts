@@ -697,6 +697,18 @@ it('requires confirmation for an unrelated rerun while preserving the original q
   ])
 })
 
+it('reviews automatic canvas stages in depth without granting a new submission', async () => {
+  const run = await proposal(['a'], { autoThinking: true, autoSubmit: false })
+  const report = await request(run.authorizationId, '/report', {
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'skipped', reason: 'stopped' }],
+  })
+  expect(report.status).toBe(200)
+  const { canvasRun } = await wakeRerun(run.conversationId, run.authorizationId)
+  expect(calls[0]?.model).toBe('gpt-6-astra')
+  expect(canvasRun.direct).toBe(false)
+})
+
 it('allows the original model-blocked nodes to run directly after repair', async () => {
   const run = await proposal(['a'], { thinkingDepth: 'medium' })
   await blockedWake(run, 'a')

@@ -44,7 +44,8 @@ export async function executeAgentTurn(
     ignoringTruncatedTools: false,
     savedPlanItems: 0,
     ended: false,
-    acceptingInterjections: true,
+    // 建议轮没有工具，新的创作请求留在队列里按自己的设置单独起轮。
+    acceptingInterjections: !input.audience.canvasAdvice,
     maskProposalRetried: false,
   }
 

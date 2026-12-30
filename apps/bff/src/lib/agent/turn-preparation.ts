@@ -89,6 +89,7 @@ import {
   loadAgentTurnAudience,
   titleSourceText,
 } from './skills'
+import { turnThinkingDepth } from './thinking'
 import { agentToolGateActive, gateContinuation } from './tool-gate'
 import type { PreparedAgentTurn } from './turn'
 import {
@@ -277,10 +278,6 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
   // 对话入口项目的 Agent 轮不把旧客户端残留的快照带给任何人。
   const turnContent =
     experience === 'chat' && turnExperience === 'chat' ? { ...content, canvas: undefined } : content
-  const audience: AgentTurnAudience = {
-    ...loadedAudience,
-    experience: turnExperience,
-  }
 
   // 内容备齐时参考图已经落进对象存储，而估算、定价与取件事务每一步都可能抛：这一段统一收尾，
   // 不留孤儿对象。范围到事务提交为止——提交之后那条用户消息已经指着这些图了。
@@ -289,7 +286,36 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
   let confirmationGuard: ReturnType<typeof shortConfirmationGuard>
   try {
     const window = await history
-    selectedRuntime = await resolveConfiguredAgentRuntime(content.params?.thinkingDepth)
+    const progress =
+      userId &&
+      turnExperience === 'canvas' &&
+      source.kind === 'message' &&
+      !content.params?.productionMode &&
+      !content.params?.directImage &&
+      !content.wakes?.note &&
+      !content.references.length &&
+      !content.canvas?.selectedNodeIds?.length &&
+      nextStepQuestion.test(content.text.trim())
+        ? await canvasFollowUpProgress(conversationId, userId, window.messages)
+        : undefined
+    const audience: AgentTurnAudience = {
+      ...loadedAudience,
+      experience: turnExperience,
+      ...(progress?.complete ? { canvasAdvice: true } : {}),
+    }
+    const thinkingDepth = turnThinkingDepth(
+      content.params,
+      content.text,
+      Boolean(content.references.length || turnContent.canvas?.selectedNodeIds?.length),
+      Boolean(
+        progress ||
+          content.stageReviews?.length ||
+          content.wakes?.note?.stageReviews?.length ||
+          content.reviewImageIds.length ||
+          content.optionalReviewImageIds?.length,
+      ),
+    )
+    selectedRuntime = await resolveConfiguredAgentRuntime(thinkingDepth)
     const model = selectedRuntime.model
     const selectedModel = model.id
     const billChat = chatTurnsBilled()
@@ -318,20 +344,10 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
       turnExperience,
     )
     const currentTime = new Date().toISOString()
-    const [facts, progress] = await Promise.all([
-      readConversationStateFacts(conversationId),
-      userId &&
-      turnExperience === 'canvas' &&
-      source.kind === 'message' &&
-      !content.wakes?.note &&
-      !content.references.length &&
-      !content.canvas?.selectedNodeIds?.length &&
-      nextStepQuestion.test(content.text.trim())
-        ? canvasFollowUpProgress(conversationId, userId, window.messages)
-        : undefined,
-    ])
+    const facts = await readConversationStateFacts(conversationId)
     const state = renderConversationState(facts)
-    const conversationState = state && progress ? `${state}\n${progress}` : (progress ?? state)
+    const conversationState =
+      state && progress ? `${state}\n${progress.text}` : (progress?.text ?? state)
     confirmationGuard =
       source.kind === 'message'
         ? shortConfirmationGuard(content.text, facts, {
@@ -341,6 +357,7 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
     let modelHistory: AgentTurnInput['modelHistory']
     if (
       source.kind === 'message' &&
+      !audience.canvasAdvice &&
       !content.wakes?.note &&
       canRetainModelHistory(window) &&
       !content.references.some(referenceCarriesSelection)
@@ -349,7 +366,7 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
         conversationId,
         owner,
         model,
-        thinkingDepth: content.params?.thinkingDepth,
+        thinkingDepth,
         providerInstance: selectedRuntime.providerId,
         reasoningEffort: selectedRuntime.effort,
         mode: content.mode,

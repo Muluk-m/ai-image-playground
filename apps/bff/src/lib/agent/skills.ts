@@ -462,6 +462,8 @@ export async function listAgentSkillSummaries(
  * 起轮前取一次，本轮之后处处按这一份算——`<available_skills>` 与 `/look-<id>` 才不会各说各的。
  */
 export interface AgentTurnAudience {
+  /** 仅就已完成的画布运行提供下一步建议，本轮无工具。 */
+  readonly canvasAdvice?: true
   readonly experience?: 'chat' | 'canvas'
   /** 登录用户；device-only 用户为 null。 */
   readonly userId: string | null
