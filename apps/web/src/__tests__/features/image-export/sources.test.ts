@@ -1,11 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { taskExportSources } from '../../../features/image-export/sources'
+import { originalBlob, taskExportSources } from '../../../features/image-export/sources'
+import * as media from '../../../lib/cloudMedia'
 import type { TaskRecord } from '../../../types'
 
 const loadImageOriginal = vi.hoisted(() => vi.fn(async (ref: string) => `blob:${ref}`))
 vi.mock('../../../lib/imageSource', () => ({ loadImageOriginal }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const task = (id: string, outputImages: string[]) =>
   ({ id, outputImages, createdAt: new Date(2026, 9, 9, 8, 5, 3).getTime() }) as TaskRecord
@@ -30,4 +34,20 @@ it('fails the item when the original is missing', async () => {
   await expect(taskExportSources([task('a', ['gone'])])[0]!.load()).rejects.toThrow(
     'Original image unavailable',
   )
+})
+
+it('passes cancellation to the shared original for both task and direct cloud exports', async () => {
+  const ref = 'aip-media:00000000-1111-4111-8111-111111111111'
+  const { signal } = new AbortController()
+  const pixels = new Blob(['pixels'], { type: 'image/png' })
+  const resolve = vi.spyOn(media, 'resolveMediaBlob').mockResolvedValue(pixels)
+  const fetcher = vi.fn(async () => new Response('unexpected'))
+  vi.stubGlobal('fetch', fetcher)
+  const [item] = taskExportSources([task('a', [ref])])
+  expect(await item!.load(signal)).toBe(pixels)
+  expect(await originalBlob(ref, signal)).toBe(pixels)
+  expect(resolve).toHaveBeenCalledTimes(2)
+  expect(resolve).toHaveBeenNthCalledWith(1, ref, 'original', true, signal)
+  expect(resolve).toHaveBeenNthCalledWith(2, ref, 'original', true, signal)
+  expect(fetcher).not.toHaveBeenCalled()
 })

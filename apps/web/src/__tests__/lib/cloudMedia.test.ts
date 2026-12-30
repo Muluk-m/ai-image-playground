@@ -122,10 +122,10 @@ it('滑走的预览不再占队：先取眼前的；滑回来能重新取，还�
   const visible = resolveMediaSource(id(49), 'preview')
   await new Promise((resolve) => setTimeout(resolve, 20))
   gone.abort()
-  const rejected = expect(abandoned).rejects.toThrow('no longer needed')
+  // 不等空位；同一信号上的两处都应退出，另一处对 48 的订阅保留。
+  await Promise.all([abandoned, shared].map((p) => expect(p).rejects.toBe(gone.signal.reason)))
 
   release.shift()?.()
-  await rejected
   await vi.waitFor(() => expect(accessed).toHaveLength(7))
   expect(accessed[6]).toContain('00000048')
 
@@ -133,7 +133,7 @@ it('滑走的预览不再占队：先取眼前的；滑回来能重新取，还�
   holding = false
   for (const resume of release) resume()
   await expect(again).resolves.toContain('data:')
-  await Promise.all([...running, shared, sharedElsewhere, visible])
+  await Promise.all([...running, sharedElsewhere, visible])
   expect(accessed.filter((url) => url.includes('00000047'))).toHaveLength(1)
 })
 
@@ -148,7 +148,7 @@ it('原图最多两路同时下载', async () => {
   expect(accessed).toHaveLength(3)
 })
 
-it('还在排队时滑走又滑回，沿用原来的请求，不被放弃', async () => {
+it('还在排队时滑走又滑回，原调用立即退出，新调用只回源一次', async () => {
   const running = [71, 72, 73, 74, 75, 76].map((n) => resolveMediaSource(id(n), 'preview'))
   await vi.waitFor(() => expect(accessed).toHaveLength(6))
   const gone = new AbortController()
@@ -156,9 +156,29 @@ it('还在排队时滑走又滑回，沿用原来的请求，不被放弃', asyn
   await new Promise((resolve) => setTimeout(resolve, 20))
   gone.abort()
   const back = resolveMediaSource(id(77), 'preview')
+  await expect(first).rejects.toBe(gone.signal.reason)
   holding = false
   for (const resume of release) resume()
   await expect(back).resolves.toContain('data:')
-  await Promise.all([...running, first])
+  await Promise.all(running)
   expect(accessed.filter((url) => url.includes('00000077'))).toHaveLength(1)
+})
+
+it('取消排队中的紧急原图不会占用下一席，也不会让重试继承插队资格', async () => {
+  const running = [81, 82].map((n) => resolveMediaBlob(id(n)))
+  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  const next = resolveMediaBlob(id(83))
+  const gone = new AbortController()
+  const queued = resolveMediaBlob(id(84), 'original', true, gone.signal)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  gone.abort()
+  const retry = resolveMediaBlob(id(84))
+  await expect(queued).rejects.toBe(gone.signal.reason)
+  release.shift()?.()
+  await vi.waitFor(() => expect(accessed).toHaveLength(3))
+  expect(accessed[2]).toContain('00000083')
+  holding = false
+  for (const resume of release) resume()
+  await Promise.all([...running, next, retry])
+  expect(accessed.filter((url) => url.includes('00000084'))).toHaveLength(1)
 })
