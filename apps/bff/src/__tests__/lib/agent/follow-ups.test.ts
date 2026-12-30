@@ -384,6 +384,50 @@ describe('下一句落库', () => {
     expect(calls).toBe(1)
   })
 
+  it('画布生成后的短追问保留创作目标和完成通知，不把工具参数送去预测', async () => {
+    const conversationId = await conversation()
+    const turnId = 'turn-1'
+    await recordAgentTurnSummary({ conversationId, turnId, durationMs: 10, stopReason: 'completed' })
+    const prompts: string[] = []
+    scheduleAgentFollowUps(
+      {
+        conversationId,
+        turnId,
+        canvasHistory: [
+          message('user', '更早的无关请求', 1),
+          message('user', '做一本小马过河六格绘本', 2),
+          {
+            ...message('assistant', '', 3),
+            content: [{ type: 'toolResult', title: '阶段授权', toolName: 'runNodes',
+              toolCallId: 'private-call', status: 'succeeded',
+              canvasRun: { projectId: 'private-project', nodeIds: ['private-node'] } }],
+          },
+          message('assistant', '六格连续分镜图已生成', 4),
+        ],
+        messages: [message('user', '然后呢', 5), message('assistant', '小马过了河。', 6)],
+      },
+      async (prompt) => {
+        prompts.push(prompt)
+        return { lines: ['继续讲吧'] }
+      },
+    )
+    await settled(conversationId, turnId)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('做一本小马过河六格绘本')
+    expect(prompts[0]).toContain('六格连续分镜图已生成')
+    expect(prompts[0]).toContain('用户：然后呢')
+    expect(prompts[0]).not.toMatch(/private-|更早的无关请求/)
+    expect(await readAgentFollowUps(conversationId, turnId)).toEqual([])
+  })
+
+  it('出图后仍保留具体的下一步，普通故事对话允许接着讲', async () => {
+    const source = { userText: '然后呢', assistantText: '下一步可以给每格加上对白。' }
+    expect(await suggestFollowUps({ ...source, afterCanvasRun: true }, async () => ({
+      lines: ['给每格配一句对白'],
+    }))).toEqual(['给每格配一句对白'])
+    expect(await suggestFollowUps({ userText: '给我讲个故事', assistantText: '从前有一匹小马。' },
+      async () => ({ lines: ['继续讲吧'] }))).toEqual(['继续讲吧'])
+  })
   it('出图后的复查没有新的用户原话时，沿用会话里上一句', async () => {
     const conversationId = await conversation()
     await appendAgentMessage(db, {
