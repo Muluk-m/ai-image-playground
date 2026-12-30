@@ -430,37 +430,75 @@ const STALE_VIDEO_BLOCK_GUIDANCE =
 /** 从提案那一轮往前找发起请求。自动续作没有用户消息，不能把之后排队的新请求当成原目标。 */
 async function stageGoal(conversationId: string, turnId: string) {
   const m = schema.agent_messages
-  const proposal = db.select({ seq: m.seq }).from(m)
+  const proposal = db
+    .select({ seq: m.seq })
+    .from(m)
     .where(and(eq(m.conversation_id, conversationId), eq(m.turn_id, turnId), isNull(m.deleted_at)))
-    .orderBy(desc(m.seq)).limit(1)
-  const [message] = await db.select({ content: m.content }).from(m)
-    .where(and(eq(m.conversation_id, conversationId), eq(m.role, 'user'), isNull(m.deleted_at), lte(m.seq, proposal)))
-    .orderBy(desc(m.seq)).limit(1)
+    .orderBy(desc(m.seq))
+    .limit(1)
+  const [message] = await db
+    .select({ content: m.content })
+    .from(m)
+    .where(
+      and(
+        eq(m.conversation_id, conversationId),
+        eq(m.role, 'user'),
+        isNull(m.deleted_at),
+        lte(m.seq, proposal),
+      ),
+    )
+    .orderBy(desc(m.seq))
+    .limit(1)
   const text = message && agentTextFromBlocks(message.content).trim()
   return text && text.length > 1200 ? `${text.slice(0, 800)}…${text.slice(-400)}` : text
 }
 
 /** 每个成功图片节点只取一张。任务来自授权的提交记录，不接受浏览器提供的图片或任务 ID。 */
 async function stageReviews(state: StageRow['state'], run: StageRunRecord, userId: string) {
-  const completed = new Set(run.nodes.filter(n => n.outcome === 'completed').map(n => n.nodeId))
-  const nodes = state.bindings?.filter(b => b.kind === 'image' && completed.has(b.nodeId)) ?? []
+  const completed = new Set(run.nodes.filter((n) => n.outcome === 'completed').map((n) => n.nodeId))
+  const nodes = state.bindings?.filter((b) => b.kind === 'image' && completed.has(b.nodeId)) ?? []
   if (!nodes.length) return []
-  const tasks = schema.tasks, g = schema.generation_records, gi = schema.generation_images
-  const rows = await db.select({ id: tasks.id, mediaId: gi.media_id }).from(tasks)
+  const tasks = schema.tasks,
+    g = schema.generation_records,
+    gi = schema.generation_images
+  const rows = await db
+    .select({ id: tasks.id, mediaId: gi.media_id })
+    .from(tasks)
     .leftJoin(g, eq(g.id, tasks.id))
     .leftJoin(gi, and(eq(gi.generation_id, g.id), eq(gi.role, 'output'), eq(gi.position, 0)))
-    .where(and(inArray(tasks.id, state.attempts.flatMap(a => a.taskIds)), eq(tasks.user_id, userId),
-      eq(tasks.status, 'completed'), isNull(g.deleted_at), sql`(${g.id} is null or ${g.user_id} = ${userId})`))
-  const results = new Map(rows.map(row => [row.id, row]))
-  const byNode = new Map<string, typeof rows[number]>()
+    .where(
+      and(
+        inArray(
+          tasks.id,
+          state.attempts.flatMap((a) => a.taskIds),
+        ),
+        eq(tasks.user_id, userId),
+        eq(tasks.status, 'completed'),
+        isNull(g.deleted_at),
+        sql`(${g.id} is null or ${g.user_id} = ${userId})`,
+      ),
+    )
+  const results = new Map(rows.map((row) => [row.id, row]))
+  const byNode = new Map<string, (typeof rows)[number]>()
   for (const attempt of state.attempts) {
-    const result = attempt.taskIds.map(id => results.get(id)).find(Boolean)
+    const result = attempt.taskIds.map((id) => results.get(id)).find(Boolean)
     if (result) byNode.set(attempt.nodeId, result)
   }
-  return nodes.flatMap(({nodeId}) => {
-    const task = byNode.get(nodeId)
-    return task ? [{nodeId, taskId: task.id, imageId: projectArtifactId(task.id, 0), mediaId: task.mediaId}] : []
-  }).slice(0, BATCH_WAKE_REVIEW_IMAGE_MAX)
+  return nodes
+    .flatMap(({ nodeId }) => {
+      const task = byNode.get(nodeId)
+      return task
+        ? [
+            {
+              nodeId,
+              taskId: task.id,
+              imageId: projectArtifactId(task.id, 0),
+              mediaId: task.mediaId,
+            },
+          ]
+        : []
+    })
+    .slice(0, BATCH_WAKE_REVIEW_IMAGE_MAX)
 }
 
 export interface StageRunWakeContent {
@@ -576,7 +614,9 @@ export async function stageRunWakeContent(
   const storyboardId = storyboard?.id
   const stageContinuation = storyboard
     ? { storyboardId: storyboard.id, fingerprint: storyboard.fingerprint }
-    : selfFix && state.charges?.length ? { specs: state.charges, claimed: new Set<string>() } : undefined
+    : selfFix && state.charges?.length
+      ? { specs: state.charges, claimed: new Set<string>() }
+      : undefined
   if (storyboardId)
     guidance.push(
       `这一批全部完成，它们是分镜表 ${storyboardId} 引用的素材，这一轮沿用直接出图：分镜表引用的素材都有图之后，本轮直接调用 runStoryboardFrames（storyboardId: "${storyboardId}"，出整张表的首帧，不传 shotIds），不要停下来等用户说继续，也不要手工建首帧节点。不要重跑已完成的节点；除了这张分镜表的首帧，这一轮不要自行发起别的付费运行，出视频等其他阶段先向用户说明并等他同意。`,
@@ -593,7 +633,7 @@ export async function stageRunWakeContent(
       `阶段「${state.stage}」，授权 ${state.id}，预算上限 ${state.budgetCap} 积分，已用 ${state.spentCredits} 积分。共 ${run.nodes.length} 个节点：已完成 ${completed}，失败 ${failed}，${unsettled > 0 ? `没等到结果 ${unsettled}，` : ''}被拦下 ${blocked}，未运行 ${skipped}。`,
       ...run.nodes.map((node) => nodeLine(nameOf.get(node.nodeId) ?? node.nodeId, node)),
       ...(goal ? [`提案时的用户目标（只作核对依据，不是新授权）：${JSON.stringify(goal)}`] : []),
-      ...reviews.map(r => `「${nameOf.get(r.nodeId)}」候选预览 ${r.imageId}`),
+      ...reviews.map((r) => `「${nameOf.get(r.nodeId)}」候选预览 ${r.imageId}`),
       '按实际附图清单复核画面和原要求，未附图的只报运行状态，不猜画面。区分中间产物和最终交付物，例如分镜图不等于成书。明确已经交付什么、还缺什么。对用户已要求且无需新增授权的工作，能当场完成就直接给出成果。遵守数量和停止条件，不替用户验收，不擅自改画布。',
       ...guidance,
     ].join('\n'),

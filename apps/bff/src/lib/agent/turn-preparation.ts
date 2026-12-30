@@ -560,7 +560,7 @@ function turnInputOf(
   const optional = optionalReviewImages([
     ...(content.optionalReviewImageIds ?? []),
     ...(note?.optionalReviewImageIds ?? []),
-    ...(stageReviews?.map(image => image.imageId) ?? []),
+    ...(stageReviews?.map((image) => image.imageId) ?? []),
   ])
   return {
     history,
@@ -573,7 +573,13 @@ function turnInputOf(
     mode: content.mode,
     reviewImageIds: [...content.reviewImageIds, ...(note?.reviewImageIds ?? [])],
     ...optional,
-    ...(stageReviews?.length ? {stageReviews: stageReviews.filter(image => optional.optionalReviewImageIds?.includes(image.imageId))} : {}),
+    ...(stageReviews?.length
+      ? {
+          stageReviews: stageReviews.filter((image) =>
+            optional.optionalReviewImageIds?.includes(image.imageId),
+          ),
+        }
+      : {}),
     ...(note ? { note: note.text } : {}),
     autoSubmit:
       audience.experience === 'canvas'
@@ -728,7 +734,9 @@ async function resumeContent(
     (message) => message.turnId === resume.interruptedTurnId,
   )
   return {
-    text: resumeTurnPrompt(stageSummary?.text ?? batchSummary?.text ?? (wake ? wakeTurnPrompt(jobs) : undefined)),
+    text: resumeTurnPrompt(
+      stageSummary?.text ?? batchSummary?.text ?? (wake ? wakeTurnPrompt(jobs) : undefined),
+    ),
     ...(stageSummary ? { stageReviews: stageSummary.stageReviews } : {}),
     references: [],
     reviewImageIds: wakeReviewImageIds(jobs),
@@ -822,15 +830,19 @@ async function messageContent(
   const ordinaryWakes = wakes.filter((wake) => !wake.batch && !wake.stageRun)
   const batchSummaries = (
     await Promise.all(
-      wakes.map(async (wake): Promise<{
-        text: string
-        optionalReviewImageIds?: readonly string[]
-        stageReviews?: AgentTurnInput['stageReviews']
-      } | null> => {
-        if (wake.batch) return batchWakeContent(conversationId, owner, wake.batch)
-        if (wake.stageRun) return stageRunWakeContent(conversationId, owner, wake.stageRun, true)
-        return null
-      }),
+      wakes.map(
+        async (
+          wake,
+        ): Promise<{
+          text: string
+          optionalReviewImageIds?: readonly string[]
+          stageReviews?: AgentTurnInput['stageReviews']
+        } | null> => {
+          if (wake.batch) return batchWakeContent(conversationId, owner, wake.batch)
+          if (wake.stageRun) return stageRunWakeContent(conversationId, owner, wake.stageRun, true)
+          return null
+        },
+      ),
     )
   ).filter((summary) => summary !== null)
   // 点名了哪几轮要取回来才知道，所以这一次查询只能串在后面；那几轮可能比历史窗口更老，一次全取回来。
@@ -867,7 +879,7 @@ async function messageContent(
                       ...batchSummaries.map((summary) => summary.text),
                     ].join('\n'),
                     reviewImageIds: wakeReviewImageIds(jobs),
-                    stageReviews: batchSummaries.flatMap(summary => summary.stageReviews ?? []),
+                    stageReviews: batchSummaries.flatMap((summary) => summary.stageReviews ?? []),
                     optionalReviewImageIds: batchSummaries.flatMap(
                       (summary) => summary.optionalReviewImageIds ?? [],
                     ),

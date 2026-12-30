@@ -103,7 +103,9 @@ export function createTurnGuards(input: {
       assertExecution: execution.assert,
       recordWebSearch,
       ...(prepared.params ? { params: prepared.params } : {}),
-      ...(prepared.wake?.stageContinuation ? { stageContinuation: prepared.wake.stageContinuation } : {}),
+      ...(prepared.wake?.stageContinuation
+        ? { stageContinuation: prepared.wake.stageContinuation }
+        : {}),
       // 画布快照只交给画布模式的工具；Agent 模式这一轮不感知画布。
       ...(prepared.canvas && audience.experience === 'canvas' ? { canvas: prepared.canvas } : {}),
       // Canvas has one authorization mechanism; per-turn image quota is chat-only.

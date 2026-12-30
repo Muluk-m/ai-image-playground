@@ -943,7 +943,7 @@ export function createAgentImageSource(input: {
   readonly userId: string | null
   /** 仅本轮已校验画布里的媒体；不把它们持久认领给会话。 */
   readonly canvasMediaIds?: readonly string[]
-  readonly stageReviews?: readonly {imageId: string; taskId: string; mediaId: string | null}[]
+  readonly stageReviews?: readonly { imageId: string; taskId: string; mediaId: string | null }[]
   /** 未完成澄清链从此处继承选区；系统续作传 0，新请求默认不继承。 */
   readonly selectionHistoryStart?: number
 }): AgentImageSource {
@@ -998,10 +998,22 @@ export function createAgentImageSource(input: {
     variant: AgentImageRead,
   ): Promise<ResolvedAgentImage | null> => {
     // 阶段任务由画布提交，没有普通 Agent 任务的会话字段。只认本轮服务端核过的首张产物。
-    const review = variant === 'preview' && input.stageReviews?.find(item => item.imageId === imageId)
+    const review =
+      variant === 'preview' && input.stageReviews?.find((item) => item.imageId === imageId)
     if (review) {
-      if (review.mediaId) return readMediaReference({ imageId, mediaId: review.mediaId }, input.conversationId, userId, 'preview', true)
-      const image = await readTaskOutput({taskId: review.taskId, outputIndex: 0}, userId, readByteLimit(variant))
+      if (review.mediaId)
+        return readMediaReference(
+          { imageId, mediaId: review.mediaId },
+          input.conversationId,
+          userId,
+          'preview',
+          true,
+        )
+      const image = await readTaskOutput(
+        { taskId: review.taskId, outputIndex: 0 },
+        userId,
+        readByteLimit(variant),
+      )
       return image ? { imageId, ...image } : null
     }
     const reference = references.get(imageId)

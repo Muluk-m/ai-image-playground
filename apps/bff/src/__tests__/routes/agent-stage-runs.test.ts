@@ -120,7 +120,9 @@ const { db, schema, close } = await import('../../db/client')
 const { pickUpStrandedInboxes } = await import('../../lib/agent/inbox-pickup')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 const { createNodes, runNodes } = await import('../../modules/agent/tools')
-const { appendAgentMessage, createAgentImageSource, enqueueAgentResume } = await import('../../modules/agent')
+const { appendAgentMessage, createAgentImageSource, enqueueAgentResume } = await import(
+  '../../modules/agent'
+)
 const { stageRunWakeContent } = await import('../../modules/agent/orchestration')
 const { accessCanvasDocument } = await import('../../lib/canvasSyncStore')
 
@@ -369,14 +371,18 @@ it('wakes the agent once per batch with every node named and its outcome', async
 it('reviews the original brief and the completed output at the chosen depth, including resume', async () => {
   const run = await proposal(['a'], { thinkingDepth: 'deep' })
   await appendAgentMessage(db, {
-    conversationId: run.conversationId, turnId: 'proposal-turn', role: 'user',
-    content: [{type:'text', text:'做一本绘本，先出一张六格分镜，再配对白'}],
+    conversationId: run.conversationId,
+    turnId: 'proposal-turn',
+    role: 'user',
+    content: [{ type: 'text', text: '做一本绘本，先出一张六格分镜，再配对白' }],
   })
   const token = await confirm(run.authorizationId)
   expect((await preflight(run.authorizationId, token, 'a', 'a-1')).status).toBe(200)
   await submitted(run.authorizationId, 'a-1', 'book', 'completed', 6, true)
   const report = await request(run.authorizationId, '/report', {
-    executionToken: token, deviceId: DEVICE, nodes: [{nodeId:'a',outcome:'completed'}],
+    executionToken: token,
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'completed' }],
   })
   expect(report.status).toBe(200)
   const checkReview = async () => {
@@ -390,11 +396,18 @@ it('reviews the original brief and the completed output at the chosen depth, inc
     expect(prompt).toContain('data:image/')
   }
   await checkReview()
-  const receipt = await (await request(run.authorizationId, '/wake')).json() as {turnId: string}
-  expect(await enqueueAgentResume(run.conversationId, {
-    interruptedTurnId: receipt.turnId, deviceId: DEVICE,
-    wake: {turnId:'proposal-turn', taskIds:[],stageRun:{authorizationId:run.authorizationId,eventVersion:1}},
-  })).toBe(true)
+  const receipt = (await (await request(run.authorizationId, '/wake')).json()) as { turnId: string }
+  expect(
+    await enqueueAgentResume(run.conversationId, {
+      interruptedTurnId: receipt.turnId,
+      deviceId: DEVICE,
+      wake: {
+        turnId: 'proposal-turn',
+        taskIds: [],
+        stageRun: { authorizationId: run.authorizationId, eventVersion: 1 },
+      },
+    }),
+  ).toBe(true)
   await checkReview()
   expect(calls).toHaveLength(2)
 })
@@ -685,9 +698,9 @@ it('requires confirmation for an unrelated rerun while preserving the original q
 })
 
 it('allows the original model-blocked nodes to run directly after repair', async () => {
-  const run = await proposal(['a'], {thinkingDepth:'medium'})
+  const run = await proposal(['a'], { thinkingDepth: 'medium' })
   await blockedWake(run, 'a')
-  const {canvasRun} = await wakeRerun(run.conversationId, run.authorizationId)
+  const { canvasRun } = await wakeRerun(run.conversationId, run.authorizationId)
   expect(canvasRun.direct).toBe(true)
   expect(calls[0]?.model).toBe('gpt-6.2-sol')
 })
@@ -695,13 +708,25 @@ it('allows the original model-blocked nodes to run directly after repair', async
 it('rejects a different target and a duplicate while repairing a model-blocked node', async () => {
   const run = await proposal(['a'])
   await blockedWake(run, 'a')
-  const submit = (id: string, nodeId: string) => () => toolCallCompletion({id, name:'runNodes', args:{stage:'素材', nodeIds:[nodeId]}})
-  setAgentFetchForTesting(scriptedAgentFetch(calls, [submit('other','b'), submit('repair','a'), submit('duplicate','a'), () => completionStream('已处理。')]))
+  const submit = (id: string, nodeId: string) => () =>
+    toolCallCompletion({ id, name: 'runNodes', args: { stage: '素材', nodeIds: [nodeId] } })
+  setAgentFetchForTesting(
+    scriptedAgentFetch(calls, [
+      submit('other', 'b'),
+      submit('repair', 'a'),
+      submit('duplicate', 'a'),
+      () => completionStream('已处理。'),
+    ]),
+  )
   expect(await pickUpStrandedInboxes()).toBe(1)
   await settledTurn(run.conversationId)
-  const rows = await db.select({state:schema.agent_stage_authorizations.state}).from(schema.agent_stage_authorizations)
+  const rows = await db
+    .select({ state: schema.agent_stage_authorizations.state })
+    .from(schema.agent_stage_authorizations)
     .where(eq(schema.agent_stage_authorizations.conversation_id, run.conversationId))
-  expect(rows.filter(row => row.state.id !== run.authorizationId).map(row => row.state.nodeIds)).toEqual([['a']])
+  expect(
+    rows.filter((row) => row.state.id !== run.authorizationId).map((row) => row.state.nodeIds),
+  ).toEqual([['a']])
   expect(JSON.stringify(calls.at(-1)?.messages)).toContain('复查只能按原规格重试')
 })
 
@@ -797,11 +822,18 @@ it('keeps result evidence but drops automatic storyboard continuation when the u
   expect((await preflight(run.authorizationId, token, 'a', 'a-1')).status).toBe(200)
   await submitted(run.authorizationId, 'a-1', 'asset', 'completed', 6, true)
   const report = await request(run.authorizationId, '/report', {
-    executionToken: token, deviceId: DEVICE, nodes: [{nodeId:'a',outcome:'completed'}],
+    executionToken: token,
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'completed' }],
   })
   expect(report.status).toBe(200)
-  const wake = await stageRunWakeContent(run.conversationId, {kind:'user',userId:USER_ID}, {authorizationId:run.authorizationId,eventVersion:1}, true)
-  expect(wake?.stageReviews.map(image => image.imageId)).toEqual(['agent_asset_0'])
+  const wake = await stageRunWakeContent(
+    run.conversationId,
+    { kind: 'user', userId: USER_ID },
+    { authorizationId: run.authorizationId, eventVersion: 1 },
+    true,
+  )
+  expect(wake?.stageReviews.map((image) => image.imageId)).toEqual(['agent_asset_0'])
   expect(wake?.stageContinuation).toBeUndefined()
   expect(wake?.text).not.toContain('本轮直接调用 runStoryboardFrames')
 })
