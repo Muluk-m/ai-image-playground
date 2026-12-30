@@ -6,9 +6,13 @@ import { isClientCapabilityEnabled } from '../lib/clientCapabilities'
 import {
   clearImages,
   clearTasks as dbClearTasks,
+  deleteImage,
+  deleteTask,
+  getAllImageIds,
   getAllImages,
   getAllTasks,
   getImageThumbnail,
+  getReferencedImageIds,
   putImage,
   putImageThumbnail,
   putTask,
@@ -22,7 +26,7 @@ import {
 } from '../lib/imageCache'
 import { dropSettledPlatformGenerations } from '../lib/platformGenerations'
 import { deleteRemoteGenerationsMatching } from '../lib/remoteGenerations'
-import { DEFAULT_PARAMS, type ExportData } from '../types'
+import { DEFAULT_PARAMS, type ExportData, type TaskRecord } from '../types'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 
@@ -48,8 +52,14 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   } = useStore.getState()
 
   try {
-    if (options.clearTasks && worksLiveInCloud()) {
-      const sameAccount = accountScope()
+    const sameAccount = accountScope()
+    const clearingCloudWorks = Boolean(options.clearTasks && worksLiveInCloud())
+    // 必须在等云端删除之前记下：等待期间刚完成的本机任务不能被当成清除前已结束。
+    const started = clearingCloudWorks ? await readLocalTasks() : null
+    if (clearingCloudWorks && !sameAccount()) return
+    const imageIdsAtStart = clearingCloudWorks ? new Set(await getAllImageIds()) : null
+    if (clearingCloudWorks && !sameAccount()) return
+    if (clearingCloudWorks) {
       const deleted = await deleteRemoteGenerationsMatching({ until: NO_UPPER_BOUND })
       if (!sameAccount()) return
       if (!deleted) {
@@ -57,12 +67,21 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
         return
       }
       await dropSettledPlatformGenerations()
+      if (!sameAccount()) return
     }
     if (options.clearTasks) {
-      await dbClearTasks()
-      await clearImages()
+      // 云同步确认框承诺「生成中的会保留」：平台缓存已留下 running 记录，本机任务和参考图也要留下。
+      // 未登录或未开同步时确认框写的是本机所选数据不可恢复，仍整表清空。
+      if (clearingCloudWorks) {
+        if (!sameAccount() || !started || !imageIdsAtStart) return
+        await clearSettledLocalWorks(started, imageIdsAtStart, sameAccount)
+        if (!sameAccount()) return
+      } else {
+        await dbClearTasks()
+        await clearImages()
+        setTasks([])
+      }
       clearImageCaches()
-      setTasks([])
       clearInputImages()
       clearBatchSharedImages()
       setBatchZoneNotice(null)
@@ -78,6 +97,169 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
   } catch {
     showToast(i18next.t('common.fallback', { ns: 'errors' }), 'error')
   }
+}
+
+function taskReferencedImageIds(task: TaskRecord): string[] {
+  return [
+    ...(task.inputImageIds || []),
+    ...(task.maskImageId ? [task.maskImageId] : []),
+    ...(task.maskTargetImageId ? [task.maskTargetImageId] : []),
+    ...(task.outputImages || []),
+    ...(task.transparentOriginalImages || []),
+  ]
+}
+
+function latestTasksById(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): Map<string, TaskRecord> {
+  const byId = new Map<string, TaskRecord>()
+  for (const task of persisted) byId.set(task.id, task)
+  // 内存是当前会话的事实源：落盘的 putTask 是 fire-and-forget，完成态可能还没写下去。
+  for (const task of memory) byId.set(task.id, task)
+  return byId
+}
+
+function collectRunningIds(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): Set<string> {
+  const ids = new Set<string>()
+  for (const task of memory) {
+    if (task.status === 'running') ids.add(task.id)
+  }
+  for (const task of persisted) {
+    if (task.status === 'running') ids.add(task.id)
+  }
+  return ids
+}
+
+function orderedKeptTasks(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+  keepIds: ReadonlySet<string>,
+): TaskRecord[] {
+  const byId = latestTasksById(memory, persisted)
+  const kept: TaskRecord[] = []
+  const seen = new Set<string>()
+  for (const task of memory) {
+    if (!keepIds.has(task.id) || seen.has(task.id)) continue
+    kept.push(byId.get(task.id) ?? task)
+    seen.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!keepIds.has(task.id) || seen.has(task.id)) continue
+    kept.push(byId.get(task.id) ?? task)
+    seen.add(task.id)
+  }
+  return kept
+}
+
+async function readLocalTasks(): Promise<{ memory: TaskRecord[]; persisted: TaskRecord[] }> {
+  const persisted = await getAllTasks()
+  return { memory: useStore.getState().tasks, persisted }
+}
+
+function settledIdsAtStart(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+): Set<string> {
+  const running = collectRunningIds(memory, persisted)
+  const ids = new Set<string>()
+  for (const task of memory) {
+    if (!running.has(task.id)) ids.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!running.has(task.id)) ids.add(task.id)
+  }
+  return ids
+}
+
+function remainingTasks(
+  memory: readonly TaskRecord[],
+  persisted: readonly TaskRecord[],
+  dropIds: ReadonlySet<string>,
+): TaskRecord[] {
+  const keepIds = new Set<string>()
+  for (const task of memory) {
+    if (!dropIds.has(task.id) || task.status === 'running') keepIds.add(task.id)
+  }
+  for (const task of persisted) {
+    if (!dropIds.has(task.id) || task.status === 'running') keepIds.add(task.id)
+  }
+  return orderedKeptTasks(memory, persisted, keepIds)
+}
+
+async function currentReferencedImageIds(dropIds: ReadonlySet<string>): Promise<Set<string>> {
+  const persisted = await getAllTasks()
+  const memory = useStore.getState().tasks
+  return getReferencedImageIds(remainingTasks(memory, persisted, dropIds))
+}
+
+async function clearSettledLocalWorks(
+  started: { memory: TaskRecord[]; persisted: TaskRecord[] },
+  imageIdsAtStart: ReadonlySet<string>,
+  sameAccount: () => boolean,
+): Promise<void> {
+  const dropIds = settledIdsAtStart(started.memory, started.persisted)
+  const droppedImageIds = new Set(
+    [...latestTasksById(started.memory, started.persisted).values()]
+      .filter((task) => dropIds.has(task.id))
+      .flatMap(taskReferencedImageIds),
+  )
+
+  if (!sameAccount()) return
+  const beforeDelete = await readLocalTasks()
+  if (!sameAccount()) return
+  const latestBeforeDelete = latestTasksById(beforeDelete.memory, beforeDelete.persisted)
+  await Promise.all(
+    [...dropIds]
+      .filter((id) => latestBeforeDelete.get(id)?.status !== 'running')
+      .map((id) => deleteTask(id)),
+  )
+
+  if (!sameAccount()) return
+  const beforeWrite = await readLocalTasks()
+  if (!sameAccount()) return
+  const persistedById = new Map(beforeWrite.persisted.map((task) => [task.id, task]))
+  // 只把内存里已经结束、或尚未落盘的保留任务写回去，避免用旧的 running 快照盖掉刚完成的记录。
+  await Promise.all(
+    remainingTasks(beforeWrite.memory, beforeWrite.persisted, dropIds).map((task) => {
+      const current = useStore.getState().tasks.find((item) => item.id === task.id) ?? task
+      const stored = persistedById.get(task.id)
+      if (current.status !== 'running' || !stored) return putTask(current)
+      return Promise.resolve()
+    }),
+  )
+
+  if (!sameAccount()) return
+  const persistedForImages = await getAllTasks()
+  const memoryForImages = useStore.getState().tasks
+  const remaining = remainingTasks(memoryForImages, persistedForImages, dropIds)
+  const referenced = await currentReferencedImageIds(dropIds)
+  if (!sameAccount()) return
+  // 只删被丢掉任务引用、且此刻已无任务或素材库等记录引用的图。
+  await Promise.all(
+    [...droppedImageIds].filter((id) => !referenced.has(id)).map((id) => deleteImage(id)),
+  )
+  if (!remaining.some((task) => task.status === 'running')) {
+    const imageIds = await getAllImageIds()
+    if (!sameAccount()) return
+    const stillReferenced = await currentReferencedImageIds(dropIds)
+    if (!sameAccount()) return
+    // 只清开始前就在库里的无主图；清除期间新写入、尚未建立引用的图片留下。
+    await Promise.all(
+      imageIds
+        .filter((id) => imageIdsAtStart.has(id) && !stillReferenced.has(id))
+        .map((id) => deleteImage(id)),
+    )
+  }
+
+  if (!sameAccount()) return
+  const persisted = await getAllTasks()
+  const memory = useStore.getState().tasks
+  if (!sameAccount()) return
+  useStore.getState().setTasks(remainingTasks(memory, persisted, dropIds))
 }
 
 /** 从 dataUrl 解析出 MIME 扩展名和二进制数据 */
