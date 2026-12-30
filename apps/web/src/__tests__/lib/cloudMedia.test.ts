@@ -37,11 +37,12 @@ it('stops waiting for shared Base64 conversion without interrupting the other re
   await resolveMediaBlob(ref)
   const read = FileReader.prototype.readAsDataURL
   let finish!: () => void
-  const reader = vi
-    .spyOn(FileReader.prototype, 'readAsDataURL')
-    .mockImplementationOnce(function (this: FileReader, blob: Blob) {
-      finish = () => read.call(this, blob)
-    })
+  const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
+    this: FileReader,
+    blob: Blob,
+  ) {
+    finish = () => read.call(this, blob)
+  })
   const gone = new AbortController()
   try {
     const first = resolveMediaSource(ref, 'original', true, gone.signal)

@@ -314,7 +314,8 @@ export async function resolveMediaBlob(
         const timer =
           variant === 'original'
             ? setTimeout(
-                () => controller.abort(new DOMException('Media download timed out', 'TimeoutError')),
+                () =>
+                  controller.abort(new DOMException('Media download timed out', 'TimeoutError')),
                 300_000,
               )
             : undefined
