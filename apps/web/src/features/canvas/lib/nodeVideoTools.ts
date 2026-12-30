@@ -1,4 +1,5 @@
 import {
+  committedCanvasSnapshot,
   connectCanvasNodes,
   readCanvasDocument,
   synchronizeLegacyElements,
@@ -120,11 +121,12 @@ export function projectNodeVideoEdits(editor: CanvasEditor, canvas: NodeCanvasDo
       (element) => !nodes.has(element.id) && (managed.has(element.id) || deleted.has(element.id)),
     )
     .map((element) => element.id)
-  const patches = readCanvasDocument(canvas.doc).nodes.flatMap<{
+  const byId = new Map(editor.doc.elements.map(element => [element.id, element]))
+  const patches = committedCanvasSnapshot(canvas.doc).nodes.flatMap<{
     id: string
     patch: Partial<CanvasEl>
   }>((node) => {
-    const element = editor.doc.elements.find((element) => element.id === node.id)
+    const element = byId.get(node.id)
     if (node.type === 'timeline' && !element) {
       additions.push({
         id: node.id,

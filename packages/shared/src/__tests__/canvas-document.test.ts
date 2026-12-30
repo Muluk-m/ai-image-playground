@@ -5,6 +5,7 @@ import {
   CANVAS_NODE_TYPES,
   canvasNodeFileRef,
   canvasOrigin,
+  committedCanvasSnapshot,
   connectCanvasNodes,
   createCanvasUndoManager,
   deleteCanvasNode,
@@ -18,6 +19,11 @@ import {
   synchronizeLegacyElements,
   updateCanvasNode,
 } from '../canvas-document'
+import {createCanvasGroup} from '../canvas-groups'
+import {finishCanvasNodeJob, setCanvasNodeJob} from '../canvas-jobs'
+import {chooseCanvasResult, recordCanvasResult} from '../canvas-results'
+import {addStoryboardShot, updateStoryboardShot} from '../canvas-storyboard'
+import {canvasText} from '../canvas-text'
 
 /** 转换的反面：按叠放次序还原成旧存档的元素，核对转换没有丢东西。 */
 function exportLegacyElements(doc: Y.Doc): LegacyCanvasElement[] {
@@ -124,6 +130,67 @@ function imported(elements = legacy): Y.Doc {
   return doc
 }
 
+describe('committed canvas snapshots', () => {
+  const origin = canvasOrigin('user', 'edit')
+  it('publishes one consistent view to update listeners and preserves untouched nodes across remote moves, deletion and undo', () => {
+    const doc = imported()
+    const peer = new Y.Doc()
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc))
+    const undo = createCanvasUndoManager(doc, origin)
+    const first = committedCanvasSnapshot(doc)
+    const untouched = first.nodes.find(n => n.id === 'note')
+    const observed: ReturnType<typeof readCanvasDocument>[] = []
+    doc.on('update', () => {
+      const view = committedCanvasSnapshot(doc)
+      expect(view).toEqual(readCanvasDocument(doc))
+      expect(view.nodes.find(n => n.id === 'note')).toBe(untouched)
+      observed.push(view)
+    })
+    moveCanvasNodes(peer, [{id:'img', x: 99, y: 40}], origin)
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer))
+    expect(observed[0]?.nodes.find(n => n.id === 'img')?.x).toBe(99)
+    expect(first.nodes.find(n => n.id === 'img')?.x).toBe(10)
+    expect(observed[0]?.edges).toBe(first.edges)
+    expect(observed[0]?.annotations).toBe(first.annotations)
+    createCanvasGroup(doc,'frame',['img','note'],'Group',origin)
+    connectCanvasNodes(doc,{source:'img',target:'note'},origin)
+    undo.stopCapturing()
+    deleteCanvasNode(doc,'img',origin)
+    expect(committedCanvasSnapshot(doc).groups?.[0]?.members).toEqual(['note'])
+    undo.undo()
+    expect(committedCanvasSnapshot(doc).groups?.[0]?.members).toEqual(['img','note'])
+    undo.redo()
+    expect(committedCanvasSnapshot(doc).nodes.some(n => n.id === 'img')).toBe(false)
+    peer.destroy()
+    doc.destroy()
+  })
+
+  it('reflects nested rich text, storyboard edits, timeline slots, jobs and main result changes', () => {
+    const doc = imported()
+    const check = () => expect(committedCanvasSnapshot(doc)).toEqual(readCanvasDocument(doc))
+    check()
+    canvasText(doc,'note')!.insert(0,'新',{ bold:true })
+    check()
+    insertCanvasNode(doc,{id:'board',type:'storyboard',x:0,y:0,width:640,height:340,data:{shots:[]}},origin)
+    addStoryboardShot(doc,'board',{id:'shot',description:'first',lookIds:[]},origin)
+    check()
+    updateStoryboardShot(doc,'board','shot',{description:'changed'},origin)
+    check()
+    const draft = beginCanvasTimelineEdit(doc,'reel',origin)
+    draft.save(draft.clips.map(clip => ({...clip,in:1})))
+    check()
+    setCanvasNodeJob(doc,{id:'job',nodeId:'img',createdAt:1,status:'loading',message:'',meta:{prompt:'new',clientRequestId:'req'}},origin)
+    check()
+    finishCanvasNodeJob(doc,'job',origin)
+    check()
+    recordCanvasResult(doc,{id:'a',nodeId:'img',kind:'image',source:{type:'file',fileId:'new'},createdAt:1},origin)
+    chooseCanvasResult(doc,'img','a',{data:{fileId:'new'}},origin)
+    check()
+    doc.getMap('nodeResults').delete('a')
+    check()
+    doc.destroy()
+  })
+})
 describe('legacy conversion', () => {
   it('turns pictures, clips, text and timelines into nodes and marks into annotations', () => {
     const { nodes, annotations } = readCanvasDocument(imported())

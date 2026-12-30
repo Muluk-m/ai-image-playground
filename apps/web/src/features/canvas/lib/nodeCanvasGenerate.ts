@@ -5,6 +5,7 @@ import {
   canvasMainResult,
   canvasNodeJobs,
   canvasOrigin,
+  committedCanvasSnapshot,
   finishCanvasNodeJob,
   type PendingGeneration,
   readCanvasDocument,
@@ -434,7 +435,7 @@ export function resumeNodeGenerations(
   markUnrecoverable = true,
 ): void {
   // Adopt old single-request placeholders; new fan-out requests have independent entries.
-  for (const node of readCanvasDocument(doc).nodes) {
+  for (const node of committedCanvasSnapshot(doc).nodes) {
     if (node.type !== 'image' || !loading(node.data.pending) || canvasNodeJobs(doc, node.id).length)
       continue
     const meta = generationMeta(node.data.pending)

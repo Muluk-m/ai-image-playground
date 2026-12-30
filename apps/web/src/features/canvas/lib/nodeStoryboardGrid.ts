@@ -6,6 +6,7 @@ import {
   canvasOrigin,
   canvasResultIsStale,
   chooseCanvasResult,
+  committedCanvasSnapshot,
   patchStoryboardMedia,
   readCanvasDocument,
   STORYBOARD_GRID_MAX,
@@ -227,7 +228,7 @@ export function useStoryboardGridSplitting(canvas: NodeCanvasDocument, editor: C
     let alive = true
     const check = () => {
       if (!alive || canvas.doc.isDestroyed) return
-      const snapshot = readCanvasDocument(canvas.doc)
+      const snapshot = committedCanvasSnapshot(canvas.doc)
       for (const node of snapshot.nodes) {
         if (node.type !== 'image' || node.data.meta?.storyboardRole !== 'grid') continue
         const info = splitInfo(canvas, node.id, snapshot)

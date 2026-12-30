@@ -13,6 +13,7 @@ import {
   canvasUploadClaimNextChange,
   canvasUploadingElsewhere,
   canvasUploadNodeKey,
+  committedCanvasSnapshot,
   connectCanvasNodes,
   createCanvasGroup,
   disconnectCanvasNodes,
@@ -98,6 +99,7 @@ import { arrangementKey, arrangeNodes, type CanvasPlacement } from '../lib/arran
 import { useCanvasAssetsEntry } from '../lib/assetsEntry'
 import type { CanvasAssetItem } from '../lib/canvasAssets'
 import { newElementId } from '../lib/canvasDoc'
+import { useCanvasPerformance } from '../lib/canvasPerformance'
 import { useCanvasResultAssets } from '../lib/canvasResultAssets'
 import {
   type CanvasViewportBox,
@@ -291,44 +293,12 @@ function NodeResize({ node, selected }: { node: CanvasNode; selected?: boolean }
   )
 }
 
-/** 内容没变的项沿用上一份的对象，下游的 `memo` 才认得出「没变」。 */
-function keepUnchanged<T extends { id: string }>(previous: readonly T[], next: T[]): T[] {
-  const before = new Map(previous.map((item) => [item.id, item]))
-  let same = previous.length === next.length
-  const merged = next.map((item, index) => {
-    const old = before.get(item.id)
-    if (old && JSON.stringify(old) === JSON.stringify(item)) {
-      if (previous[index] !== old) same = false
-      return old
-    }
-    same = false
-    return item
-  })
-  return same ? (previous as T[]) : merged
-}
-
-function useDocumentSnapshot(canvas: NodeCanvasDocument): CanvasSnapshot {
-  const [store] = useState(() => {
-    let snapshot = readCanvasDocument(canvas.doc)
-    return {
-      subscribe(listener: () => void) {
-        const onUpdate = () => {
-          const next = readCanvasDocument(canvas.doc)
-          snapshot = {
-            nodes: keepUnchanged(snapshot.nodes, next.nodes),
-            annotations: keepUnchanged(snapshot.annotations, next.annotations),
-            edges: keepUnchanged(snapshot.edges, next.edges),
-            groups: keepUnchanged(snapshot.groups ?? [], next.groups ?? []),
-          }
-          listener()
-        }
-        canvas.doc.on('update', onUpdate)
-        return () => canvas.doc.off('update', onUpdate)
-      },
-      get: () => snapshot,
-    }
-  })
-  return useSyncExternalStore(store.subscribe, store.get)
+function useDocumentSnapshot({doc}: NodeCanvasDocument): CanvasSnapshot {
+  const subscribe = useCallback((notify: () => void) => {
+    doc.on('update', notify)
+    return () => doc.off('update', notify)
+  }, [doc])
+  return useSyncExternalStore(subscribe, () => committedCanvasSnapshot(doc))
 }
 
 function toFlowNode(node: CanvasNode, selected: boolean): FlowNode {
@@ -945,10 +915,12 @@ function Flow({
   container,
   editor,
   active,
+  opening,
   onChat,
   viewKey,
   syncResults,
 }: {
+  opening?: RefObject<number | null>
   viewKey: string
   syncResults?: () => Promise<void>
   onChat?: () => void
@@ -972,6 +944,7 @@ function Flow({
   const projectConversationId = project?.conversationId ?? null
   const flowStore = useStoreApi()
   const snapshot = useDocumentSnapshot(canvas)
+  const timing = useCanvasPerformance(active, opening, snapshot.nodes.length, snapshot.edges.length)
   useStoryboardGridSplitting(canvas, editor)
   const { theme } = useTheme()
   const files = useContext(FilesContext)
@@ -2214,6 +2187,7 @@ function Flow({
                             setMenu({ x: event.clientX, y: event.clientY })
                           }}
                           onNodeClick={(event, node) => {
+                            timing.measure('node_click')
                             if (referencePick) {
                               event.stopPropagation()
                               if (
@@ -2332,6 +2306,7 @@ function Flow({
                             setDraggingIds(dragged.map((node) => node.id))
                           }}
                           onNodeDragStop={(_event, _node, dragged) => {
+                            timing.measure('node_drop')
                             setDraggingIds([])
                             const groups = dragged.filter((one) => one.data.group)
                             const members = new Set(
@@ -2359,7 +2334,10 @@ function Flow({
                             }, canvas.origin)
                             canvas.undo.stopCapturing()
                           }}
-                          onMove={(_event, viewport) => remember(viewport)}
+                          onMove={(event, viewport) => {
+                            if (event) timing.measure('viewport')
+                            remember(viewport)
+                          }}
                           onMoveEnd={(_event, viewport) =>
                             safeLocalStorage.setItem(
                               scopedStorageName(`node-viewport:${viewKey}`),
@@ -2395,6 +2373,7 @@ function Flow({
                               if (viewport) flow.setViewport(viewport)
                             }
                             remember(flow.getViewport())
+                            timing.onInit()
                           }}
                           deleteKeyCode={null}
                           proOptions={{ hideAttribution: true }}
@@ -3095,8 +3074,10 @@ function Flow({
 export default function NodeCanvas({
   workspace,
   active,
+  opening,
   onChat,
 }: {
+  opening?: RefObject<number | null>
   onChat?: () => void
   workspace: CanvasWorkspace
   active: boolean
@@ -3154,13 +3135,14 @@ export default function NodeCanvas({
             container={container}
             editor={workspace.editor}
             active={active}
+            opening={opening}
             onChat={onChat}
             viewKey={workspace.record.key}
             syncResults={workspace.cloud?.sync}
           />
         </ReactFlowProvider>
       ),
-    [canvas, active, workspace.editor, workspace.cloud, onChat],
+    [canvas, active, opening, workspace.editor, workspace.cloud, onChat],
   )
   if (failed)
     return (
