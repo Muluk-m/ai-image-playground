@@ -860,6 +860,80 @@ describe('legacy projects without a recorded experience', () => {
     ).toBe('canvas')
   })
 
+  it('uses the reported canvas result on a short follow-up without a selection, not a later guess', async () => {
+    const { id: conversationId } = await createAgentConversation(USER, '小马过河')
+    const projectId = await legacyProject(conversationId)
+    const authorizationId = crypto.randomUUID()
+    const now = Date.now()
+    const card = {
+      projectId,
+      nodeIds: ['pony'],
+      nodeNames: ['六格图'],
+      stage: '分镜',
+      budgetCap: 6,
+    }
+    await db.insert(schema.agent_stage_authorizations).values({
+      id: authorizationId,
+      conversation_id: conversationId,
+      project_id: projectId,
+      user_id: USER_ID,
+      proposal_key: 'origin:draw',
+      created_at: now,
+      updated_at: now,
+      state: {
+        ...card,
+        id: authorizationId,
+        conversationId,
+        estimatedCredits: 6,
+        spentCredits: 6,
+        status: 'ended',
+        attempts: [],
+        audit: [],
+        run: { reportedAt: now, nodes: [{ nodeId: 'pony', outcome: 'completed' }] },
+      },
+    })
+    const say = (turnId: string, role: 'user' | 'assistant', text: string) =>
+      appendAgentMessage(db, { conversationId, turnId, role, content: [{ type: 'text', text }] })
+    await say('origin', 'user', '做一本六格绘本，只出一张图，再配旁白。')
+    await appendAgentMessage(db, {
+      conversationId,
+      turnId: 'origin',
+      role: 'assistant',
+      content: [
+        {
+          type: 'toolResult',
+          toolCallId: 'draw',
+          toolName: 'runNodes',
+          title: '阶段授权',
+          status: 'succeeded',
+          canvasRun: { ...card, authorizationId, status: 'pending' },
+        },
+      ],
+    })
+    await say('review', 'assistant', '已按画面写好六句旁白。')
+    await say('follow', 'user', '然后呢？')
+    await say('follow', 'assistant', '没选中节点，无法确认。')
+    const source = await queuedMessage(conversationId, '接下来呢？')
+    const turn = preparedTurn(
+      (
+        await prepare(conversationId, {
+          ...source,
+          message: {
+            ...source.message,
+            surface: 'canvas',
+            canvas: { elements: [], selectedNodeIds: [] },
+          },
+        })
+      ).prepared,
+    )
+    const prompt = turnPromptBody(turn.input)
+    expect(prompt).toContain('已完成 1/1')
+    expect(prompt).toContain('只出一张图')
+    expect(prompt).toContain('已按画面写好六句旁白')
+    expect(prompt).not.toContain('没选中节点，无法确认')
+    expect(turn.input.reviewImageIds).toEqual([])
+  })
+
   it('gives the canvas tools to a canvas message on a legacy project', async () => {
     const conversationId = await conversationWithResult()
     await legacyProject(conversationId)

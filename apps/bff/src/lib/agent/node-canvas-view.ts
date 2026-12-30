@@ -94,7 +94,7 @@ export async function readAgentNodeCanvas(context: AgentToolContext, params: Rea
         ? {
             note: expanded
               ? '没有匹配节点。'
-              : '当前没有选中节点；可按 query、groupId 或 scope=all 明确扩大范围。',
+              : '当前选区为空，不代表画布为空。核对已有作品时按运行卡的 nodeIds 或名称 query 读取，无需用户选中。也可按 groupId 或 scope=all 扩大范围。',
           }
         : {}),
       instruction:

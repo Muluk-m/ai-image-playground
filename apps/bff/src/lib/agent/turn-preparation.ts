@@ -61,6 +61,7 @@ import { meteringDecisionOrDenied } from '../metering-decision'
 import { modelUnavailable, refreshInactiveModels } from '../model-availability'
 import { isObject } from '../type-guards'
 import { clearAgentWakeSkippedForWakes } from './background-jobs'
+import { canvasFollowUpProgress, nextStepQuestion } from './canvas-follow-up'
 import {
   type ChatTaskPricing,
   type ChatTaskReserved,
@@ -317,8 +318,20 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
       turnExperience,
     )
     const currentTime = new Date().toISOString()
-    const facts = await readConversationStateFacts(conversationId)
-    const conversationState = renderConversationState(facts)
+    const [facts, progress] = await Promise.all([
+      readConversationStateFacts(conversationId),
+      userId &&
+      turnExperience === 'canvas' &&
+      source.kind === 'message' &&
+      !content.wakes?.note &&
+      !content.references.length &&
+      !content.canvas?.selectedNodeIds?.length &&
+      nextStepQuestion.test(content.text.trim())
+        ? canvasFollowUpProgress(conversationId, userId, window.messages)
+        : undefined,
+    ])
+    const state = renderConversationState(facts)
+    const conversationState = state && progress ? `${state}\n${progress}` : (progress ?? state)
     confirmationGuard =
       source.kind === 'message'
         ? shortConfirmationGuard(content.text, facts, {
