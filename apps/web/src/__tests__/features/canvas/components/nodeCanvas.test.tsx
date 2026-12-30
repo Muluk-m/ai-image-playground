@@ -745,7 +745,9 @@ it('offers node types only from the right handle and connects the chosen downstr
   act(() => mocks.move?.({ x: 70, y: 30, zoom: 0.8 }))
   act(() =>
     host
-      .querySelector<HTMLButtonElement>(`[data-node-id="${added.id}"] [aria-label="接到下一个节点"]`)!
+      .querySelector<HTMLButtonElement>(
+        `[data-node-id="${added.id}"] [aria-label="接到下一个节点"]`,
+      )!
       .click(),
   )
   choose('图片')
