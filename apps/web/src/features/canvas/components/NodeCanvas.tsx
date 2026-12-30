@@ -21,6 +21,7 @@ import {
   imagePresetPrompt,
   moveCanvasGroups,
   moveCanvasNodes,
+  orderStageReferences,
   type PendingGeneration,
   readCanvasDocument,
   reconcileCanvasGroupMembership,
@@ -59,6 +60,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -929,6 +931,15 @@ function viewportForCanvasBounds(
   return { ...viewport, x: viewport.x + area.x, y: viewport.y + area.y }
 }
 
+// 视口每帧变化。节点只订阅操作本身，触发时再读取最近一次提交的画布状态。
+function useNodeAction<Args extends unknown[]>(action: (...args: Args) => void) {
+  const latest = useRef(action)
+  useLayoutEffect(() => {
+    latest.current = action
+  }, [action])
+  return useCallback((...args: Args) => latest.current(...args), [])
+}
+
 function Flow({
   canvas,
   container,
@@ -1007,15 +1018,17 @@ function Flow({
     positions: CanvasPlacement[]
     viewport: { x: number; y: number; zoom: number }
   } | null>(null)
-  const layoutKey = useMemo(() => arrangementKey(snapshot), [snapshot])
-  const arrangementActive = arrangement?.key === layoutKey
+  const arrangementActive = useMemo(
+    () => arrangement !== null && arrangement.key === arrangementKey(snapshot),
+    [arrangement, snapshot],
+  )
   const [imageEditId, setImageEditId] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
-  const showPreview = (source: string) => {
+  const showPreview = useNodeAction((source: string) => {
     void resolveMediaSource(source, 'original', true)
       .then(setPreview)
       .catch(() => useStore.getState().showToast(t('nodes.mediaMissing'), 'error'))
-  }
+  })
   const [videoPreview, setVideoPreview] = useState<{ src: string; id: string } | null>(null)
   const playheads = useRef(new Map<string, number>()).current
   const [history, setHistory] = useState({ undo: false, redo: false })
@@ -1067,11 +1080,11 @@ function Flow({
     flowToScreenPosition: (point: { x: number; y: number }) => { x: number; y: number }
   } | null>(null)
   useEffect(() => {
-    if (arrangement && arrangement.key !== layoutKey) {
+    if (arrangement && !arrangementActive) {
       flowRef.current?.setViewport(arrangement.viewport)
       setArrangement(null)
     }
-  }, [layoutKey, arrangement])
+  }, [arrangementActive, arrangement])
   const placeAt = useRef({ x: 0, y: 0 })
   const fileInput = useRef<HTMLInputElement>(null)
   const fileDepth = useRef(0)
@@ -1226,7 +1239,10 @@ function Flow({
     const target = next ? readCanvasDocument(canvas.doc).nodes.find((n) => n.id === next) : null
     if (target) revealNode(target)
     setNodes((current) => {
-      const updated = current.map((n) => ({ ...n, selected: n.id === next }))
+      const updated = current.map((n) => {
+        const selected = n.id === next
+        return n.selected === selected ? n : { ...n, selected }
+      })
       const added =
         next && !current.some((n) => n.id === next)
           ? readCanvasDocument(canvas.doc).nodes.find((n) => n.id === next)
@@ -1411,7 +1427,11 @@ function Flow({
     }
     selectNode(null)
     const positions = arrangeNodes(snapshot)
-    setArrangement({ key: layoutKey, positions, viewport: flowRef.current?.getViewport() ?? frame })
+    setArrangement({
+      key: arrangementKey(snapshot),
+      positions,
+      viewport: flowRef.current?.getViewport() ?? frame,
+    })
     const placement = new Map(positions.map((p) => [p.id, p]))
     const bounds = contentBounds({
       ...snapshot,
@@ -1421,7 +1441,7 @@ function Flow({
     if (viewport) flowRef.current?.setViewport(viewport)
   }
   const keepArrangement = () => {
-    if (!arrangementActive) return
+    if (!arrangement || !arrangementActive) return
     canvas.undo.stopCapturing()
     const groups = new Set(snapshot.groups?.map((g) => g.id))
     const members = new Set(snapshot.groups?.flatMap((g) => g.members))
@@ -1798,24 +1818,18 @@ function Flow({
   const [textDrafts, setTextDrafts] = useState<Record<string, string>>({})
   const textDraft = textNode ? (textDrafts[textNode.id] ?? '') : ''
   const referenceNode = selected?.data.node?.type !== 'timeline' ? selected?.data.node : undefined
-  const rawReferences = referenceNode
-    ? incomingReferences(snapshot.nodes, snapshot.edges, referenceNode.id)
-    : []
   const meta = composerNode?.data.meta ?? {}
-  const parseList = (value: string | undefined): string[] => {
-    try {
-      const parsed = JSON.parse(value ?? '[]')
-      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
-    } catch {
-      return []
-    }
-  }
-  const order = parseList(meta.referenceOrder)
-  const references = [...rawReferences].sort((a, b) => {
-    const ai = order.indexOf(a.id),
-      bi = order.indexOf(b.id)
-    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi)
-  })
+  const referenceId = referenceNode?.id
+  const references = useMemo(
+    () =>
+      referenceId === undefined
+        ? []
+        : orderStageReferences(
+            incomingReferences(snapshot.nodes, snapshot.edges, referenceId),
+            meta.referenceOrder,
+          ),
+    [snapshot.nodes, snapshot.edges, referenceId, meta.referenceOrder],
+  )
   const roles: Record<string, string> = {}
   for (const ref of references) roles[ref.id] = meta[`role:${ref.id}`] ?? 'reference'
   const draftValue = meta.nodePrompt ?? ''
@@ -1979,14 +1993,14 @@ function Flow({
       )
     }
   }
-  const uploadInto = (id: string, file: File) => {
+  const uploadInto = useNodeAction((id: string, file: File) => {
     void fillImageNode(editor, canvas.doc, id, file).catch((error: unknown) =>
       error instanceof InvalidImageFileError
         ? showInvalidImages([error.fileName])
         : useStore.getState().showToast(t('import.failed'), 'error'),
     )
-  }
-  const spawnBeside = (nodeId: string, side: 'left' | 'right') => {
+  })
+  const spawnBeside = useNodeAction((nodeId: string, side: 'left' | 'right') => {
     const node = snapshot.nodes.find((n) => n.id === nodeId)
     if (!node) return
     const ids = selectedIds.current.includes(nodeId) ? selectedIds.current : [nodeId]
@@ -1997,22 +2011,31 @@ function Flow({
     }
     const screen = flowRef.current?.flowToScreenPosition?.(placeAt.current) ?? { x: 200, y: 200 }
     setMenu({ ...screen, anchorIds: ids, side, beside: true })
-  }
-  const editNode = (
-    id: string,
-    patch: { name?: string; width?: number; height?: number; x?: number; y?: number },
-  ) => {
-    const node = readCanvasDocument(canvas.doc).nodes.find((n) => n.id === id)
-    if (!node) return
-    canvas.undo.stopCapturing()
-    const { name, ...size } = patch
-    updateCanvasNode(
-      canvas.doc,
-      id,
-      { ...size, ...(name !== undefined ? { data: { ...node.data, name } } : {}) },
-      canvas.origin,
-    )
-  }
+  })
+  const editNode = useNodeAction(
+    (
+      id: string,
+      patch: { name?: string; width?: number; height?: number; x?: number; y?: number },
+    ) => {
+      const node = readCanvasDocument(canvas.doc).nodes.find((n) => n.id === id)
+      if (!node) return
+      canvas.undo.stopCapturing()
+      const { name, ...size } = patch
+      updateCanvasNode(
+        canvas.doc,
+        id,
+        { ...size, ...(name !== undefined ? { data: { ...node.data, name } } : {}) },
+        canvas.origin,
+      )
+    },
+  )
+  const renameGroup = useCallback(
+    (id: string, name: string) => {
+      canvas.undo.stopCapturing()
+      renameCanvasGroup(canvas.doc, id, name, canvas.origin)
+    },
+    [canvas],
+  )
   const [litEdgeIds, setLitEdgeIds] = useState<ReadonlySet<string> | null>(null)
   const highlightedEdges = useMemo(
     () =>
@@ -2092,7 +2115,7 @@ function Flow({
     nodes,
     snapshot,
     mountedIds: overview ? viewportPlan.mountedIds : null,
-    positions: arrangementActive ? arrangement.positions : null,
+    positions: arrangement && arrangementActive ? arrangement.positions : null,
     referencePick: !!referencePick,
     pickableIds,
     connectingFrom,
@@ -2102,31 +2125,26 @@ function Flow({
     cutLabel: t('nodes.cutConnection'),
     cutConnection,
   })
+  const storyboard = useMemo(() => ({ canvas, snapshot, onRun: setBatchIds }), [canvas, snapshot])
+  const pickTimelineSource = useNodeAction((id: string) => {
+    selectNode(id)
+    setReferencePick({ targetId: id, viewport: flowRef.current?.getViewport() ?? frame })
+    fit()
+  })
+  const locateTimelineSource = useNodeAction((id: string) => {
+    selectNode(id)
+    showFrame([id], 0.5, 0.2, 1, 250)
+  })
+  const timeline = useMemo(
+    () => ({ editor, snapshot, onPick: pickTimelineSource, onLocate: locateTimelineSource }),
+    [editor, snapshot, pickTimelineSource, locateTimelineSource],
+  )
   return (
-    <NodeStoryboardContext.Provider value={{ canvas, snapshot, onRun: setBatchIds }}>
-      <NodeTimelineContext.Provider
-        value={{
-          editor,
-          snapshot,
-          onPick: (id) => {
-            selectNode(id)
-            setReferencePick({ targetId: id, viewport: flowRef.current?.getViewport() ?? frame })
-            fit()
-          },
-          onLocate: (id) => {
-            selectNode(id)
-            showFrame([id], 0.5, 0.2, 1, 250)
-          },
-        }}
-      >
+    <NodeStoryboardContext.Provider value={storyboard}>
+      <NodeTimelineContext.Provider value={timeline}>
         <NodeVideoPlayheadContext.Provider value={playheads}>
           <PreviewContext.Provider value={showPreview}>
-            <RenameGroupContext.Provider
-              value={(id, name) => {
-                canvas.undo.stopCapturing()
-                renameCanvasGroup(canvas.doc, id, name, canvas.origin)
-              }}
-            >
+            <RenameGroupContext.Provider value={renameGroup}>
               <EditNodeContext.Provider value={editNode}>
                 <TextCanvasContext.Provider value={canvas}>
                   <FillImageContext.Provider value={uploadInto}>
