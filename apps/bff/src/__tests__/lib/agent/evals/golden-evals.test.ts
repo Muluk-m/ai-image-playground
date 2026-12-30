@@ -225,7 +225,10 @@ describe('黄金评测：按任务选档', () => {
     }
   })
 
-  it('canvas-next-step：已完成的画布追问只给建议，换话题恢复工具与正常选档', async () => {
+  it.each([
+    '把第三格里的松鼠改成兔子，可以吗？',
+    '删除图中背景再告诉我角色在哪里？',
+  ])('canvas-next-step：已完成的画布追问只给建议，编辑时恢复工具与正常选档：%s', async (editRequest) => {
     const id = await startConversation(client)
     const params = { autoThinking: true }
     const projectId = crypto.randomUUID()
@@ -309,12 +312,7 @@ describe('黄金评测：按任务选档', () => {
     expect(lastUserText(calls[1]!)).toContain('已完成 1/1')
     expect(JSON.stringify(calls[1]!.messages.at(-1)?.content)).not.toContain('data:image/')
     expect(await queueTasks(id)).toHaveLength(0)
-    await runTurn(
-      client,
-      id,
-      { text: '把第三格里的松鼠改成兔子，可以吗？', experience: 'canvas', params },
-      idle,
-    )
+    await runTurn(client, id, { text: editRequest, experience: 'canvas', params }, idle)
     expect(calls[2]?.model).toBe('gpt-6-luna')
     expect(toolNamesOf(calls[2]!)).toContain('runNodes')
   })

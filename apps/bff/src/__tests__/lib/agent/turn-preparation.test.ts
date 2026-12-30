@@ -952,6 +952,12 @@ describe('legacy projects without a recorded experience', () => {
     await say('review', 'assistant', '已按画面写好六句旁白。')
     await say('follow', 'user', '然后呢？')
     await say('follow', 'assistant', '没选中节点，无法确认。')
+    await say('identify', 'user', '这张图是什么？')
+    await say('identify', 'assistant', '小马过河绘本。')
+    await say('presence', 'user', '图中有没有松鼠？')
+    await say('presence', 'assistant', '有。')
+    await say('position', 'user', '角色在哪？')
+    await say('position', 'assistant', '在第三格。')
     await say('detail', 'user', '第三格里松鼠在哪里？')
     await say('detail', 'assistant', '水到了松鼠的腰。')
     const source = await queuedMessage(

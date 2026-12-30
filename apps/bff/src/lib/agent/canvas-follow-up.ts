@@ -8,13 +8,17 @@ export const nextStepQuestion =
 
 export const continueRequest = /^(?:继续|go on|continue)[吧呀啊呢。！？?!…\s]*$/iu
 
+// 同一条消息可能先要求编辑，再问画面。即使没有标点，也不能只看末尾的问题。
+const canvasAction =
+  /生成|重画|重绘|画一|修改|改成|改为|更改|编辑|替换|换成|添加|加上|去掉|删除|删掉|移除|移到|移动|制作|写一|导出|裁剪|旋转|缩放|放大|缩小|调整|调亮|补一|变成|扩图|擦除|\b(?:draw|generate|regenerate|edit|change|replace|add|remove|delete|move|make|create|rewrite|export|crop|resize|rotate|adjust|fix|turn into)\b/iu
+
 /** 只有明确的看图问句才接回交付物。带创作动作的复合请求仍走常规工具流程。 */
 export function canvasAdviceQuestion(text: string): boolean {
   if (nextStepQuestion.test(text)) return true
   // 问号本身不表示只读。只接有明确观察对象和位置、数量、外观等疑问的单个问句。
-  if (text.length > 180) return false
+  if (text.length > 180 || canvasAction.test(text)) return false
   const question = text.replace(
-    /[?？。！!\s]*(?:请)?(?:根据|对照)(?:实际)?(?:画面|图片)(?:核对|检查)[^，。！？,!?]{0,16}[。！!]?$/u,
+    /[?？。！!\s]*(?:请)?(?:根据|对照)(?:实际)?(?:画面|图片)(?:核对|检查)(?:你)?(?:刚才|之前)?(?:的)?(?:建议|回答|说法)?[。！!]?$/u,
     '',
   )
   if (
@@ -30,7 +34,7 @@ export function canvasAdviceQuestion(text: string): boolean {
   )
     return false
   return (
-    /(?:在哪里|在哪儿|在哪个位置|在哪边|什么位置|什么地方|什么颜色|什么样子|什么动作|什么表情|谁|几只[\p{Script=Han}]{1,6}|几个[\p{Script=Han}]{1,6}|是否一致|一致吗|有什么|画了什么|有什么区别)[呢啊呀?？\s]*$/u.test(
+    /(?:在哪(?:里|儿|个位置|边)?|什么位置|什么地方|什么颜色|什么样子|什么动作|什么表情|谁|(?:几只|几个|有没有)[\p{Script=Han}]{1,10}|是否一致|一致吗|有什么|是什么|画了什么|有什么区别)[呢啊呀?？\s]*$/u.test(
       question,
     ) ||
     /^(?:where (?:is|are)|what (?:is|are|colou?r|does|do)|how many|who (?:is|are)|which (?:panel|frame))\b/iu.test(
