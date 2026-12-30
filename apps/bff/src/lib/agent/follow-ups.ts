@@ -128,7 +128,9 @@ export function followUpPrompt(source: FollowUpSource): string {
     '- 助手如果在问参数、选择或确认，就用合理的具体取值直接回答，不要反问。',
     '- 下一步很明显时，写成那条指令。',
     ...(source.afterCanvasRun
-      ? ['- 优先延续用户的画布创作目标。只预测具体的作品操作，不跟着助手跑题，不替用户续写故事或同意付费。用户明确换目标时跟随新要求。没有明确操作就留空。']
+      ? [
+          '- 优先延续用户的画布创作目标。只预测具体的作品操作，不跟着助手跑题，不替用户续写故事或同意付费。用户明确换目标时跟随新要求。没有明确操作就留空。',
+        ]
       : []),
     '- 不要写成助手的提问、建议清单或短标签。',
     '- 不要重复用户刚说的那一句。',
@@ -272,7 +274,13 @@ export async function suggestFollowUps(
     )
     const lines = normalizeFollowUpLines(value, userText, keys)
     // 没有对象或动作的泛泛催促会把错误方向再带进下一轮。弃答即可，不重试。
-    if (source.afterCanvasRun && /^(?:然后呢|接下来呢|继续(?:讲|说|写|吧|做)?|接着(?:讲|说|写)|go on|continue|what next)[吧呀啊呢。！？?!…\s]*$/iu.test(lines[0] ?? '')) return []
+    if (
+      source.afterCanvasRun &&
+      /^(?:然后呢|接下来呢|继续(?:讲|说|写|吧|做)?|接着(?:讲|说|写)|go on|continue|what next)[吧呀啊呢。！？?!…\s]*$/iu.test(
+        lines[0] ?? '',
+      )
+    )
+      return []
     return lines
   } catch (err) {
     log.warn(
@@ -355,15 +363,18 @@ export function scheduleAgentFollowUps(
     })
   const draft = followUpTexts(input.messages)
   const previous = input.canvasHistory && previousCanvasRun(input.canvasHistory)
-  const afterCanvasRun = Boolean(previous) || input.messages.some((message) =>
-    message.content.some((block) => block.type === 'toolResult' && block.canvasRun),
-  )
+  const afterCanvasRun =
+    Boolean(previous) ||
+    input.messages.some((message) =>
+      message.content.some((block) => block.type === 'toolResult' && block.canvasRun),
+    )
   const run = async () => {
     // 出图完成后的复查往往只有助手的话。沿用会话里上一句用户的话，否则预测没有口吻可跟。
     let userText = draft.userText
-    let recentContext = previous && draft.userText
-      ? [previous, draft.recentContext].filter(Boolean).join('\n')
-      : draft.recentContext ?? ''
+    let recentContext =
+      previous && draft.userText
+        ? [previous, draft.recentContext].filter(Boolean).join('\n')
+        : (draft.recentContext ?? '')
     if (!userText) {
       try {
         userText = await previousUserText(input.conversationId)

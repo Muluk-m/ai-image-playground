@@ -387,7 +387,12 @@ describe('下一句落库', () => {
   it('画布生成后的短追问保留创作目标和完成通知，不把工具参数送去预测', async () => {
     const conversationId = await conversation()
     const turnId = 'turn-1'
-    await recordAgentTurnSummary({ conversationId, turnId, durationMs: 10, stopReason: 'completed' })
+    await recordAgentTurnSummary({
+      conversationId,
+      turnId,
+      durationMs: 10,
+      stopReason: 'completed',
+    })
     const prompts: string[] = []
     scheduleAgentFollowUps(
       {
@@ -398,9 +403,16 @@ describe('下一句落库', () => {
           message('user', '做一本小马过河六格绘本', 2),
           {
             ...message('assistant', '', 3),
-            content: [{ type: 'toolResult', title: '阶段授权', toolName: 'runNodes',
-              toolCallId: 'private-call', status: 'succeeded',
-              canvasRun: { projectId: 'private-project', nodeIds: ['private-node'] } }],
+            content: [
+              {
+                type: 'toolResult',
+                title: '阶段授权',
+                toolName: 'runNodes',
+                toolCallId: 'private-call',
+                status: 'succeeded',
+                canvasRun: { projectId: 'private-project', nodeIds: ['private-node'] },
+              },
+            ],
           },
           message('assistant', '六格连续分镜图已生成', 4),
         ],
@@ -422,11 +434,17 @@ describe('下一句落库', () => {
 
   it('出图后仍保留具体的下一步，普通故事对话允许接着讲', async () => {
     const source = { userText: '然后呢', assistantText: '下一步可以给每格加上对白。' }
-    expect(await suggestFollowUps({ ...source, afterCanvasRun: true }, async () => ({
-      lines: ['给每格配一句对白'],
-    }))).toEqual(['给每格配一句对白'])
-    expect(await suggestFollowUps({ userText: '给我讲个故事', assistantText: '从前有一匹小马。' },
-      async () => ({ lines: ['继续讲吧'] }))).toEqual(['继续讲吧'])
+    expect(
+      await suggestFollowUps({ ...source, afterCanvasRun: true }, async () => ({
+        lines: ['给每格配一句对白'],
+      })),
+    ).toEqual(['给每格配一句对白'])
+    expect(
+      await suggestFollowUps(
+        { userText: '给我讲个故事', assistantText: '从前有一匹小马。' },
+        async () => ({ lines: ['继续讲吧'] }),
+      ),
+    ).toEqual(['继续讲吧'])
   })
   it('出图后的复查没有新的用户原话时，沿用会话里上一句', async () => {
     const conversationId = await conversation()

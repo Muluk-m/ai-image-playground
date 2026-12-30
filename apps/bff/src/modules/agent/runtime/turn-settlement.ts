@@ -178,7 +178,9 @@ export async function finalizeAgentTurn(input: {
       turnId,
       messages: store.storedMessageValues(),
       canvasHistory:
-        prepared.input.audience.experience === 'canvas' ? prepared.input.history.messages : undefined,
+        prepared.input.audience.experience === 'canvas'
+          ? prepared.input.history.messages
+          : undefined,
     })
   }
   events.emit({
