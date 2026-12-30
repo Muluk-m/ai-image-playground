@@ -295,7 +295,7 @@ export default function PricingPage({
             <a
               href="/pricing"
               aria-current="page"
-              className="text-white"
+              className="-mx-2 inline-flex h-11 items-center px-2 text-white"
               onClick={
                 embedded
                   ? (event) => {
@@ -308,7 +308,7 @@ export default function PricingPage({
             </a>
             <a
               href={GUIDE_PATHS[locale]}
-              className="hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--pricing-lime)]"
+              className="-mx-2 inline-flex h-11 items-center px-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--pricing-lime)]"
             >
               {t('nav.guide')}
             </a>
