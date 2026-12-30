@@ -121,7 +121,7 @@ export function projectNodeVideoEdits(editor: CanvasEditor, canvas: NodeCanvasDo
       (element) => !nodes.has(element.id) && (managed.has(element.id) || deleted.has(element.id)),
     )
     .map((element) => element.id)
-  const byId = new Map(editor.doc.elements.map(element => [element.id, element]))
+  const byId = new Map(editor.doc.elements.map((element) => [element.id, element]))
   const patches = committedCanvasSnapshot(canvas.doc).nodes.flatMap<{
     id: string
     patch: Partial<CanvasEl>

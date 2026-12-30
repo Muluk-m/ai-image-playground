@@ -37,8 +37,8 @@ import {
   subscribeCanvasWorkspace,
 } from '../lib/activeProject'
 import { useCanvasAssetsEntry } from '../lib/assetsEntry'
-import { clearProjectView, setProjectView as setShownProjectView } from '../lib/canvasView'
 import { useCanvasOpening } from '../lib/canvasPerformance'
+import { clearProjectView, setProjectView as setShownProjectView } from '../lib/canvasView'
 import type { ProjectSyncSnapshot } from '../lib/cloudProjects'
 import type { CanvasEditor } from '../lib/editor'
 import { importImageFiles } from '../lib/importImages'

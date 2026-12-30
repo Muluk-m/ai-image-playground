@@ -21,7 +21,10 @@ export function canvasProjectDocument(doc: Y.Doc, identity: ProjectDocument): Pr
   return projectCanvasSnapshot(readCanvasDocument(doc), identity)
 }
 
-export function projectCanvasSnapshot({ nodes, annotations }: CanvasSnapshot, identity: ProjectDocument): ProjectDocument {
+export function projectCanvasSnapshot(
+  { nodes, annotations }: CanvasSnapshot,
+  identity: ProjectDocument,
+): ProjectDocument {
   const elements: ProjectElement[] = []
   for (const node of [...nodes, ...annotations].sort((a, b) => a.z - b.z)) {
     if ('points' in node) {

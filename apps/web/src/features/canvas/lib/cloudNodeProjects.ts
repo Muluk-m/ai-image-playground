@@ -7,8 +7,6 @@ import {
   canvasMediaData,
   canvasNodeFileRef,
   canvasOrigin,
-  committedCanvasSnapshot,
-  projectCanvasSnapshot,
   canvasResults,
   canvasSyncStep1,
   canvasSyncStep2,
@@ -16,6 +14,7 @@ import {
   canvasUploadingElsewhere,
   canvasUploadNodeKey,
   claimCanvasUpload,
+  committedCanvasSnapshot,
   createCanvasUndoManager,
   dropCanvasNodeFile,
   dropCanvasResult,
@@ -26,6 +25,7 @@ import {
   type LegacyCanvasElement,
   type ProjectDocument,
   type ProjectVideoRef,
+  projectCanvasSnapshot,
   projectKind,
   promoteCanvasResultMedia,
   promoteCanvasStoredResult,
@@ -523,8 +523,12 @@ export class CloudNodeProjectSession {
     try {
       // 拖动、改字不应让所有图片重新订阅一份文件表。
       const files = editor.doc.files
-      const changed = Object.keys(scene.files).some(id => files[id] !== scene.files[id])
-      editor.doc.restore(scene.elements, changed ? { ...files, ...scene.files } : files, editor.doc.camera)
+      const changed = Object.keys(scene.files).some((id) => files[id] !== scene.files[id])
+      editor.doc.restore(
+        scene.elements,
+        changed ? { ...files, ...scene.files } : files,
+        editor.doc.camera,
+      )
     } finally {
       this.applying = false
     }

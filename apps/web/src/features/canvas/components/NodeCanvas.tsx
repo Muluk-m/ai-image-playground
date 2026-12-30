@@ -293,11 +293,14 @@ function NodeResize({ node, selected }: { node: CanvasNode; selected?: boolean }
   )
 }
 
-function useDocumentSnapshot({doc}: NodeCanvasDocument): CanvasSnapshot {
-  const subscribe = useCallback((notify: () => void) => {
-    doc.on('update', notify)
-    return () => doc.off('update', notify)
-  }, [doc])
+function useDocumentSnapshot({ doc }: NodeCanvasDocument): CanvasSnapshot {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      doc.on('update', notify)
+      return () => doc.off('update', notify)
+    },
+    [doc],
+  )
   return useSyncExternalStore(subscribe, () => committedCanvasSnapshot(doc))
 }
 
