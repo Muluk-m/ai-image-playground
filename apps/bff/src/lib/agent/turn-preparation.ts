@@ -35,6 +35,7 @@ import {
   wakePlan,
 } from '../../modules/agent'
 import {
+  BATCH_WAKE_REVIEW_IMAGE_MAX,
   mergedWakePrompt,
   wakeAuthorizationPrompt,
   wakeJobs,
@@ -43,7 +44,6 @@ import {
   wakeTurnSetup,
 } from '../../modules/agent/contracts'
 import {
-  BATCH_WAKE_REVIEW_IMAGE_MAX,
   batchWakeContent,
   confirmedMaskProposalParams,
   stageRunWakeContent,
@@ -173,6 +173,7 @@ interface TurnContent {
   readonly reviewImageIds: readonly string[]
   /** 批次唤醒尽力附带的产物，见 `AgentTurnInput.optionalReviewImageIds`。 */
   readonly optionalReviewImageIds?: readonly string[]
+  readonly stageReviews?: AgentTurnInput['stageReviews']
   /** 并进这一轮的唤醒：此刻排着的全部。 */
   readonly wakes?: {
     readonly ids: readonly string[]
@@ -184,6 +185,7 @@ interface TurnContent {
       readonly text: string
       readonly reviewImageIds: readonly string[]
       readonly optionalReviewImageIds?: readonly string[]
+      readonly stageReviews?: AgentTurnInput['stageReviews']
     }
   }
   readonly mode: AgentMode
@@ -554,6 +556,12 @@ function turnInputOf(
   toolGate: boolean,
 ): AgentTurnInput {
   const note = content.wakes?.note
+  const stageReviews = content.stageReviews ?? note?.stageReviews
+  const optional = optionalReviewImages([
+    ...(content.optionalReviewImageIds ?? []),
+    ...(note?.optionalReviewImageIds ?? []),
+    ...(stageReviews?.map((image) => image.imageId) ?? []),
+  ])
   return {
     history,
     currentTime,
@@ -564,10 +572,14 @@ function turnInputOf(
     references: content.references,
     mode: content.mode,
     reviewImageIds: [...content.reviewImageIds, ...(note?.reviewImageIds ?? [])],
-    ...optionalReviewImages([
-      ...(content.optionalReviewImageIds ?? []),
-      ...(note?.optionalReviewImageIds ?? []),
-    ]),
+    ...optional,
+    ...(stageReviews?.length
+      ? {
+          stageReviews: stageReviews.filter((image) =>
+            optional.optionalReviewImageIds?.includes(image.imageId),
+          ),
+        }
+      : {}),
     ...(note ? { note: note.text } : {}),
     autoSubmit:
       audience.experience === 'canvas'
@@ -612,6 +624,7 @@ async function wakeContent(
       text: summary.text,
       references: [],
       reviewImageIds: [],
+      stageReviews: summary.stageReviews,
       mode: summary.mode,
       params: summary.params,
       selectionHistoryStart: clarificationChainStart(window.messages),
@@ -619,6 +632,7 @@ async function wakeContent(
       userMessageId: `${turnId}:wake`,
       wake: {
         authorizationPrompt: STAGE_RUN_WAKE_AUTHORIZATION,
+        stageContinuation: summary.stageContinuation,
       },
     }
   }
@@ -710,18 +724,20 @@ async function resumeContent(
   const stageSummary = wake?.stageRun
     ? await stageRunWakeContent(conversationId, owner, wake.stageRun)
     : null
+  if (wake?.stageRun && !stageSummary) return { kind: 'no_results' }
   const batchSummary = wake?.batch
     ? await batchWakeContent(conversationId, owner, wake.batch)
-    : stageSummary
-      ? { text: stageSummary.text, optionalReviewImageIds: [] }
-      : null
-  // 续跑的是运行回报的唤醒：参数照唤醒轮取，直接出图偏好沿用提案那一轮。
+    : null
+  // 续跑按同一次运行回报重新核实范围和复查材料。
   const setup = stageSummary ?? (wake ? wakeTurnSetup(jobs) : resume)
   const interruptedStart = window.messages.findIndex(
     (message) => message.turnId === resume.interruptedTurnId,
   )
   return {
-    text: resumeTurnPrompt(batchSummary?.text ?? (wake ? wakeTurnPrompt(jobs) : undefined)),
+    text: resumeTurnPrompt(
+      stageSummary?.text ?? batchSummary?.text ?? (wake ? wakeTurnPrompt(jobs) : undefined),
+    ),
+    ...(stageSummary ? { stageReviews: stageSummary.stageReviews } : {}),
     references: [],
     reviewImageIds: wakeReviewImageIds(jobs),
     ...(batchSummary ? { optionalReviewImageIds: batchSummary.optionalReviewImageIds } : {}),
@@ -737,6 +753,7 @@ async function resumeContent(
     userMessageId: `${turnId}:resume`,
     wake: {
       // 授权原文仍是用户的原话：被打断那一轮的，唤醒轮则是提交那一批的那一轮的。
+      stageContinuation: stageSummary?.stageContinuation,
       authorizationPrompt: stageSummary
         ? STAGE_RUN_WAKE_AUTHORIZATION
         : wakeAuthorizationPrompt(authorizedTurn, authorizedTurnId),
@@ -813,16 +830,18 @@ async function messageContent(
   const ordinaryWakes = wakes.filter((wake) => !wake.batch && !wake.stageRun)
   const batchSummaries = (
     await Promise.all(
-      wakes.flatMap((wake) =>
-        wake.batch
-          ? [batchWakeContent(conversationId, owner, wake.batch)]
-          : wake.stageRun
-            ? [
-                stageRunWakeContent(conversationId, owner, wake.stageRun).then((summary) =>
-                  summary ? { text: summary.text, optionalReviewImageIds: [] } : null,
-                ),
-              ]
-            : [],
+      wakes.map(
+        async (
+          wake,
+        ): Promise<{
+          text: string
+          optionalReviewImageIds?: readonly string[]
+          stageReviews?: AgentTurnInput['stageReviews']
+        } | null> => {
+          if (wake.batch) return batchWakeContent(conversationId, owner, wake.batch)
+          if (wake.stageRun) return stageRunWakeContent(conversationId, owner, wake.stageRun, true)
+          return null
+        },
       ),
     )
   ).filter((summary) => summary !== null)
@@ -860,8 +879,9 @@ async function messageContent(
                       ...batchSummaries.map((summary) => summary.text),
                     ].join('\n'),
                     reviewImageIds: wakeReviewImageIds(jobs),
+                    stageReviews: batchSummaries.flatMap((summary) => summary.stageReviews ?? []),
                     optionalReviewImageIds: batchSummaries.flatMap(
-                      (summary) => summary.optionalReviewImageIds,
+                      (summary) => summary.optionalReviewImageIds ?? [],
                     ),
                   },
                 }

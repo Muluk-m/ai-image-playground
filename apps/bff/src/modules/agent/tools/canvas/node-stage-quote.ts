@@ -210,6 +210,7 @@ function stageTurn(params: AgentToolContext['params']): StageAuthorizationTurn {
   const canvasImageCount = params?.canvasImageCount ?? params?.n
   return {
     autoSubmit: canvasStageRunsDirectly(params),
+    ...(params?.thinkingDepth ? { thinkingDepth: params.thinkingDepth } : {}),
     ...(model ? { model } : {}),
     ...(canvasImageModel ? { canvasImageModel } : {}),
     ...(canvasImageCount !== undefined ? { canvasImageCount } : {}),

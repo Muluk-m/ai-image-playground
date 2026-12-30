@@ -6,11 +6,9 @@ import type {
 } from '@image-playground/shared'
 import { and, asc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
 import { db, schema } from '../../../../db/client'
+import { BATCH_WAKE_REVIEW_IMAGE_MAX } from '../../contracts'
 import type { AgentOwner } from '../../conversation/conversations'
 import { cancelledBatchDependents, readFrozenDependencyTargets } from './dependencies'
-
-/** 生成批次唤醒时随这一轮附上的产物上限：与单张复核同样是视觉输入，张数多了只看前几张。 */
-export const BATCH_WAKE_REVIEW_IMAGE_MAX = 6
 
 export interface BatchWakeContent {
   readonly text: string

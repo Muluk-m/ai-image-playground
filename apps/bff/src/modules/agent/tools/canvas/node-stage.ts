@@ -4,6 +4,7 @@ import {
   readCanvasDocument,
   type StageAuthorization,
   type StoryboardFrameMode,
+  stageExecutionSpecsMatch,
   storyboardFingerprint,
   storyboardMissingAssetNodes,
   storyboardStageSummary,
@@ -105,6 +106,7 @@ export const runNodes = defineAgentTool({
       Y.applyUpdate(doc, await accessCanvasDocument(context.userId, project.id))
       const graph = readCanvasDocument(doc)
       const nodes = runCanvasOp(() => selectRunnableStageNodes(graph, requested))
+      const scope = context.stageContinuation
       const input = await stageProposalInput(
         context,
         callId,
@@ -113,6 +115,22 @@ export const runNodes = defineAgentTool({
         nodes,
         params.stage ?? '节点生成',
       )
+      if (scope) {
+        if (!('specs' in scope)) return invalidCanvasToolParam('这次复查只能接着出原分镜表首帧。')
+        const ids = new Set(input.nodeIds)
+        if (
+          input.nodeIds.some((id) => scope.claimed.has(id)) ||
+          !stageExecutionSpecsMatch(
+            input.nodes,
+            scope.specs.filter((spec) => ids.has(spec.nodeId)),
+          )
+        )
+          return invalidCanvasToolParam(
+            '复查只能按原规格重试被拦的节点一次，其他运行请先征得用户同意。',
+          )
+        // 并行工具调用必须在登记提案前占用各自的节点，避免重复自动发起。
+        for (const id of ids) scope.claimed.add(id)
+      }
       const authorization = await proposing(() => proposeStageAuthorization(input))
       return canvasStageResult(context, project.id, authorization)
     } finally {
@@ -154,6 +172,17 @@ export const runStoryboardFrames = defineAgentTool({
     if (params.shotIds && params.mode === 'grid')
       invalidCanvasToolParam('单镜重出首帧只能逐镜：传 shotIds 时 mode 用 individual 或不填。')
     const mode: StoryboardFrameMode = params.shotIds ? 'individual' : (params.mode ?? 'grid')
+    const scope = context.stageContinuation
+    if (
+      scope &&
+      (!('storyboardId' in scope) ||
+        scope.storyboardId !== params.storyboardId ||
+        params.shotIds ||
+        mode !== 'grid')
+    )
+      return invalidCanvasToolParam(
+        '自动续作仅限原分镜表的整表宫格首帧，其他运行请先征得用户同意。',
+      )
     await context.assertExecution?.()
     const load = async () => {
       const doc = new Y.Doc()
@@ -192,6 +221,8 @@ export const runStoryboardFrames = defineAgentTool({
             missingAssetsMessage(missing, canvasStageRunsDirectly(context.params), shotIds),
           )
         fingerprint = storyboardFingerprint(board.data.shots)
+        if (scope && 'fingerprint' in scope && scope.fingerprint !== fingerprint)
+          return invalidCanvasToolParam('复查期间镜头表发生了变化，请先向用户确认。')
         runCanvasOp(() => prepareCanvasStoryboardFrames(before, board.id, mode, scratchOrigin))
       }
     } finally {

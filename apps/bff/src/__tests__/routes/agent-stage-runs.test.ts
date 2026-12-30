@@ -15,6 +15,7 @@ import {
   completionStream,
   scriptedAgentFetch,
   TEST_IMAGE_CHANNEL,
+  TEST_RESULT_PAYLOAD,
   toolCallCompletion,
 } from '../helpers/agentStubs'
 import { silenceChatUpstream } from '../helpers/chatStubs'
@@ -119,7 +120,9 @@ const { db, schema, close } = await import('../../db/client')
 const { pickUpStrandedInboxes } = await import('../../lib/agent/inbox-pickup')
 const { createUserSession, USER_SESSION_COOKIE } = await import('../../lib/user-session')
 const { createNodes, runNodes } = await import('../../modules/agent/tools')
-const { createAgentImageSource } = await import('../../modules/agent')
+const { appendAgentMessage, createAgentImageSource, enqueueAgentResume } = await import(
+  '../../modules/agent'
+)
 const { stageRunWakeContent } = await import('../../modules/agent/orchestration')
 const { accessCanvasDocument } = await import('../../lib/canvasSyncStore')
 
@@ -250,6 +253,7 @@ async function submitted(
   taskId: string,
   status: 'failed' | 'completed' | 'in_progress',
   charged: number,
+  withImage = false,
 ) {
   const state = await stored(id)
   await insertTestTasks(db, {
@@ -259,6 +263,7 @@ async function submitted(
     model: 'gpt-image-2.5-flare',
     status,
     request_payload: { device_id: DEVICE, prompt: '嫩芽', n: 1 },
+    ...(withImage ? { result_payload: TEST_RESULT_PAYLOAD } : {}),
     submitted_at: Date.now(),
   })
   settled.set(taskId, charged)
@@ -345,6 +350,7 @@ it('wakes the agent once per batch with every node named and its outcome', async
   expect(asked).toContain(`「${first}」：已完成`)
   expect(asked).toContain(`「${second}」：开跑前被拦下，没有提交：引用的素材没有可用的图`)
   expect(asked).not.toContain('"a"')
+  expect(asked).not.toContain('data:image/')
   const receipt = await (await request(run.authorizationId, '/wake')).json()
   expect(receipt).toMatchObject({ status: 'consumed', turnId: expect.any(String) })
 
@@ -360,6 +366,50 @@ it('wakes the agent once per batch with every node named and its outcome', async
   expect(await pickUpStrandedInboxes()).toBe(0)
   expect(calls).toHaveLength(1)
   expect(await wakeRows(run.conversationId)).toHaveLength(1)
+})
+
+it('reviews the original brief and the completed output at the chosen depth, including resume', async () => {
+  const run = await proposal(['a'], { thinkingDepth: 'deep' })
+  await appendAgentMessage(db, {
+    conversationId: run.conversationId,
+    turnId: 'proposal-turn',
+    role: 'user',
+    content: [{ type: 'text', text: '做一本绘本，先出一张六格分镜，再配对白' }],
+  })
+  const token = await confirm(run.authorizationId)
+  expect((await preflight(run.authorizationId, token, 'a', 'a-1')).status).toBe(200)
+  await submitted(run.authorizationId, 'a-1', 'book', 'completed', 6, true)
+  const report = await request(run.authorizationId, '/report', {
+    executionToken: token,
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'completed' }],
+  })
+  expect(report.status).toBe(200)
+  const checkReview = async () => {
+    expect(await pickUpStrandedInboxes()).toBe(1)
+    await settledTurn(run.conversationId)
+    const call = calls.at(-1)!
+    expect(call.model).toBe('gpt-6-astra')
+    const prompt = JSON.stringify(call.messages.at(-1)?.content)
+    expect(prompt).toContain('做一本绘本，先出一张六格分镜，再配对白')
+    expect(prompt).toContain('agent_book_0')
+    expect(prompt).toContain('data:image/')
+  }
+  await checkReview()
+  const receipt = (await (await request(run.authorizationId, '/wake')).json()) as { turnId: string }
+  expect(
+    await enqueueAgentResume(run.conversationId, {
+      interruptedTurnId: receipt.turnId,
+      deviceId: DEVICE,
+      wake: {
+        turnId: 'proposal-turn',
+        taskIds: [],
+        stageRun: { authorizationId: run.authorizationId, eventVersion: 1 },
+      },
+    }),
+  ).toBe(true)
+  await checkReview()
+  expect(calls).toHaveLength(2)
 })
 
 it('wakes for a direct run blocked before confirmation and ends the authorization', async () => {
@@ -627,7 +677,7 @@ async function wakeRerun(conversationId: string, previousId: string) {
 
 const WORKBENCH = { canvasImageModel: 'workbench-image', canvasImageCount: 4 } as const
 
-it('runs a wake-round runNodes directly with the proposing turn workbench model and count', async () => {
+it('requires confirmation for an unrelated rerun while preserving the original quote', async () => {
   const run = await proposal(['a'], WORKBENCH)
   expect(run.direct).toBe(true)
   expect(run.specs).toEqual([
@@ -639,11 +689,45 @@ it('runs a wake-round runNodes directly with the proposing turn workbench model 
   })
   expect(report.status).toBe(200)
   const { rerun, canvasRun } = await wakeRerun(run.conversationId, run.authorizationId)
-  expect(canvasRun.direct).toBe(true)
+  expect(canvasRun.direct).toBe(false)
+  expect(rerun.status).toBe('pending')
   // 报价与提案那一轮一致：工作台模型、4 张，原标签页照同一份规格开跑不会判成规格已变化。
   expect(rerun.charges).toMatchObject([
     { nodeId: 'a', model: 'workbench-image', quantity: 4, unitMultiplier: 1 },
   ])
+})
+
+it('allows the original model-blocked nodes to run directly after repair', async () => {
+  const run = await proposal(['a'], { thinkingDepth: 'medium' })
+  await blockedWake(run, 'a')
+  const { canvasRun } = await wakeRerun(run.conversationId, run.authorizationId)
+  expect(canvasRun.direct).toBe(true)
+  expect(calls[0]?.model).toBe('gpt-6.2-sol')
+})
+
+it('rejects a different target and a duplicate while repairing a model-blocked node', async () => {
+  const run = await proposal(['a'])
+  await blockedWake(run, 'a')
+  const submit = (id: string, nodeId: string) => () =>
+    toolCallCompletion({ id, name: 'runNodes', args: { stage: '素材', nodeIds: [nodeId] } })
+  setAgentFetchForTesting(
+    scriptedAgentFetch(calls, [
+      submit('other', 'b'),
+      submit('repair', 'a'),
+      submit('duplicate', 'a'),
+      () => completionStream('已处理。'),
+    ]),
+  )
+  expect(await pickUpStrandedInboxes()).toBe(1)
+  await settledTurn(run.conversationId)
+  const rows = await db
+    .select({ state: schema.agent_stage_authorizations.state })
+    .from(schema.agent_stage_authorizations)
+    .where(eq(schema.agent_stage_authorizations.conversation_id, run.conversationId))
+  expect(
+    rows.filter((row) => row.state.id !== run.authorizationId).map((row) => row.state.nodeIds),
+  ).toEqual([['a']])
+  expect(JSON.stringify(calls.at(-1)?.messages)).toContain('复查只能按原规格重试')
 })
 
 it('keeps the confirmation card in the wake round when the proposing turn had auto-submit off', async () => {
@@ -729,6 +813,29 @@ it('lets a direct wake round continue from a completed asset batch to the storyb
   expect(wake.text).toContain('本轮直接调用 runStoryboardFrames（storyboardId: "board"')
   expect(wake.text).toContain('出视频等其他阶段先向用户说明并等他同意')
   expect(wake.text).not.toContain('这一轮不要自行发起新的付费运行；')
+})
+
+it('keeps result evidence but drops automatic storyboard continuation when the user speaks', async () => {
+  const run = await proposal(['a'])
+  await addStoryboard(run.projectId)
+  const token = await confirm(run.authorizationId)
+  expect((await preflight(run.authorizationId, token, 'a', 'a-1')).status).toBe(200)
+  await submitted(run.authorizationId, 'a-1', 'asset', 'completed', 6, true)
+  const report = await request(run.authorizationId, '/report', {
+    executionToken: token,
+    deviceId: DEVICE,
+    nodes: [{ nodeId: 'a', outcome: 'completed' }],
+  })
+  expect(report.status).toBe(200)
+  const wake = await stageRunWakeContent(
+    run.conversationId,
+    { kind: 'user', userId: USER_ID },
+    { authorizationId: run.authorizationId, eventVersion: 1 },
+    true,
+  )
+  expect(wake?.stageReviews.map((image) => image.imageId)).toEqual(['agent_asset_0'])
+  expect(wake?.stageContinuation).toBeUndefined()
+  expect(wake?.text).not.toContain('本轮直接调用 runStoryboardFrames')
 })
 
 it('keeps asking before the next paid stage when auto-submit was off', async () => {
