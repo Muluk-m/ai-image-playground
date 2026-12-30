@@ -16,11 +16,18 @@ const canvasAction =
 export function canvasAdviceQuestion(text: string): boolean {
   if (nextStepQuestion.test(text)) return true
   // 问号本身不表示只读。只接有明确观察对象和位置、数量、外观等疑问的单个问句。
-  if (text.length > 180 || canvasAction.test(text)) return false
-  const question = text.replace(
-    /[?？。！!\s]*(?:请)?(?:根据|对照)(?:实际)?(?:画面|图片)(?:核对|检查)(?:你)?(?:刚才|之前)?(?:的)?(?:建议|回答|说法)?[。！!]?$/u,
-    '',
-  )
+  if (text.length > 180) return false
+  // 只剥离修饰已有画面的前缀和独立的核对请求，保留句内所有动作。
+  const question = text
+    .replace(
+      /^(?:你)?(?:刚才|刚刚|之前|已经)?(?:生成|重绘|放大|缩小|裁剪|旋转|调整|修改|编辑)(?:好|完|过|后|出来)?的(?=(?:这|那)?(?:张|幅|个)?(?:图|画面|绘本|角色|第))/u,
+      '',
+    )
+    .replace(
+      /[?？。！!\s]*(?:请)?(?:根据|对照)(?:实际)?(?:画面|图片)(?:核对|检查)(?:一下)?(?:你)?(?:刚才|之前)?(?:的)?(?:建议|回答|说法)?[。！!]?$/u,
+      '',
+    )
+  if (canvasAction.test(question)) return false
   if (
     /[，,；;。！!]|[?？].+|然后|顺便|并且|帮我|请把|^把|\b(?:and then|please|can you|could you|would you)\b/iu.test(
       question,

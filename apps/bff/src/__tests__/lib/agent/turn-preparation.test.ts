@@ -958,6 +958,12 @@ describe('legacy projects without a recorded experience', () => {
     await say('presence', 'assistant', '有。')
     await say('position', 'user', '角色在哪？')
     await say('position', 'assistant', '在第三格。')
+    await say('count', 'user', '生成的这张图里有几只松鼠？')
+    await say('count', 'assistant', '一只。')
+    await say('zoom', 'user', '放大后的图中角色在哪里？')
+    await say('zoom', 'assistant', '树枝上。')
+    await say('verify', 'user', '图中松鼠在哪里？请根据实际画面核对一下。')
+    await say('verify', 'assistant', '在右上角。')
     await say('detail', 'user', '第三格里松鼠在哪里？')
     await say('detail', 'assistant', '水到了松鼠的腰。')
     const source = await queuedMessage(
