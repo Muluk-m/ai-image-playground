@@ -4,6 +4,7 @@ import {
   canvasMainResult,
   canvasNodeJobs,
   canvasOrigin,
+  committedCanvasSnapshot,
   finishCanvasNodeJob,
   readCanvasDocument,
   setCanvasNodeJob,
@@ -201,7 +202,7 @@ export function submitNodeVideo(
   return true
 }
 export function resumeNodeVideos(editor: CanvasEditor, doc: Y.Doc, markUnrecoverable = true): void {
-  for (const node of readCanvasDocument(doc).nodes) {
+  for (const node of committedCanvasSnapshot(doc).nodes) {
     if ((node.type !== 'image' && node.type !== 'video') || canvasNodeJobs(doc, node.id).length)
       continue
     const pending = node.data.pending

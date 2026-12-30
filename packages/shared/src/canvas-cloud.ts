@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { type CanvasNode, readCanvasDocument } from './canvas-document'
+import { type CanvasNode, type CanvasSnapshot, readCanvasDocument } from './canvas-document'
 import { canvasConnectionAllowed, canvasNodeKind } from './canvas-registry'
 import { isCanvasStoryboardData } from './canvas-storyboard'
 import { CANVAS_STATE_MAX_BYTES } from './canvas-sync'
@@ -18,7 +18,13 @@ export * from './canvas-upload-claim'
 
 /** Read model for old consumers (Agent archive and project listing). Y.Doc is authoritative. */
 export function canvasProjectDocument(doc: Y.Doc, identity: ProjectDocument): ProjectDocument {
-  const { nodes, annotations } = readCanvasDocument(doc)
+  return projectCanvasSnapshot(readCanvasDocument(doc), identity)
+}
+
+export function projectCanvasSnapshot(
+  { nodes, annotations }: CanvasSnapshot,
+  identity: ProjectDocument,
+): ProjectDocument {
   const elements: ProjectElement[] = []
   for (const node of [...nodes, ...annotations].sort((a, b) => a.z - b.z)) {
     if ('points' in node) {

@@ -7,7 +7,6 @@ import {
   canvasMediaData,
   canvasNodeFileRef,
   canvasOrigin,
-  canvasProjectDocument,
   canvasResults,
   canvasSyncStep1,
   canvasSyncStep2,
@@ -15,6 +14,7 @@ import {
   canvasUploadingElsewhere,
   canvasUploadNodeKey,
   claimCanvasUpload,
+  committedCanvasSnapshot,
   createCanvasUndoManager,
   dropCanvasNodeFile,
   dropCanvasResult,
@@ -25,6 +25,7 @@ import {
   type LegacyCanvasElement,
   type ProjectDocument,
   type ProjectVideoRef,
+  projectCanvasSnapshot,
   projectKind,
   promoteCanvasResultMedia,
   promoteCanvasStoredResult,
@@ -374,7 +375,7 @@ export class CloudNodeProjectSession {
       this.current()
       const origin = canvasOrigin('user', crypto.randomUUID())
       const normalizeMedia = () => {
-        for (const node of readCanvasDocument(doc).nodes) {
+        for (const node of committedCanvasSnapshot(doc).nodes) {
           if (
             (node.type === 'image' || node.type === 'video') &&
             node.data.mediaId &&
@@ -458,12 +459,13 @@ export class CloudNodeProjectSession {
   private projectToEditor() {
     if (!this.canvas || this.applying) return
     const editor = this.record.editor
+    const snapshot = committedCanvasSnapshot(this.canvas.doc)
     const scene = projectScene(
-      canvasProjectDocument(this.canvas.doc, this.identity),
+      projectCanvasSnapshot(snapshot, this.identity),
       undefined,
       this.project.conversationId,
     )
-    const nodes = readCanvasDocument(this.canvas.doc).nodes
+    const { nodes } = snapshot
     for (const node of nodes) {
       if (
         (node.type === 'image' || node.type === 'video') &&
@@ -519,7 +521,14 @@ export class CloudNodeProjectSession {
     }
     this.applying = true
     try {
-      editor.doc.restore(scene.elements, { ...editor.doc.files, ...scene.files }, editor.doc.camera)
+      // 拖动、改字不应让所有图片重新订阅一份文件表。
+      const files = editor.doc.files
+      const changed = Object.keys(scene.files).some((id) => files[id] !== scene.files[id])
+      editor.doc.restore(
+        scene.elements,
+        changed ? { ...files, ...scene.files } : files,
+        editor.doc.camera,
+      )
     } finally {
       this.applying = false
     }
