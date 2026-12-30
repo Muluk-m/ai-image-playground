@@ -278,3 +278,9 @@ body { margin: 0; background: hsl(var(--background)); color: hsl(var(--foregroun
   .dl-qr-card { flex-direction: column; padding: 16px; text-align: center; }
   .dl-qr-actions { justify-content: center; }
 }
+
+/* 窄屏把语言切换的命中区补到 44×44，不占布局，与首页顶栏一致。 */
+@media (max-width: 760px) {
+  .site-language { position: relative; }
+  .site-language::before { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: 44px; transform: translate(-50%, -50%); }
+}

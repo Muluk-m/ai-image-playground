@@ -295,7 +295,7 @@ export default function PricingPage({
             <a
               href="/pricing"
               aria-current="page"
-              className="text-white"
+              className="-mx-2 inline-flex h-11 items-center px-2 text-white"
               onClick={
                 embedded
                   ? (event) => {
@@ -308,7 +308,7 @@ export default function PricingPage({
             </a>
             <a
               href={GUIDE_PATHS[locale]}
-              className="hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--pricing-lime)]"
+              className="-mx-2 inline-flex h-11 items-center px-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--pricing-lime)]"
             >
               {t('nav.guide')}
             </a>
@@ -358,7 +358,9 @@ export default function PricingPage({
       <main>
         <section
           id="plans"
-          className="mx-auto max-w-6xl scroll-mt-24 px-5 pb-20 pt-12 sm:px-8 sm:pt-16"
+          aria-busy={!catalog && !catalogError}
+          // 价目未到时占满一屏，收尾区和页脚留在首屏外，价目返回后不会被推着跳。
+          className={`mx-auto max-w-6xl scroll-mt-24 px-5 pb-20 pt-12 sm:px-8 sm:pt-16 ${catalog ? '' : 'min-h-svh'}`}
         >
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-xl">
@@ -406,7 +408,7 @@ export default function PricingPage({
                           ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
                           [nextIndex]?.focus()
                       }}
-                      className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pricing-lime)] ${
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm transition-colors duration-[var(--motion-fast)] ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--pricing-lime)] ${
                         selected
                           ? 'bg-white font-semibold text-[var(--pricing-ink)]'
                           : 'text-white/70 hover:text-white'
@@ -427,6 +429,13 @@ export default function PricingPage({
                         >
                           {t('cycle.saveBadge', { percent: highlight.savePercent })}
                         </span>
+                      ) : !catalog && value > 1 ? (
+                        <span
+                          aria-hidden="true"
+                          className="invisible rounded-full px-1.5 py-0.5 text-label-sm font-semibold"
+                        >
+                          {t('cycle.saveBadge', { percent: 20 })}
+                        </span>
                       ) : null}
                     </button>
                   )
@@ -446,11 +455,14 @@ export default function PricingPage({
               </button>
             </div>
           ) : !catalog ? (
-            <p role="status" className="mt-8 text-sm text-white/50">
-              {t('status.loading')}
-            </p>
+            <>
+              <p role="status" className="sr-only">
+                {t('status.loading')}
+              </p>
+              <PlanSkeletons />
+            </>
           ) : (
-            <div className="mt-8 grid items-stretch gap-4 pt-3 lg:grid-cols-3">
+            <div className="animate-fade-in mt-8 grid items-stretch gap-4 pt-3 lg:grid-cols-3">
               {catalog.plans.map((plan) => (
                 <PlanCard
                   key={plan.id}
@@ -740,13 +752,13 @@ export default function PricingPage({
                           {t(item.q)}
                           <Icon
                             name="chevronDown"
-                            className={`size-[18px] shrink-0 text-white/50 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`}
+                            className={`size-[18px] shrink-0 text-white/50 transition-transform duration-[var(--motion-fast)] ease-[var(--ease-out)] motion-reduce:transition-none ${open ? 'rotate-180' : ''}`}
                           />
                         </button>
                         {open ? (
                           <p
                             id={panelId}
-                            className="max-w-2xl pb-4 text-sm leading-7 text-white/60"
+                            className="animate-reveal-down max-w-2xl pb-4 text-sm leading-7 text-white/60"
                           >
                             {answerFaq(item.a)}
                           </p>
@@ -835,6 +847,31 @@ export default function PricingPage({
           <p>{t('footer.rights', { year: new Date().getFullYear() })}</p>
         </div>
       </footer>
+    </div>
+  )
+}
+
+function PlanSkeletons() {
+  return (
+    <div aria-hidden="true" className="mt-8 grid items-stretch gap-4 pt-3 lg:grid-cols-3">
+      {['starter', 'standard', 'professional'].map((id) => (
+        <div
+          key={id}
+          className="animate-pulse rounded-3xl border border-white/10 bg-[var(--pricing-card)] p-6 motion-reduce:animate-none"
+        >
+          <div className="h-6 w-24 rounded-md bg-white/10" />
+          <div className="mt-2 h-4 w-40 rounded-md bg-white/5" />
+          <div className="mt-12 h-10 w-32 rounded-md bg-white/10" />
+          <div className="mt-10 h-11 rounded-full bg-white/10" />
+          <div className="mt-14 space-y-4 border-t border-white/10 pt-5">
+            <div className="h-4 w-3/4 rounded-md bg-white/5" />
+            <div className="h-4 w-2/3 rounded-md bg-white/5" />
+            <div className="h-4 w-1/2 rounded-md bg-white/5" />
+            <div className="h-4 w-2/3 rounded-md bg-white/5" />
+          </div>
+          <div className="mt-6 h-12" />
+        </div>
+      ))}
     </div>
   )
 }
