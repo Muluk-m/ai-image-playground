@@ -940,6 +940,8 @@ describe('legacy projects without a recorded experience', () => {
     const call = await runPrepared(resumed)
     expect(call.model).toBe('gpt-6-astra')
     expect(call.tools ?? []).toEqual([])
+    expect(sentPromptText(call)).toContain('已完成 1/1')
+    expect(sentPromptText(call)).toContain('已按画面写好六句旁白')
   })
 
   it('gives the canvas tools to a canvas message on a legacy project', async () => {

@@ -289,13 +289,14 @@ export async function prepareAgentTurn(input: PrepareTurnInput): Promise<TurnPre
     const progress =
       userId &&
       turnExperience === 'canvas' &&
-      source.kind === 'message' &&
-      !content.params?.productionMode &&
-      !content.params?.directImage &&
-      !content.wakes?.note &&
-      !content.references.length &&
-      !content.canvas?.selectedNodeIds?.length &&
-      nextStepQuestion.test(content.text.trim())
+      (routing.canvasAdvice ||
+        (source.kind === 'message' &&
+          !content.params?.productionMode &&
+          !content.params?.directImage &&
+          !content.wakes?.note &&
+          !content.references.length &&
+          !content.canvas?.selectedNodeIds?.length &&
+          nextStepQuestion.test(content.text.trim())))
         ? await canvasFollowUpProgress(conversationId, userId, window.messages)
         : undefined
     const audience: AgentTurnAudience = {
