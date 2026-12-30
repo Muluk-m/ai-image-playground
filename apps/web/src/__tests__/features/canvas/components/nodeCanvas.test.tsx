@@ -741,6 +741,19 @@ it('offers node types only from the right handle and connects the chosen downstr
   expect(readCanvasDocument(canvas.doc).edges).toContainEqual(
     expect.objectContaining({ source: 'image', target: added.id }),
   )
+  // 再从刚创建的节点接出，端口必须读到新增后的文档。
+  act(() => mocks.move?.({ x: 70, y: 30, zoom: 0.8 }))
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        `[data-node-id="${added.id}"] [aria-label="接到下一个节点"]`,
+      )!
+      .click(),
+  )
+  choose('图片')
+  const graph = readCanvasDocument(canvas.doc)
+  const last = graph.nodes.find((node) => node.id !== 'image' && node.id !== added.id)!
+  expect(graph.edges).toContainEqual(expect.objectContaining({ source: added.id, target: last.id }))
   expect(handle('接入上文')).toBeNull()
 })
 it('greys out a new video node while the deployment has no video model', async () => {
