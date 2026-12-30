@@ -35,6 +35,7 @@ import {
   wakePlan,
 } from '../../modules/agent'
 import {
+  BATCH_WAKE_REVIEW_IMAGE_MAX,
   mergedWakePrompt,
   wakeAuthorizationPrompt,
   wakeJobs,
@@ -43,7 +44,6 @@ import {
   wakeTurnSetup,
 } from '../../modules/agent/contracts'
 import {
-  BATCH_WAKE_REVIEW_IMAGE_MAX,
   batchWakeContent,
   confirmedMaskProposalParams,
   stageRunWakeContent,

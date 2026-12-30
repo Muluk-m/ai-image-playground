@@ -107,6 +107,7 @@ export {
 } from './turn-broker'
 export { agentTurnFailure } from './turn-failure'
 export {
+  BATCH_WAKE_REVIEW_IMAGE_MAX,
   mergedWakePrompt,
   type WakeJob,
   wakeAuthorizationPrompt,

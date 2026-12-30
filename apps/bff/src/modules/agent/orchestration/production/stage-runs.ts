@@ -28,11 +28,10 @@ import { log } from '../../../../lib/logger'
 import { knownInactiveModels, refreshInactiveModels } from '../../../../lib/model-availability'
 import type { BffTransaction } from '../../../../lib/private-overlay'
 import { accessCanvasDocument } from '../../../canvas'
-import type { AgentToolContext } from '../../contracts'
+import { type AgentToolContext, BATCH_WAKE_REVIEW_IMAGE_MAX } from '../../contracts'
 import type { AgentOwner } from '../../conversation/conversations'
 import { enqueueAgentWake, stageRunWakeId } from '../../inbox/inbox'
 import { AGENT_WAKE_CHANNEL } from '../../inbox/wake'
-import { BATCH_WAKE_REVIEW_IMAGE_MAX } from '../batch/wake'
 import {
   hasOpenStoryboardAuthorization,
   lockOwnedStageAuthorization,

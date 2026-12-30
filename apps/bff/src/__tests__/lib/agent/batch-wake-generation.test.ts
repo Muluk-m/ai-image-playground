@@ -4,9 +4,8 @@ import { insertTestTasks, resetTestDatabase } from '@image-playground/db/testing
 process.env.DATABASE_URL = await resetTestDatabase('bff_agent_batch_wake_generation')
 
 const { close, db, schema } = await import('../../../db/client')
-const { BATCH_WAKE_REVIEW_IMAGE_MAX, batchWakeContent } = await import(
-  '../../../modules/agent/orchestration'
-)
+const { BATCH_WAKE_REVIEW_IMAGE_MAX } = await import('../../../modules/agent/contracts')
+const { batchWakeContent } = await import('../../../modules/agent/orchestration')
 afterAll(close)
 
 const NOW = Date.UTC(2026, 9, 20, 6, 0, 0)
