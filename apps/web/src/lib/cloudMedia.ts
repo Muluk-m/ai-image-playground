@@ -1,5 +1,6 @@
 import { authenticatedBffFetch } from './authClient'
 import { scopedStorageName } from './authScope'
+import { cancellable } from './cancellable'
 import {
   type CachedMedia,
   dbTransaction,
@@ -22,8 +23,10 @@ type Variant = 'original' | 'preview'
 const loaded = new Map<string, Blob>()
 interface Loading {
   promise: Promise<Blob>
-  /** 还有几处在等；归零且仍在排队的背景预览出队时直接放弃。 */
+  controller: AbortController
   wanted: number
+  urgent: boolean
+  waiting?: Waiting
 }
 const loading = new Map<string, Loading>()
 const bypassDiskCache = new Set<string>()
@@ -51,11 +54,8 @@ const lanes: Record<Variant, Lane> = {
 }
 interface Waiting {
   readonly lane: Lane
-  /** 用户点出来的取图排在前面。 */
-  urgent: boolean
+  readonly request: Loading
   resume: () => void
-  /** 没人再要这张图了就放弃排队并返回 true。 */
-  abandon: () => boolean
 }
 
 /**
@@ -63,73 +63,60 @@ interface Waiting {
  * 要取的那几张会排在整页预览后面——2026-09-22 生产实测，刚加载完就点复用要等 21s。
  * 所以队列分两档：用户点出来的插到所有背景预览之前，背景之间仍按先来后到。
  */
-/** 还在排队的回源按缓存键记着，后来的 urgent 调用复用同一请求时能把它提到前面。 */
-const queued = new Map<string, Waiting>()
-/** urgent 来时同一请求还在查本机缓存、没进队列：先记下来，入队时就按 urgent 排。 */
-const urgentIntent = new Set<string>()
-
 function enqueue(entry: Waiting): void {
   const { waiting } = entry.lane
-  const firstBackground = entry.urgent ? waiting.findIndex((item) => !item.urgent) : -1
+  const firstBackground = entry.request.urgent
+    ? waiting.findIndex((item) => !item.request.urgent)
+    : -1
   if (firstBackground >= 0) waiting.splice(firstBackground, 0, entry)
   else waiting.push(entry)
 }
 
-function promote(key: string): void {
-  const entry = queued.get(key)
-  if (!entry || entry.urgent) return
+function promote(request: Loading): void {
+  if (request.urgent) return
+  // 还在查本机缓存时先记在这一次请求上，避免取消后的重试继承插队资格。
+  request.urgent = true
+  const entry = request.waiting
+  if (!entry) return
   const { waiting } = entry.lane
   const index = waiting.indexOf(entry)
   // 已出队、正等被唤醒的那一路不在 waiting 里了，不能 splice(-1) 误删队尾别人的请求。
   if (index < 0) return
   waiting.splice(index, 1)
-  entry.urgent = true
   enqueue(entry)
 }
 
-/** 没人再要就同步摘掉登记：滑回来重新要这张图时必须另起一次，不能接到这个将被拒绝的请求上。 */
-function dropUnwanted(key: string): boolean {
-  if (loading.get(key)?.wanted !== 0) return false
-  loading.delete(key)
-  return true
-}
-
-const unwanted = () => new DOMException('Media preview no longer needed', 'AbortError')
-
-async function bounded<T>(
-  lane: Lane,
-  work: () => Promise<T>,
-  urgent: boolean,
-  key: string,
-): Promise<T> {
-  // 查本机缓存那会儿就已经滑走的，不占名额。
-  if (!urgent && dropUnwanted(key)) throw unwanted()
+async function bounded<T>(lane: Lane, work: () => Promise<T>, request: Loading): Promise<T> {
+  const { signal } = request.controller
+  signal.throwIfAborted()
   if (lane.active >= lane.limit) {
     await new Promise<void>((resolve, reject) => {
+      const abort = () => {
+        const index = lane.waiting.indexOf(entry)
+        if (index >= 0) lane.waiting.splice(index, 1)
+        request.waiting = undefined
+        reject(signal.reason)
+      }
       const entry: Waiting = {
         lane,
-        urgent,
+        request,
         resume: () => {
-          // 出队即同步摘掉，避免唤醒前的微任务窗口里还能被 promote 找到。
-          if (queued.get(key) === entry) queued.delete(key)
+          signal.removeEventListener('abort', abort)
+          request.waiting = undefined
           resolve()
         },
-        abandon: () => {
-          if (entry.urgent || !dropUnwanted(key)) return false
-          if (queued.get(key) === entry) queued.delete(key)
-          reject(unwanted())
-          return true
-        },
       }
-      queued.set(key, entry)
+      request.waiting = entry
+      signal.addEventListener('abort', abort, { once: true })
       enqueue(entry)
     })
   } else lane.active++
   try {
+    // 出队后到 await 恢复前也可能取消；已经接手的名额仍要在 finally 交还。
+    signal.throwIfAborted()
     return await work()
   } finally {
-    let next = lane.waiting.shift()
-    while (next?.abandon()) next = lane.waiting.shift()
+    const next = lane.waiting.shift()
     if (next) next.resume()
     else lane.active--
   }
@@ -191,10 +178,14 @@ export async function invalidateMediaPreview(source: string): Promise<void> {
   await dbTransaction(STORE_MEDIA, 'readwrite', (store) => store.delete(cacheId)).catch(() => {})
 }
 
-function want(entry: Loading, signal?: AbortSignal): void {
-  if (signal?.aborted) return
+function subscribe(key: string, entry: Loading, signal?: AbortSignal): Promise<Blob> {
   entry.wanted++
-  signal?.addEventListener('abort', () => entry.wanted--, { once: true })
+  return cancellable(entry.promise, signal, () => {
+    if (--entry.wanted > 0) return
+    // 同步摘掉登记再取消。紧接着的重试必须另起一次，不能接到即将失败的请求上。
+    if (loading.get(key) === entry) loading.delete(key)
+    entry.controller.abort()
+  })
 }
 
 function remember(key: string, data: Blob): void {
@@ -218,6 +209,7 @@ async function persist(media: CachedMedia): Promise<boolean> {
   const scope = scopedStorageName('media')
   const run = persistTail.then(async () => {
     try {
+      if (scope !== scopedStorageName('media')) return false
       const known = diskUsage?.scope === scope ? diskUsage.bytes : undefined
       let bytes = known ?? Number.POSITIVE_INFINITY
       // 只在本会话第一次、或估算超限时才扫全表；多腾一成，免得缓存满了以后每张图都扫一遍。
@@ -225,6 +217,7 @@ async function persist(media: CachedMedia): Promise<boolean> {
         bytes = await pruneCachedMedia(
           Math.max((known === undefined ? diskBudget : diskBudget * 0.9) - media.bytes, 0),
         )
+      if (scope !== scopedStorageName('media')) return false
       await putCachedMedia(media)
       diskUsage = { scope, bytes: bytes + media.bytes }
       return true
@@ -245,9 +238,11 @@ export async function resolveMediaSource(
   urgent = false,
   signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted()
   if (!mediaIdentity(source)) return source
   const scope = scopedStorageName('media')
   const blob = await resolveMediaBlob(source, variant, urgent, signal)
+  signal?.throwIfAborted()
   let data = encoded.get(blob)
   if (!data) {
     data = blobDataUrl(blob).catch((error) => {
@@ -256,7 +251,7 @@ export async function resolveMediaSource(
     })
     encoded.set(blob, data)
   }
-  const result = await data
+  const result = await cancellable(data, signal)
   if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
   return result
 }
@@ -266,7 +261,7 @@ export async function resolveMediaSource(
  *
  * 三级：会话热表 → 本机缓存（`media` 表）→ 回源。媒体身份不可变，所以本机命中不必校验新鲜度；
  * 只有真回源才占限流名额，`urgent` 是用户当场点出来的那几张，插在正在铺的背景预览之前。
- * `signal` 表示这处不再需要（卡片滑走）：所有等的人都走了，还没轮到的回源就不发。
+ * `signal` 只取消当前调用的等待，最后一处取消才会退出队列或中止回源。
  */
 export async function resolveMediaBlob(
   source: string,
@@ -274,14 +269,12 @@ export async function resolveMediaBlob(
   urgent = false,
   signal?: AbortSignal,
 ): Promise<Blob> {
+  signal?.throwIfAborted()
   const id = mediaIdentity(source)
   if (!id) throw new Error('invalid_media_ref')
   const reuseOriginal = variant === 'display'
   if (variant === 'display') variant = 'preview'
   const scope = scopedStorageName('media')
-  const assertScope = () => {
-    if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
-  }
   const cacheId = `${id}:${variant}`
   const key = `${scope}:${cacheId}`
   // Display can reuse already downloaded pixels; it never fetches an original for a thumbnail.
@@ -295,18 +288,21 @@ export async function resolveMediaBlob(
   }
   const pending = loading.get(key)
   if (pending) {
-    if (urgent) {
-      urgentIntent.add(key)
-      promote(key)
-    }
-    want(pending, signal)
-    return pending.promise
+    if (urgent) promote(pending)
+    return subscribe(key, pending, signal)
   }
-  const operation = (async () => {
+  const controller = new AbortController()
+  const download = controller.signal
+  const assertActive = () => {
+    if (scope !== scopedStorageName('media')) throw new Error('media_scope_changed')
+    download.throwIfAborted()
+  }
+  const load = async () => {
+    assertActive()
     const cached = bypassDiskCache.has(key)
       ? undefined
       : await getCachedMedia(cacheId).catch(() => undefined)
-    assertScope()
+    assertActive()
     if (cached) {
       const data = new Blob([cached.data], { type: cached.contentType })
       remember(key, data)
@@ -315,40 +311,43 @@ export async function resolveMediaBlob(
     return bounded(
       lanes[variant],
       async () => {
-        assertScope()
-        const deadline = variant === 'original' ? new AbortController() : undefined
-        const timer = deadline
-          ? setTimeout(
-              () => deadline.abort(new DOMException('Media download timed out', 'TimeoutError')),
-              300_000,
-            )
-          : undefined
+        const timer =
+          variant === 'original'
+            ? setTimeout(
+                () => controller.abort(new DOMException('Media download timed out', 'TimeoutError')),
+                300_000,
+              )
+            : undefined
         try {
           for (let attempt = 0; attempt < 2; attempt++) {
             let stage: 'access' | 'fetch' | 'body' = 'access'
             try {
-              deadline?.signal.throwIfAborted()
-              const access = await mediaJson<Access>(`/${id}/access`, { signal: deadline?.signal })
-              assertScope()
+              assertActive()
+              const access = await mediaJson<Access>(`/${id}/access`, { signal: download })
+              assertActive()
               stage = 'fetch'
               const response = await fetch(
                 variant === 'preview' ? access.previewUrl : access.originalUrl,
                 {
                   credentials: 'omit',
-                  signal: deadline?.signal ?? AbortSignal.timeout(30_000),
+                  signal:
+                    variant === 'original'
+                      ? download
+                      : AbortSignal.any([download, AbortSignal.timeout(30_000)]),
                 },
               )
-              assertScope()
+              assertActive()
               if (!response.ok) {
                 void response.body?.cancel().catch(() => {})
                 throw new MediaRequestError(response.status, 'media_download_failed')
               }
               stage = 'body'
               const bytes = await response.arrayBuffer()
+              assertActive()
+              // 下载已完成。排队写缓存不计入下载时限，期间取消与切换账号仍要生效。
+              clearTimeout(timer)
               const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
               const data = new Blob([bytes], { type: contentType })
-              assertScope()
-              deadline?.signal.throwIfAborted()
               remember(key, data)
               if (
                 await persist({
@@ -360,10 +359,10 @@ export async function resolveMediaBlob(
                 })
               )
                 bypassDiskCache.delete(key)
+              assertActive()
               return data
             } catch (error) {
-              assertScope()
-              deadline?.signal.throwIfAborted()
+              assertActive()
               // Refresh signed URLs on expiry; original downloads also recover interrupted bodies
               // and temporary API/storage failures, before any bytes enter the cache.
               const expired =
@@ -385,20 +384,20 @@ export async function resolveMediaBlob(
           clearTimeout(timer)
         }
       },
-      urgent || urgentIntent.has(key),
-      key,
+      entry,
     )
-  })()
-  const entry: Loading = { promise: operation, wanted: 0 }
-  loading.set(key, entry)
-  want(entry, signal)
-  try {
-    return await operation
-  } finally {
-    // 被放弃后可能已经有新的一次在跑，别把它的登记抹掉。
-    if (loading.get(key) === entry) {
-      loading.delete(key)
-      urgentIntent.delete(key)
-    }
   }
+  const entry: Loading = {
+    controller,
+    urgent,
+    wanted: 0,
+    // 先登记再启动（跳过磁盘时也一样）。旧请求收尾不能清掉同键的新请求。
+    promise: Promise.resolve()
+      .then(load)
+      .finally(() => {
+        if (loading.get(key) === entry) loading.delete(key)
+      }),
+  }
+  loading.set(key, entry)
+  return subscribe(key, entry, signal)
 }

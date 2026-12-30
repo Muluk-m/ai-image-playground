@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setClientStorageScope } from '../../lib/authScope'
 import { resolveMediaBlob, resolveMediaSource } from '../../lib/cloudMedia'
+import { putCachedMedia } from '../../lib/db'
 
 vi.mock('../../lib/db', () => ({
   getCachedMedia: async () => undefined,
   pruneCachedMedia: async () => 0,
-  putCachedMedia: async () => {},
+  putCachedMedia: vi.fn(async () => 'saved'),
 }))
 vi.mock('../../lib/authClient', () => ({
   authenticatedBffFetch: (url: string, init?: RequestInit) => fetch(url, init),
@@ -17,6 +18,7 @@ const source = () => `aip-media:${String(++id).padStart(8, '0')}-1111-4111-8111-
 beforeEach(() => setClientStorageScope('download-recovery'))
 afterEach(() => {
   setClientStorageScope(null)
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -139,7 +141,10 @@ it('lets a subscriber leave a shared download before the other viewer gets its p
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
-it.each(['access', 'body'])('aborts the last %s subscriber and allows same-tick retry', async (stage) => {
+it.each([
+  'access',
+  'body',
+])('aborts the last %s subscriber and allows same-tick retry', async (stage) => {
   const ref = source()
   const gone = new AbortController()
   let release!: () => void
@@ -192,6 +197,32 @@ it('does not start work for an already aborted signal, even on a cache hit', asy
   await expect(resolveMediaBlob(ref, 'preview', true, gone.signal)).rejects.toBe(gone.signal.reason)
   expect(fetcher).not.toHaveBeenCalled()
   await resolveMediaBlob(ref, 'preview')
-  await expect(resolveMediaSource(ref, 'display', false, gone.signal)).rejects.toBe(gone.signal.reason)
+  await expect(resolveMediaSource(ref, 'display', false, gone.signal)).rejects.toBe(
+    gone.signal.reason,
+  )
   expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+const fetchOriginal = async (url: string) =>
+  url.endsWith('/access')
+    ? Response.json({ originalUrl: 'https://storage.test/image' })
+    : new Response('pixels')
+
+it('does not hand an export the original if the account changes while saving it', async () => {
+  vi.mocked(putCachedMedia).mockImplementationOnce(async (media) => {
+    setClientStorageScope('another-account')
+    return media.id
+  })
+  vi.stubGlobal('fetch', fetchOriginal)
+  await expect(resolveMediaBlob(source(), 'original', true)).rejects.toThrow('media_scope_changed')
+})
+
+it('stops the original download deadline before waiting for the disk cache', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('fetch', fetchOriginal)
+  vi.mocked(putCachedMedia).mockImplementationOnce(async (media) => {
+    vi.advanceTimersByTime(300_001)
+    return media.id
+  })
+  expect((await resolveMediaBlob(source())).size).toBe(6)
 })
