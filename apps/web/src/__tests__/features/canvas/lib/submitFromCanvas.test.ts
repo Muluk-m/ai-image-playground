@@ -197,7 +197,8 @@ describe('失败占位框的重试', () => {
     await vi.waitFor(() => expect(editor.getPlaceholder(id)?.status).toBe('error'))
     expect(editor.getPlaceholder(id)?.meta.deliveryStatus).toBe('retryable')
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/requests\/rid-original$/)
+    const url = new URL(String(fetch.mock.calls[0]?.[0]), 'https://app.example.com')
+    expect(url.pathname).toBe('/v1/queue/requests/rid-original')
   })
 
   it('原图不存在时只允许明确确认后新建画布任务', async () => {
@@ -214,7 +215,7 @@ describe('失败占位框的重试', () => {
     editor.updatePlaceholder(id, { status: 'error', meta: { activity: { phase: 'failed' } } })
     const fetch = vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/rid-missing'))
+      if (new URL(url, 'https://app.example.com').pathname.endsWith('/rid-missing'))
         return Response.json({ error: 'task_not_found' }, { status: 404 })
       if (url.endsWith('/submit')) {
         submitted.push(JSON.parse(String(init?.body)))

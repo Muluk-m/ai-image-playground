@@ -376,6 +376,8 @@ function completedOutputImages(generationId: string, userId: string, filter: SQL
       mime: schema.media_objects.content_type,
       position: schema.generation_images.position,
       bytes: schema.media_objects.bytes,
+      previewKey: schema.media_objects.preview_key,
+      previewBytes: schema.media_objects.preview_bytes,
     })
     .from(schema.generation_images)
     .innerJoin(schema.media_objects, eq(schema.generation_images.media_id, schema.media_objects.id))

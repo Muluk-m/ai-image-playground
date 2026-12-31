@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GenerationPreview } from '../../components/GenerationPreview'
 import { setClientStorageScope } from '../../lib/authScope'
 import { prepareGeneratedPreview } from '../../lib/imageCache'
-import { clearGenerationPreview, startGenerationPreview } from '../../store/generationPreview'
+import {
+  clearGenerationPreview,
+  retainGenerationPreview,
+  startGenerationPreview,
+} from '../../store/generationPreview'
 import { DEFAULT_PARAMS, type TaskRecord } from '../../types'
 
 vi.mock('../../lib/imageCache', () => ({ prepareGeneratedPreview: vi.fn() }))
@@ -54,6 +58,26 @@ it('shows the preview while retaining a pending indicator and removes it on acco
   act(() => setClientStorageScope('next'))
   expect(host.textContent).toBe('等待')
   expect(host.querySelector('img')).toBeNull()
+})
+
+it('keeps a retryable preview without a spinner until the task is removed', async () => {
+  vi.mocked(prepareGeneratedPreview).mockResolvedValueOnce({ thumbnailDataUrl })
+  await act(async () => startGenerationPreview(task.id, image))
+  retainGenerationPreview(task.id)
+  act(() =>
+    root.render(
+      <GenerationPreview
+        task={{ ...task, status: 'error', deliveryStatus: 'retryable' }}
+        surface="history"
+      >
+        重试
+      </GenerationPreview>,
+    ),
+  )
+  expect(host.querySelector('img')?.src).toBe(thumbnailDataUrl)
+  expect(host.querySelector('.animate-spin')).toBeNull()
+  act(() => clearGenerationPreview(task.id))
+  expect(host.textContent).toBe('重试')
 })
 
 it.each(['failure', 'switch'])('does not restore a late thumbnail after %s', async (reason) => {

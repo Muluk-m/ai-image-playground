@@ -23,6 +23,7 @@ import {
 import { dropSettledPlatformGenerations } from '../lib/platformGenerations'
 import { deleteRemoteGenerationsMatching } from '../lib/remoteGenerations'
 import { DEFAULT_PARAMS, type ExportData } from '../types'
+import { clearGenerationPreviews } from './generationPreview'
 import { useStore } from './state'
 import type { ClearOptions, ExportOptions, ImportOptions } from './types'
 
@@ -62,6 +63,7 @@ export async function clearData(options: ClearOptions = { clearConfig: true, cle
       await dbClearTasks()
       await clearImages()
       clearImageCaches()
+      clearGenerationPreviews()
       setTasks([])
       clearInputImages()
       clearBatchSharedImages()

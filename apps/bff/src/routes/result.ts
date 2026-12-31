@@ -5,9 +5,14 @@ import {
   type TaskErrorType,
 } from '@image-playground/shared'
 import { Elysia, t } from 'elysia'
+import { attachDirectGenerationOutputs } from '../lib/directGenerationOutputs'
 import { durableMediaStore } from '../lib/durableMediaStore'
 import { extractMeta, resolveImageBytesRef } from '../lib/extractImages'
-import { readCompletedGenerationOutputImage, readGeneration } from '../lib/generations'
+import {
+  readCompletedGenerationOutputImage,
+  readDirectGenerationOutputs,
+  readGeneration,
+} from '../lib/generations'
 import { jsonResponse } from '../lib/gzipResponse'
 import { isStoredImageRef } from '../lib/imageArchive'
 import { objectStore } from '../lib/objectStore'
@@ -34,24 +39,28 @@ export const resultRoutes = new Elysia()
   // 1) 元信息端点：返回图片列表 + actual_params + raw_image_urls；不含像素字节
   .get(
     '/v1/queue/requests/:id',
-    async ({ params, status, request, authUser, serviceIdentity }) => {
+    async ({ params, status, request, authUser, serviceIdentity, query }) => {
       const task = await findAccessibleTaskResult(params.id, authUser?.id ?? null, serviceIdentity)
+      const completed = async (body: ResultResponse) => {
+        if (authUser && query.direct === '1' && body.images) {
+          await attachDirectGenerationOutputs(params.id, authUser.id, body.images)
+          return jsonResponse(body, request, { headers: { 'cache-control': 'private, no-store' } })
+        }
+        return jsonResponse(body, request)
+      }
 
       if (!task) {
         const generation = authUser && (await readGeneration(authUser.id, params.id))
         if (generation?.status === 'completed' && generation.outputs.length)
-          return jsonResponse(
-            {
-              request_id: generation.id,
-              status: 'completed',
-              actual_params: generation.actualParameters,
-              images: generation.outputs.map((image) => ({
-                index: image.index,
-                mime: image.contentType,
-              })),
-            },
-            request,
-          )
+          return completed({
+            request_id: generation.id,
+            status: 'completed',
+            actual_params: generation.actualParameters,
+            images: generation.outputs.map((image) => ({
+              index: image.index,
+              mime: image.contentType,
+            })),
+          })
         return status(404, { error: 'task_not_found' })
       }
 
@@ -72,7 +81,7 @@ export const resultRoutes = new Elysia()
           ...partialFailureField(task.result_payload),
           ...(degradeNotice ? { degrade_notice: degradeNotice } : {}),
         }
-        return jsonResponse(body, request)
+        return completed(body)
       }
       if (task.status === 'failed') {
         const body: ResultResponse = {
@@ -104,6 +113,30 @@ export const resultRoutes = new Elysia()
     '/v1/queue/requests/:id/image/:index',
     ({ params, request, authUser, serviceIdentity }) =>
       serveOutput(params, request, authUser?.id ?? null, serviceIdentity),
+    outputRouteOptions,
+  )
+  // 直连不可达时只代理已归档的小图，绝不退回整份原件或重新处理图片。
+  .get(
+    '/v1/queue/requests/:id/preview/:index',
+    async ({ params, authUser, status }) => {
+      const index = Number(params.index)
+      if (!Number.isSafeInteger(index) || index < 0) return status(400, { error: 'bad_index' })
+      if (!authUser) return missingOutputImage()
+      const outputs = await readDirectGenerationOutputs(params.id, authUser.id)
+      const output = outputs.find((row) => row.position === index)
+      if (!output?.previewKey || !output.previewBytes) return missingOutputImage()
+      try {
+        const preview = await durableMediaStore().readUpTo(
+          output.previewKey,
+          output.previewBytes + 1,
+        )
+        if (preview.length !== output.previewBytes) return missingOutputImage()
+        return mediaResponse(preview, 'image/webp', 'private, no-store', null)
+      } catch (error) {
+        if (isMissingStoredImage('image/webp', error)) return missingOutputImage()
+        return status(502, { error: 'object_storage_error' })
+      }
+    },
     outputRouteOptions,
   )
   .get(

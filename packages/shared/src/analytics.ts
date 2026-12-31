@@ -20,6 +20,20 @@ const terminal = {
 const request = { generation_id: 'string', client_request_id: 'string', surface: 'string' } as const
 const work = { task_id: 'string', media_type: 'string' } as const
 const canvasTiming = { node_count: 'number', edge_count: 'number', duration_ms: 'number' } as const
+const mediaTiming = {
+  bypass_count: 'number',
+  direct_headers_ms: 'number',
+  direct_first_byte_ms: 'number',
+  direct_ms: 'number',
+  direct_failure: 'string',
+  direct_status: 'number',
+  proxy_headers_ms: 'number',
+  proxy_first_byte_ms: 'number',
+  proxy_ms: 'number',
+  proxy_attempts: 'number',
+  preview_source: 'string',
+  preview_ms: 'number',
+} as const
 export const ANALYTICS_EVENTS = {
   server: {
     cli_device_connected: { grant: 'string' },
@@ -141,6 +155,7 @@ export const ANALYTICS_EVENTS = {
       upload_promoted: 'number',
     },
     generation_media_fetched: {
+      ...mediaTiming,
       task_id: 'string',
       fetch_ms: 'number',
       output_count: 'number',
@@ -148,7 +163,12 @@ export const ANALYTICS_EVENTS = {
       fallback_count: 'number',
       output_bytes: 'number',
     },
-    generation_delivery_failed: { task_id: 'string', fetch_ms: 'number', stage: 'string' },
+    generation_delivery_failed: {
+      ...mediaTiming,
+      task_id: 'string',
+      fetch_ms: 'number',
+      stage: 'string',
+    },
     generation_delivered: { task_id: 'string', surface: 'string', wait_ms: 'number' },
     output_downloaded: { count: 'number', failed_count: 'number' },
     output_reused: { action: 'string' },

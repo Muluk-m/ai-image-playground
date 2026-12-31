@@ -996,8 +996,9 @@ describe('startup task migration', () => {
     const urls: string[] = []
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = input instanceof Request ? input.url : String(input)
-      urls.push(url)
-      if (url.endsWith('/rid-active')) {
+      const { pathname } = new URL(url, 'https://app.example.com')
+      urls.push(pathname)
+      if (pathname.endsWith('/rid-active')) {
         return Response.json({ status: 'completed', images: [{ index: 0, mime: 'image/png' }] })
       }
       return new Response('pixels', { headers: { 'content-type': 'image/png' } })
@@ -2757,7 +2758,7 @@ describe('submitPrepared 显式参数提交接缝', () => {
       .mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'))
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = input instanceof Request ? input.url : String(input)
-      if (url.endsWith('/rid-delivered'))
+      if (new URL(url, 'https://app.example.com').pathname.endsWith('/rid-delivered'))
         return Response.json({
           status: 'completed',
           images: [{ index: 0, mime: 'image/png' }],
