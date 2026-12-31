@@ -45,7 +45,11 @@ export function useCanvasPerformance(
           const properties = { ...size.current, duration_ms: Math.round(performance.now() - start) }
           if (action)
             trackEvent({ event: 'canvas_interaction', properties: { ...properties, action } })
-          else trackEvent({ event: 'canvas_ready', properties })
+          else {
+            trackEvent({ event: 'canvas_ready', properties })
+            // 在实际上报处清空，StrictMode 双调用取消首轮 rAF 时仍能留下时间戳。
+            if (opening) opening.current = null
+          }
         })
         frames.add(second)
       })
