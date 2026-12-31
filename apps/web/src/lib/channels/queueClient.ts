@@ -26,7 +26,7 @@ import {
   resolveDirectSubmitMedia,
 } from '../directSubmitMediaCache'
 import { reportClientError } from '../errorReporting'
-import { mediaFetchStarted } from '../generationAnalytics'
+import { type MediaFetchMetrics, mediaFetchStarted } from '../generationAnalytics'
 import { gifFrameSize } from '../image26Format'
 import {
   assertImageInputPayloadSize,
@@ -289,8 +289,9 @@ async function fetchCompletedImages(
   const unsubscribe = onClientStorageScopeChange(() => downloadController.abort())
   const timeoutMs = timeoutSeconds * 1000
   const timer = setTimeout(() => downloadController.abort(), timeoutMs)
-  // 即使持续收到零星数据，直下也只能占用一半期限，最长 12 秒。
-  const directBudget = Math.min(timeoutMs / 2, 12_000)
+  const metrics: MediaFetchMetrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
+  // 至少为代理保留一半期限。已有大半原件时给持续下载一次宽限。
+  const directBudget = timeoutMs / 2
   try {
     const meta =
       inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
@@ -299,24 +300,69 @@ async function fetchCompletedImages(
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
     if (onFirstImage) warmThumbnailWorker()
-    const metrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
     const { signal } = downloadController
+    const candidate =
+      onFirstImage &&
+      meta.images.find(
+        (image) =>
+          image.preview &&
+          image.direct &&
+          image.preview.bytes > 0 &&
+          image.preview.bytes <= 512 * 1024 &&
+          image.preview.bytes < image.direct.bytes,
+      )
+    const previewController = candidate ? new AbortController() : undefined
+    const offer = (image: DownloadedImage) => {
+      if (!onFirstImage || signal.aborted) return
+      const show = onFirstImage
+      onFirstImage = undefined
+      previewController?.abort()
+      show(image)
+    }
+    if (candidate?.preview && previewController) {
+      signal.throwIfAborted()
+      signal.addEventListener('abort', () => previewController.abort(), { once: true })
+      const previewSignal = previewController.signal
+      const preview = candidate.preview
+      const previewTimer = setTimeout(() => {
+        void fetchArchivedPreview(base, requestId, candidate.index, preview, previewSignal, metrics)
+          .then((image) => {
+            if (image && !previewSignal.aborted) offer(image)
+          })
+          .catch(() => {
+            if (!previewSignal.aborted) metrics.preview_source = 'failed'
+          })
+      }, 1200)
+      previewSignal.addEventListener('abort', () => clearTimeout(previewTimer), { once: true })
+    }
     const downloadedImages = await Promise.all(
-      meta.images.map(async (image) => {
+      meta.images.map(async (image, position) => {
         let result: DownloadedImage | undefined
-        if (image.direct) {
-          result = await downloadDirectImage(image.direct, image.mime, signal, directBudget)
+        const timing = position === 0 ? metrics : undefined
+        if (image.direct && performance.now() < bypassDirectUntil) {
+          metrics.bypass_count = (metrics.bypass_count ?? 0) + 1
+          if (timing) timing.direct_failure = 'cooldown'
+        } else if (image.direct) {
+          result = await downloadDirectImage(image.direct, image.mime, signal, directBudget, timing)
           if (result) metrics.direct_count++
           else metrics.fallback_count++
+          signal.throwIfAborted()
+          if (timing) updateDirectHealth(timing.direct_failure)
         }
-        result ??= await fetchImageBytes(base, requestId, image.index, image.mime, signal, {
-          completedResult: true,
-        })
+        if (!result) {
+          const started = performance.now()
+          try {
+            result = await fetchImageBytes(base, requestId, image.index, image.mime, signal, {
+              completedResult: true,
+              timing,
+              started,
+            })
+          } finally {
+            if (timing) timing.proxy_ms = Math.round(performance.now() - started)
+          }
+        }
         signal.throwIfAborted()
-        if (onFirstImage) {
-          onFirstImage(result)
-          onFirstImage = undefined
-        }
+        offer(result)
         metrics.output_bytes += result.bytes.byteLength
         return result
       }),
@@ -340,12 +386,74 @@ async function fetchCompletedImages(
     }
   } catch (cause) {
     downloadController.abort()
-    finishFetch?.()
+    finishFetch?.(undefined, metrics)
     if (cause instanceof ImageDeliveryError) throw cause
     throw new ImageDeliveryError(cause)
   } finally {
     clearTimeout(timer)
     unsubscribe()
+  }
+}
+
+// 单批只争取一份首图。直连无响应时走独立的小图代理，不占原图重试次数。
+async function fetchArchivedPreview(
+  base: string,
+  requestId: string,
+  index: number,
+  preview: NonNullable<ResultImageMeta['preview']>,
+  signal: AbortSignal,
+  metrics: MediaFetchMetrics,
+) {
+  const started = performance.now()
+  const direct = metrics.direct_failure
+    ? undefined
+    : await downloadDirectImage(preview, 'image/webp', signal, 1200)
+  signal.throwIfAborted()
+  const image =
+    direct ??
+    (await withStallTimeout(
+      4000,
+      signal,
+      async (inner, touch) => {
+        const response = await authenticatedBffFetch(
+          `${base}/v1/queue/requests/${requestId}/preview/${index}`,
+          { signal: inner },
+        )
+        if (
+          response.status !== 200 ||
+          response.headers.get('content-type')?.split(';')[0] !== 'image/webp'
+        ) {
+          await response.body?.cancel()
+          return
+        }
+        touch()
+        const bytes = await readBodyWithProgress(response, touch, preview.bytes)
+        if (bytes.length === preview.bytes) return { bytes, mime: 'image/webp' }
+      },
+      6000,
+    ))
+  signal.throwIfAborted()
+  metrics.preview_ms = Math.round(performance.now() - started)
+  metrics.preview_source = image ? (direct ? 'direct' : 'proxy') : 'failed'
+  return image
+}
+// 同一页面连续两单连不上存储才短暂退避。单张过期、类型不符不影响后续任务。
+let directFailures = 0
+let bypassDirectUntil = 0
+onClientStorageScopeChange(() => {
+  directFailures = 0
+  bypassDirectUntil = 0
+})
+
+function updateDirectHealth(failure: MediaFetchMetrics['direct_failure']) {
+  if (failure !== 'network' && failure !== 'stall' && failure !== 'deadline') {
+    directFailures = 0
+    if (!failure) bypassDirectUntil = 0
+    return
+  }
+  if (++directFailures >= 2) {
+    bypassDirectUntil = performance.now() + 45_000
+    directFailures = 0
   }
 }
 
@@ -355,14 +463,21 @@ async function downloadDirectImage(
   mime: string,
   signal: AbortSignal,
   budgetMs: number,
+  timing?: MediaFetchMetrics,
 ): Promise<DownloadedImage | undefined> {
+  const started = performance.now()
+  let received = 0
+  const fail = (reason: NonNullable<MediaFetchMetrics['direct_failure']>) => {
+    if (timing) timing.direct_failure = reason
+    return undefined
+  }
   if (
     !url.startsWith('https://') ||
     !Number.isSafeInteger(bytes) ||
     bytes <= 0 ||
     bytes > IMAGE_MAX_BYTES
   )
-    return
+    return fail('invalid')
   try {
     return await withStallTimeout(
       4000,
@@ -375,19 +490,40 @@ async function downloadDirectImage(
           redirect: 'error',
           cache: 'no-store',
         })
+        inner.throwIfAborted()
+        if (timing) {
+          timing.direct_headers_ms = Math.round(performance.now() - started)
+          timing.direct_status = res.status
+        }
         if (res.status !== 200 || res.headers.get('content-type')?.split(';')[0]?.trim() !== mime) {
           await res.body?.cancel()
-          return
+          return fail(res.status !== 200 ? 'http' : 'mime')
         }
         touch()
-        const data = await readBodyWithProgress(res, touch, bytes)
-        if (data.byteLength === bytes) return { bytes: data, mime }
+        const data = await readBodyWithProgress(
+          res,
+          (length) => {
+            inner.throwIfAborted()
+            if (!received && timing)
+              timing.direct_first_byte_ms = Math.round(performance.now() - started)
+            received = length
+            touch()
+          },
+          bytes,
+        )
+        inner.throwIfAborted()
+        return data.byteLength === bytes ? { bytes: data, mime } : fail('length')
       },
-      budgetMs,
+      Math.min(12_000, budgetMs),
+      () => (received >= bytes / 2 ? Math.min(12_000, budgetMs - 12_000) : 0),
     )
-  } catch {
-    // 网络异常可能含签名地址，不透传到错误上报。整体取消时不能再请求代理。
+  } catch (error) {
+    // 网络异常可能包含签名，埋点只使用固定枚举。
     signal.throwIfAborted()
+    if (error instanceof RequestTimeoutError) return fail(error.deadline ? 'deadline' : 'stall')
+    return fail(error instanceof UserFacingError ? 'length' : 'network')
+  } finally {
+    if (timing) timing.direct_ms = Math.round(performance.now() - started)
   }
 }
 
@@ -690,6 +826,12 @@ type PollOutcome =
 
 class RequestTimeoutError extends Error {
   override name = 'TimeoutError'
+  constructor(
+    message: string,
+    readonly deadline = false,
+  ) {
+    super(message)
+  }
 }
 
 function errorNameOf(error: unknown): string | undefined {
@@ -710,6 +852,7 @@ async function withStallTimeout<T>(
   outer: AbortSignal | undefined,
   run: (signal: AbortSignal, touch: () => void) => Promise<T>,
   budgetMs?: number,
+  progressGrace?: () => number,
 ): Promise<T> {
   if (outer?.aborted) throw new DOMException('Aborted', 'AbortError')
   const controller = new AbortController()
@@ -718,12 +861,19 @@ async function withStallTimeout<T>(
   const guard = new Promise<never>((_resolve, reject) => {
     fail = reject
   })
-  const expire = (limit: number) => {
-    const error = new RequestTimeoutError(`request timed out after ${limit}ms`)
+  const expire = (limit: number, absolute = false) => {
+    const error = new RequestTimeoutError(`request timed out after ${limit}ms`, absolute)
     controller.abort(error)
     fail?.(error)
   }
-  const deadline = budgetMs === undefined ? undefined : setTimeout(expire, budgetMs, budgetMs)
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  if (budgetMs !== undefined) {
+    deadline = setTimeout(() => {
+      const extra = progressGrace?.() ?? 0
+      if (extra > 0) deadline = setTimeout(expire, extra, budgetMs + extra, true)
+      else expire(budgetMs, true)
+    }, budgetMs)
+  }
   const arm = () => {
     if (controller.signal.aborted) return
     clearTimeout(timer)
@@ -1138,13 +1288,14 @@ async function fetchResultMeta(
 
 async function readBodyWithProgress(
   res: Response,
-  touch: () => void,
+  touch: (length: number) => void,
   maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const tooLarge = () => new UserFacingError(i18next.t('queue.imageFetchFailed', { ns: 'lib' }))
   if (!res.body) {
     const whole = await res.arrayBuffer()
     if (whole.byteLength > maxBytes) throw tooLarge()
+    if (whole.byteLength) touch(whole.byteLength)
     return new Uint8Array(whole)
   }
   const reader = res.body.getReader()
@@ -1162,16 +1313,16 @@ async function readBodyWithProgress(
     Number.isSafeInteger(declared) &&
     declared > 0 &&
     declared <= IMAGE_PREALLOCATE_MAX_BYTES
-  let bytes = new Uint8Array(sized ? declared : 1024 * 1024)
+  let bytes = new Uint8Array(sized ? declared : Math.min(maxBytes, 1024 * 1024))
   let length = 0
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
-    touch()
     if (length + value.byteLength > maxBytes) {
       await reader.cancel().catch(() => undefined)
       throw tooLarge()
     }
+    if (value.byteLength) touch(length + value.byteLength)
     if (length + value.byteLength > bytes.byteLength) {
       const grown = new Uint8Array(Math.max(bytes.byteLength * 2, length + value.byteLength))
       grown.set(bytes.subarray(0, length))
@@ -1207,6 +1358,8 @@ async function fetchImageBytes(
     readonly attempts?: number
     readonly maxBytes?: number
     readonly completedResult?: true
+    readonly timing?: MediaFetchMetrics
+    readonly started?: number
   },
 ): Promise<DownloadedImage> {
   const url = `${base}/v1/queue/requests/${requestId}/image/${index}`
@@ -1218,8 +1371,15 @@ async function fetchImageBytes(
     let responseTraceId: string | undefined
     let oversized = false
     try {
-      const fetched = await withStallTimeout(stallTimeoutMs, signal, async (inner, touch) => {
+      const timing = options?.timing
+      if (timing) timing.proxy_attempts = attempt
+      const started = options?.started ?? performance.now()
+      // 仅在生成结果首轮回退时缩短无进展等待。后续重试仍给弱网留足时间。
+      const idle = options?.completedResult && attempt === 1 ? 12_000 : stallTimeoutMs
+      const fetched = await withStallTimeout(idle, signal, async (inner, touch) => {
         const res = await authenticatedBffFetch(url, { signal: inner })
+        inner.throwIfAborted()
+        if (timing) timing.proxy_headers_ms ??= Math.round(performance.now() - started)
         httpStatus = res.status
         responseTraceId = traceIdOf(res)
         touch()
@@ -1234,7 +1394,15 @@ async function fetchImageBytes(
           return {
             ok: true,
             mime,
-            bytes: await readBodyWithProgress(res, touch, maxBytes),
+            bytes: await readBodyWithProgress(
+              res,
+              () => {
+                if (timing && !inner.aborted)
+                  timing.proxy_first_byte_ms ??= Math.round(performance.now() - started)
+                touch()
+              },
+              maxBytes,
+            ),
           } as const
         } catch (readErr) {
           if (readErr instanceof UserFacingError) oversized = true

@@ -4,7 +4,8 @@ import { recordThumbnailReady } from '../lib/generationAnalytics'
 import type { DownloadedImage } from '../lib/imageApiShared'
 import { prepareGeneratedPreview } from '../lib/imageCache'
 
-// 只有仍在交付的任务持有预览，不写 TaskRecord、IndexedDB 或同步快照。
+// 只在本页保留待交付的小图。可重试失败最多留最近 12 张，不进历史记录或同步快照。
+const retryable = new Set<string>()
 const pending = new Map<string, ReturnType<typeof prepareGeneratedPreview>>()
 const previews = create<Record<string, string>>(() => ({}))
 
@@ -13,6 +14,7 @@ export function useGenerationPreview(taskId: string) {
 }
 
 export function startGenerationPreview(taskId: string, image: DownloadedImage, requestId?: string) {
+  retryable.delete(taskId)
   const started = performance.now()
   const ready = prepareGeneratedPreview(image)
   pending.set(taskId, ready)
@@ -23,14 +25,28 @@ export function startGenerationPreview(taskId: string, image: DownloadedImage, r
   })
 }
 
+export function retainGenerationPreview(taskId: string) {
+  if (!pending.has(taskId)) return
+  retryable.add(taskId)
+  if (retryable.size > 12) {
+    const oldest = retryable.values().next().value
+    if (oldest !== undefined) clearGenerationPreview(oldest)
+  }
+}
+
 export function clearGenerationPreview(taskId: string) {
-  if (!pending.delete(taskId) || !previews.getState()[taskId]) return
+  retryable.delete(taskId)
+  pending.delete(taskId)
+  if (!previews.getState()[taskId]) return
   const next = { ...previews.getState() }
   delete next[taskId]
   previews.setState(next, true)
 }
 
-onClientStorageScopeChange(() => {
+export function clearGenerationPreviews() {
+  retryable.clear()
   pending.clear()
   previews.setState({}, true)
-})
+}
+
+onClientStorageScopeChange(clearGenerationPreviews)
