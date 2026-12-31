@@ -288,10 +288,9 @@ async function fetchCompletedImages(
   const downloadController = new AbortController()
   const unsubscribe = onClientStorageScopeChange(() => downloadController.abort())
   const timeoutMs = timeoutSeconds * 1000
+  const deadline = performance.now() + timeoutMs
   const timer = setTimeout(() => downloadController.abort(), timeoutMs)
   const metrics: MediaFetchMetrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
-  // 至少为代理保留一半期限。已有大半原件时给持续下载一次宽限。
-  const directBudget = timeoutMs / 2
   try {
     const meta =
       inlined ?? (await fetchResultMeta(base, requestId, downloadController.signal, true))
@@ -343,6 +342,8 @@ async function fetchCompletedImages(
           metrics.bypass_count = (metrics.bypass_count ?? 0) + 1
           if (timing) timing.direct_failure = 'cooldown'
         } else if (image.direct) {
+          // 取元信息也消耗总期限，直连和宽限合计最多使用剩余时间的一半。
+          const directBudget = Math.max(0, (deadline - performance.now()) / 2)
           result = await downloadDirectImage(image.direct, image.mime, signal, directBudget, timing)
           if (result) metrics.direct_count++
           else metrics.fallback_count++
@@ -515,7 +516,7 @@ async function downloadDirectImage(
         return data.byteLength === bytes ? { bytes: data, mime } : fail('length')
       },
       Math.min(12_000, budgetMs),
-      () => (received >= bytes / 2 ? Math.min(12_000, budgetMs - 12_000) : 0),
+      () => (received >= bytes / 2 ? Math.min(12_000, started + budgetMs - performance.now()) : 0),
     )
   } catch (error) {
     // 网络异常可能包含签名，埋点只使用固定枚举。
