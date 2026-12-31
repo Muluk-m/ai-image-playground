@@ -1,27 +1,28 @@
 import type { CloudProjectSummary, ProjectTotals } from '@image-playground/shared'
 import { type CanvasProject, projectExperience } from './projectRepository'
 
+function legacyConversation(project: CanvasProject) {
+  return project.id.startsWith('legacy:') && project.conversationId && projectExperience(project) === 'chat'
+    ? project.conversationId
+    : null
+}
+
+function cloudConversation(project: CanvasProject) {
+  return !project.id.startsWith('legacy:') && project.cloud && !project.cloud.deleted &&
+    project.conversationId && projectExperience(project) === 'chat'
+    ? project.conversationId
+    : null
+}
+
 /** 旧会话场景保留作本机存档；已有云端对话项目时，目录只显示云端入口。 */
 export function catalogProjectId(
   project: CanvasProject | undefined,
   projects: readonly CanvasProject[],
 ): string | undefined {
-  if (
-    !project?.id.startsWith('legacy:') ||
-    !project.conversationId ||
-    projectExperience(project) !== 'chat'
-  )
-    return project?.id
-  return (
-    projects.find(
-      (candidate) =>
-        !candidate.id.startsWith('legacy:') &&
-        candidate.cloud &&
-        !candidate.cloud.deleted &&
-        candidate.conversationId === project.conversationId &&
-        projectExperience(candidate) === 'chat',
-    )?.id ?? project.id
-  )
+  if (!project) return
+  const conversation = legacyConversation(project)
+  if (!conversation) return project.id
+  return projects.find((candidate) => cloudConversation(candidate) === conversation)?.id ?? project.id
 }
 
 /** 云端目录负责显示新名称，本机未同步的改名优先。列表与快捷切换用同一份视图。 */
@@ -52,9 +53,21 @@ export function projectCatalog(
           }
         : project
     })
-  return available
-    .filter((project) => catalogProjectId(project, available) === project.id)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  // 无旧存档时直接排序；有旧存档时只索引一次云端会话。
+  let chats: Set<string> | undefined
+  const visible = available.filter((project) => {
+    const legacy = legacyConversation(project)
+    if (!legacy) return true
+    if (!chats) {
+      chats = new Set<string>()
+      for (const candidate of available) {
+        const id = cloudConversation(candidate)
+        if (id) chats.add(id)
+      }
+    }
+    return !chats.has(legacy)
+  })
+  return visible.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** 侧栏与项目切换器每一类先列几条，展开也按这个步长；更多的去「资产 → 项目」。 */

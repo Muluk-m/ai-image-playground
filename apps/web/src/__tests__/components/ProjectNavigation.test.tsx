@@ -14,6 +14,52 @@ vi.mock('../../features/canvas/lib/activeProject', async (importOriginal) => ({
   renameProject,
 }))
 
+it('shows cached rows before refreshing and cancels a pending refresh on close', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  stubPointerApis()
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++id, callback)
+    return id
+  })
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame))
+  const paint = () => {
+    const callbacks = [...frames.values()]
+    frames.clear()
+    for (const callback of callbacks) callback(performance.now())
+  }
+  useCanvasProjectStore.setState({
+    projects: [{ id: 'p', name: 'Cached', customName: true, conversationId: null, sceneKey: 's', createdAt: 1, updatedAt: 1, kind: 'image', hasContent: true }],
+    activeId: 'p',
+    cloudCatalog: {},
+  })
+  const refresh = vi.spyOn(useCanvasProjectStore.getState(), 'refreshCloud').mockResolvedValue(undefined)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ProjectNavigation />))
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label^="切换项目"]')!
+    await act(async () => trigger.click())
+    expect(document.querySelector('[data-project-row]')?.textContent).toContain('Cached')
+    await act(async () => paint())
+    expect(refresh).not.toHaveBeenCalled()
+    await act(async () => trigger.click())
+    await act(async () => paint())
+    expect(refresh).not.toHaveBeenCalled()
+    await act(async () => trigger.click())
+    await act(async () => paint())
+    await act(async () => paint())
+    expect(refresh).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    refresh.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('lists a cloud conversation once and keeps selection and rename coherent for its old link', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   stubPointerApis()

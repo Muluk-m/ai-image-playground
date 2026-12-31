@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 're
 import { accountScope } from '../../../lib/authScope'
 import { trackEvent } from '../../../lib/posthog'
 
-type Action = 'node_click' | 'node_drop' | 'viewport'
+type Action = 'node_click' | 'node_drop' | 'viewport' | 'minimap_show' | 'minimap_hide' | 'arrange' | 'arrange_revert'
 
 /** 从工作区显示画布开始，含文档恢复和懒加载，不含更早的项目目录请求。 */
 export function useCanvasOpening(active: boolean) {

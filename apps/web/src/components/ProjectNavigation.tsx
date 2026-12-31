@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentStore } from '../features/agent/store'
 import { renameProject } from '../features/canvas/lib/activeProject'
 import {
@@ -16,6 +16,8 @@ import {
 import { useCanvasProjectStore } from '../features/canvas/projectStore'
 import { useLibraryStore } from '../features/library/store'
 import { useTranslation } from '../i18n'
+import { accountScope } from '../lib/authScope'
+import { trackEvent } from '../lib/posthog'
 import { useStore } from '../store'
 import MediaImage from './MediaImage'
 import SearchField from './patterns/SearchField'
@@ -40,6 +42,34 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
   const cloudLoading = useCanvasProjectStore((state) => state.cloudLoading)
   const cloudError = useCanvasProjectStore((state) => state.cloudError)
   const [open, setOpen] = useState(false)
+  const openedAt = useRef(0)
+  // 列表先按本地目录绘制。关闭或换账号后不再发起本次刷新。
+  useEffect(() => {
+    if (!open) return
+    const current = accountScope()
+    const start = openedAt.current
+    let visible = !document.hidden
+    const hide = () => {
+      if (document.hidden) visible = false
+    }
+    document.addEventListener('visibilitychange', hide)
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (!current()) return
+        if (visible && !document.hidden) {
+          trackEvent({
+            event: 'canvas_interaction',
+            properties: { action: 'project_menu', duration_ms: Math.round(performance.now() - start) },
+          })
+        }
+        void useCanvasProjectStore.getState().refreshCloud()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [open])
   const [search, setSearch] = useState('')
   // 改名绑定开始编辑时的项目：切换完成后旧输入框直接作废，不会把旧名字写进新项目。
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
@@ -59,16 +89,27 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
         projects.find((project) => project.id === activeId)?.name ?? UNTITLED_PROJECT,
       )
   const query = search.trim().toLocaleLowerCase()
-  const recent = current
-    ? [current, ...catalog.filter((project) => project.id !== selectedId)]
-    : catalog
-  const matches = (query ? catalog : recent).filter((project) =>
-    projectEntryName(project).toLocaleLowerCase().includes(query),
-  )
   const currentExperience = current ? projectExperience(current) : 'chat'
   const groupOrder: ('chat' | 'canvas')[] =
     currentExperience === 'canvas' ? ['canvas', 'chat'] : ['chat', 'canvas']
-  const matchesByExperience = projectsByExperience(matches)
+  const matchesByExperience = useMemo(() => {
+    if (!open) return { chat: [], canvas: [] }
+    if (query) {
+      return projectsByExperience(
+        catalog.filter((project) => projectEntryName(project).toLocaleLowerCase().includes(query)),
+      )
+    }
+    const groups = projectsByExperience(catalog)
+    if (current) {
+      const items = groups[currentExperience]
+      const index = items.indexOf(current)
+      if (index > 0) {
+        items.splice(index, 1)
+        items.unshift(current)
+      }
+    }
+    return groups
+  }, [open, query, catalog, current, currentExperience])
   const groups = groupOrder.map((experience) => {
     const items = matchesByExperience[experience]
     return { experience, items, visible: items.slice(0, visibleCounts[experience]) }
@@ -114,7 +155,7 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
           if (value) {
             setSearch('')
             setVisibleCounts(INITIAL_VISIBLE)
-            void useCanvasProjectStore.getState().refreshCloud()
+            openedAt.current = performance.now()
           }
         }}
       >
@@ -310,7 +351,7 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
                   )}
                 </section>
               ))}
-            {!matches.length && (
+            {!matchesByExperience.chat.length && !matchesByExperience.canvas.length && (
               <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                 {t('canvas:grid.noMatch')}
               </p>
