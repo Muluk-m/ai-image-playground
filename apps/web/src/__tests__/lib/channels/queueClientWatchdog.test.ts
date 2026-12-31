@@ -274,6 +274,48 @@ describe('队列轮询与取图的超时、兜底', () => {
     expect(paths).toEqual(['direct'])
   })
 
+  it.each([28_000, 40_000])('元信息耗时 %i ms，直连过半也给代理保留一半剩余时间', async (delay) => {
+    const { callQueueChannelApi } = await load()
+    const proxy = vi.fn(imageResponse)
+    let metadataStarted = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'https://app.example.com')
+      if (url.pathname.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
+      if (url.pathname.endsWith('/status')) return json({ ...completed, result: undefined })
+      if (url.pathname.endsWith('/rid-1')) {
+        metadataStarted = performance.now()
+        await new Promise((resolve) => setTimeout(resolve, delay))
+        return json({
+          ...resultCompleted,
+          images: [{ ...directImage, direct: { url: directUrl, bytes: 100 } }],
+        })
+      }
+      if (url.pathname.endsWith('/image/0')) return proxy()
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(50))
+          const timer = setInterval(() => controller.enqueue(Uint8Array.of(1)), 2000)
+          init?.signal?.addEventListener('abort', () => {
+            clearInterval(timer)
+            controller.close()
+          })
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'image/png' } })
+    })
+    const done = callQueueChannelApi(opts(), profile, {
+      ...channel,
+      defaults: { ...channel.defaults, timeout: 60 },
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    const fallbackAt = metadataStarted + delay + (60_000 - delay) / 2
+    await vi.advanceTimersByTimeAsync(fallbackAt - performance.now() - 100)
+    expect(proxy).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(proxy).toHaveBeenCalledTimes(1)
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+  })
+
   it('完成任务首轮代理无响应时提前重试原件', async () => {
     const { callQueueChannelApi } = await load()
     const { counts } = routeFetch({
