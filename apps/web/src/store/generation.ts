@@ -74,7 +74,11 @@ import { storedImageDeliveryStatus } from '../lib/taskError'
 import { isVideoTask } from '../lib/taskVideo'
 import { createTransparentOutputMeta, type TransparentOutputMeta } from '../lib/transparentImage'
 import type { AppSettings, InputImage, TaskOrigin, TaskRecord } from '../types'
-import { clearGenerationPreview, retainGenerationPreview, startGenerationPreview } from './generationPreview'
+import {
+  clearGenerationPreview,
+  retainGenerationPreview,
+  startGenerationPreview,
+} from './generationPreview'
 import { clearPendingPersistedMaskDraft, getPendingPersistedMaskDraft } from './persistence'
 import { confirmDialogAsync, imageIdsInUse, updateTaskInStore, useStore } from './state'
 import {
@@ -951,7 +955,8 @@ export async function retryImageDelivery(task: TaskRecord): Promise<void> {
 
 function releaseGenerationTask(taskId: string): void {
   const task = useStore.getState().tasks.find((row) => row.id === taskId)
-  if (task?.status === 'error' && task.deliveryStatus === 'retryable') retainGenerationPreview(taskId)
+  if (task?.status === 'error' && task.deliveryStatus === 'retryable')
+    retainGenerationPreview(taskId)
   else clearGenerationPreview(taskId)
   activeGenerationTaskIds.delete(taskId)
   pendingCatalogResumeIds.delete(taskId)

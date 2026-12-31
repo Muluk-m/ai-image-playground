@@ -152,7 +152,33 @@ export function recordThumbnailReady(taskId: string, started: number, worker: bo
   }
 }
 
+/** 每批只采首个输出位置的传输分段，张数和字节数仍按整批计。 */
+export interface MediaFetchMetrics {
+  direct_count: number
+  fallback_count: number
   bypass_count?: number
+  output_bytes: number
+  direct_headers_ms?: number
+  direct_first_byte_ms?: number
+  direct_ms?: number
+  direct_failure?:
+    | 'invalid'
+    | 'http'
+    | 'mime'
+    | 'length'
+    | 'network'
+    | 'stall'
+    | 'deadline'
+    | 'cooldown'
+  direct_status?: number
+  proxy_headers_ms?: number
+  proxy_first_byte_ms?: number
+  proxy_ms?: number
+  proxy_attempts?: number
+  preview_source?: 'direct' | 'proxy' | 'failed'
+  preview_ms?: number
+}
+
 export function mediaFetchStarted(taskId: string) {
   const delivery = deliveries.get(taskId)
   if (!delivery?.intent.current()) return
@@ -162,17 +188,14 @@ export function mediaFetchStarted(taskId: string) {
   delivery.hiddenSince = undefined
   delivery.hiddenMs = undefined
   delivery.thumbnail = undefined
-  return (
-    count?: number,
-    metrics?: { direct_count: number; fallback_count: number; output_bytes: number },
-  ) => {
+  return (count?: number, metrics?: MediaFetchMetrics) => {
     if (!delivery.intent.current()) return
     const end = performance.now()
     const properties = { task_id: taskId, fetch_ms: Math.round(end - start) }
     if (count === undefined) {
       trackEvent({
         event: 'generation_delivery_failed',
-        properties: { ...properties, stage: 'fetch' },
+        properties: { ...properties, ...metrics, stage: 'fetch' },
       })
     } else {
       delivery.fetched = end

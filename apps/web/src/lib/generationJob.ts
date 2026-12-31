@@ -359,7 +359,9 @@ export function resumeGeneration<H>(
           // 续跑不重传输入图：它们本来就没随记录持久化。
           inputImageDataUrls: [],
           onQueueStatus: (phase) => report.progress(handle, phase),
-          onFirstImage: report.firstImage ? (image) => report.firstImage?.(handle, image) : undefined,
+          onFirstImage: report.firstImage
+            ? (image) => report.firstImage?.(handle, image)
+            : undefined,
         },
         requestId,
       ),
@@ -433,7 +435,9 @@ function runUnit<H>(
               acknowledge()
             },
             onQueueStatus: (phase) => report.progress(handle, phase),
-            onFirstImage: report.firstImage ? (image) => report.firstImage?.(handle, image) : undefined,
+            onFirstImage: report.firstImage
+              ? (image) => report.firstImage?.(handle, image)
+              : undefined,
           })
         } catch (error) {
           finish?.(undefined, uploadMetrics, error)
@@ -460,7 +464,11 @@ export function redeliverGeneration<H>(
   return superviseGeneration(
     handle,
     report,
-    () => reloadQueueImages(requestId, report.firstImage ? (image) => report.firstImage?.(handle, image) : undefined),
+    () =>
+      reloadQueueImages(
+        requestId,
+        report.firstImage ? (image) => report.firstImage?.(handle, image) : undefined,
+      ),
     () => requestId,
   )
 }

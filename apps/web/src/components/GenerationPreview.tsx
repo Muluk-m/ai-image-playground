@@ -23,11 +23,19 @@ export function GenerationPreview({
         src={url}
         alt=""
         draggable={false}
-        className={failed && surface === 'detail' ? 'pointer-events-none mx-auto mb-2 max-h-32 max-w-full object-contain' : `pointer-events-none size-full ${surface === 'detail' ? 'object-contain' : 'object-cover'}`}
+        className={
+          failed && surface === 'detail'
+            ? 'pointer-events-none mx-auto mb-2 max-h-32 max-w-full object-contain'
+            : `pointer-events-none size-full ${surface === 'detail' ? 'object-contain' : 'object-cover'}`
+        }
       />
       {!(failed && surface === 'detail') && (
         <span className="pointer-events-none absolute bottom-2 right-2 rounded-sm bg-black/55 p-1 text-white">
-          {failed ? <Icon name="error" size="xs" /> : <Icon name="loading" size="xs" className="animate-spin" />}
+          {failed ? (
+            <Icon name="error" size="xs" />
+          ) : (
+            <Icon name="loading" size="xs" className="animate-spin" />
+          )}
         </span>
       )}
     </>

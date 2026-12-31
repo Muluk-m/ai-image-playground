@@ -121,7 +121,10 @@ export const resultRoutes = new Elysia()
       const output = outputs.find((row) => row.position === index)
       if (!output?.previewKey || !output.previewBytes) return missingOutputImage()
       try {
-        const preview = await durableMediaStore().readUpTo(output.previewKey, output.previewBytes + 1)
+        const preview = await durableMediaStore().readUpTo(
+          output.previewKey,
+          output.previewBytes + 1,
+        )
         if (preview.length !== output.previewBytes) return missingOutputImage()
         return mediaResponse(preview, 'image/webp', 'private, no-store', null)
       } catch (error) {

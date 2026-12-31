@@ -140,14 +140,19 @@ describe('队列轮询与取图的超时、兜底', () => {
     return { paths, init: () => directInit }
   }
 
-  function previewRoutes(original: () => Promise<Response> | Response, small: () => Promise<Response> | Response, proxy = small) {
+  function previewRoutes(
+    original: () => Promise<Response> | Response,
+    small: () => Promise<Response> | Response,
+    proxy = small,
+  ) {
     const paths: string[] = []
     const signals: AbortSignal[] = []
     const preview = { url: 'https://storage.example/preview.webp', bytes: 2 }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = new URL(String(input), 'https://app.example.com')
       if (url.pathname.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
-      if (url.pathname.endsWith('/status')) return json({ ...completed, result: { images: [{ ...directImage, preview }] } })
+      if (url.pathname.endsWith('/status'))
+        return json({ ...completed, result: { images: [{ ...directImage, preview }] } })
       paths.push(url.pathname)
       if (init?.signal) signals.push(init.signal)
       if (url.pathname === '/preview.webp') return small()
@@ -157,7 +162,8 @@ describe('队列轮询与取图的超时、兜底', () => {
     })
     return { paths, signals }
   }
-  const smallImage = () => new Response(Uint8Array.of(8, 9), { headers: { 'content-type': 'image/webp' } })
+  const smallImage = () =>
+    new Response(Uint8Array.of(8, 9), { headers: { 'content-type': 'image/webp' } })
 
   it('原图快速完成时没有额外预览流量', async () => {
     const { callQueueChannelApi } = await load()
@@ -171,13 +177,20 @@ describe('队列轮询与取图的超时、兜底', () => {
   it.each(['direct', 'proxy', 'failed'])('慢原图期间预览 %s，最终只交付原字节', async (source) => {
     const { callQueueChannelApi } = await load()
     let release!: (response: Response) => void
-    const slow = new Promise<Response>((resolve) => { release = resolve })
-    const { paths } = previewRoutes(() => slow, source === 'direct' ? smallImage : hang, source === 'failed' ? imageResponse : smallImage)
+    const slow = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const { paths } = previewRoutes(
+      () => slow,
+      source === 'direct' ? smallImage : hang,
+      source === 'failed' ? imageResponse : smallImage,
+    )
     const onFirstImage = vi.fn()
     const done = callQueueChannelApi(opts({ onFirstImage }), profile, channel)
     await vi.advanceTimersByTimeAsync(3500)
     if (source === 'failed') expect(onFirstImage).not.toHaveBeenCalled()
-    else expect(onFirstImage).toHaveBeenCalledWith({ bytes: Uint8Array.of(8, 9), mime: 'image/webp' })
+    else
+      expect(onFirstImage).toHaveBeenCalledWith({ bytes: Uint8Array.of(8, 9), mime: 'image/webp' })
     expect(paths.includes('/v1/queue/requests/rid-1/preview/0')).toBe(source !== 'direct')
     release(imageResponse())
     await vi.runAllTimersAsync()
@@ -220,15 +233,22 @@ describe('队列轮询与取图的超时、兜底', () => {
 
   it('过半且持续进展的原图可以下载超过 12 秒而不重复取图', async () => {
     const { callQueueChannelApi } = await load()
-    const { paths } = directRoutes(() => new Response(new ReadableStream({
-      async start(controller) {
-        for (let i = 0; i < 7; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 2000))
-          controller.enqueue(Uint8Array.of(i))
-        }
-        controller.close()
-      },
-    }), { headers: { 'content-type': 'image/png' } }), [{ ...directImage, direct: { url: directUrl, bytes: 7 } }])
+    const { paths } = directRoutes(
+      () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              for (let i = 0; i < 7; i++) {
+                await new Promise((resolve) => setTimeout(resolve, 2000))
+                controller.enqueue(Uint8Array.of(i))
+              }
+              controller.close()
+            },
+          }),
+          { headers: { 'content-type': 'image/png' } },
+        ),
+      [{ ...directImage, direct: { url: directUrl, bytes: 7 } }],
+    )
     const done = callQueueChannelApi(opts(), profile, channel)
     await vi.runAllTimersAsync()
     expect((await done).images).toEqual(['data:image/png;base64,AAECAwQFBg=='])
@@ -237,7 +257,10 @@ describe('队列轮询与取图的超时、兜底', () => {
 
   it('完成任务首轮代理无响应时提前重试原件', async () => {
     const { callQueueChannelApi } = await load()
-    const { counts } = routeFetch({ status: () => json(completed), image: (n) => n === 1 ? hang() : imageResponse() })
+    const { counts } = routeFetch({
+      status: () => json(completed),
+      image: (n) => (n === 1 ? hang() : imageResponse()),
+    })
     const done = callQueueChannelApi(opts(), profile, channel)
     await vi.advanceTimersByTimeAsync(15_000)
     expect(counts.image).toBe(2)

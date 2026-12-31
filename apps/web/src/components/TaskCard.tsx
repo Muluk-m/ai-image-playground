@@ -381,17 +381,17 @@ export default function TaskCard({
             )}
             {terminal && (
               <GenerationPreview task={task} surface="history">
-              <GenerationTerminalFace
-                layout="card"
-                phase={terminal}
-                label={
-                  {
-                    cancelled: t('common:state.cancelled'),
-                    failed: t('common:state.failed'),
-                    stale: t('common:state.stale'),
-                  }[terminal]
-                }
-              />
+                <GenerationTerminalFace
+                  layout="card"
+                  phase={terminal}
+                  label={
+                    {
+                      cancelled: t('common:state.cancelled'),
+                      failed: t('common:state.failed'),
+                      stale: t('common:state.stale'),
+                    }[terminal]
+                  }
+                />
               </GenerationPreview>
             )}
             {task.status === 'done' && videoTask && videoUrl && (
