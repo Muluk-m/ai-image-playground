@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { resolve } from 'node:path'
 import { insertTestTasks, resetTestDatabase, selectTestTasks } from '@image-playground/db/testing'
+import { MASK_ERASE_INSTRUCTION } from '@image-playground/shared'
 import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import {
@@ -102,6 +103,52 @@ async function task(id: string) {
   return (await selectTestTasks(db).where(eq(schema.tasks.id, id)))[0]!
 }
 
+it('uses the pre-rewrite erase intent through the registered worker when delivering a tinted fill', async () => {
+  const encode = (raw: Buffer) =>
+    sharp(raw, { raw: { width: 256, height: 256, channels: 4 } })
+      .png()
+      .toBuffer()
+  const background = Buffer.alloc(256 * 256 * 4, Buffer.from([35, 83, 106, 255]))
+  const raw = Buffer.from(background)
+  const selection = Buffer.alloc(raw.length, 255)
+  for (let y = 64; y < 192; y++) {
+    for (let x = 64; x < 192; x++) {
+      const offset = (256 * y + x) * 4
+      selection[offset + 3] = 0
+      if (x > 100 && x < 150 && y > 100 && y < 150) raw.set([245, 125, 20], offset)
+    }
+  }
+  const id = 'erase-tint'
+  const archived = await archiveInputImages(id, {
+    prompt: 'rewritten prompt',
+    input_images: [url(await encode(raw))],
+    mask: url(await encode(selection)),
+  })
+  await insertTestTasks(db, {
+    id,
+    provider: 'openai-compat',
+    model: 'test-model',
+    status: 'queued',
+    submitted_at: 1,
+    request_payload: {
+      ...archived,
+      preserve_outside_mask: true,
+      prompt_shaping: {
+        original_prompt: MASK_ERASE_INSTRUCTION,
+        provider: 'openai-compat',
+        model: 'test-model',
+      },
+    },
+  })
+  const tinted = await encode(Buffer.alloc(raw.length, Buffer.from([29, 76, 101, 255])))
+  setUpstreamFetchForTesting(upstreamReturning({ data: [{ b64_json: tinted.toString('base64') }] }))
+  await runTask(id)
+  const output = await sharp(await store.read(id + '/out/0'))
+    .ensureAlpha()
+    .raw()
+    .toBuffer()
+  expect(output.equals(background)).toBe(true)
+})
 it('archives the untouched candidate but delivers only the protected result', async () => {
   const candidate = await png([0, 0, 255, 255, 0, 0, 255, 255])
   setUpstreamFetchForTesting(

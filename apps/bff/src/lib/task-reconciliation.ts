@@ -253,6 +253,14 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
       }
     } else {
       let transform: Awaited<ReturnType<typeof protectMaskedOutput>> | undefined
+      const recoverMask = async () => {
+        const hydrated = await hydrateInputImages(task.request_payload)
+        return protectMaskedOutput(
+          hydrated.input_images?.[0] ?? '',
+          hydrated.mask ?? '',
+          task.request_payload,
+        )
+      }
       let checkpoint = command.action === 'lookup' && task.archive_payload
       if (checkpoint && taskIds.length && task.user_id && isCapabilityEnabled('accounts:sync')) {
         try {
@@ -260,13 +268,7 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
           let missing = await missingGenerationOutputs(taskId, task.provider, checkpoint)
           if (missing.size && task.request_payload.preserve_outside_mask) {
             try {
-              const hydrated = await hydrateInputImages(task.request_payload)
-              transform = await protectMaskedOutput(
-                hydrated.input_images?.[0] ?? '',
-                hydrated.mask ?? '',
-                task.request_payload.masked_original_size,
-                task.request_payload.masked_crop,
-              )
+              transform = await recoverMask()
               checkpoint = await spoolGenerationOutputs(
                 taskId,
                 task.provider,
@@ -321,13 +323,7 @@ export async function reconcileTask(taskId: string, command: ReconciliationComma
         else {
           try {
             if (!transform && task.request_payload.preserve_outside_mask) {
-              const hydrated = await hydrateInputImages(task.request_payload)
-              transform = await protectMaskedOutput(
-                hydrated.input_images?.[0] ?? '',
-                hydrated.mask ?? '',
-                task.request_payload.masked_original_size,
-                task.request_payload.masked_crop,
-              )
+              transform = await recoverMask()
             }
             const cloud = Boolean(task.user_id && isCapabilityEnabled('accounts:sync'))
             const outputMaxBytes = task.request_payload.video

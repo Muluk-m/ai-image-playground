@@ -1,4 +1,4 @@
-import { MASK_ERASE_INSTRUCTION } from '@image-playground/shared'
+import { MASK_ERASE_INSTRUCTION, type PersistedSubmitRequest } from '@image-playground/shared'
 import sharp from 'sharp'
 import { MaskedOutputError, selectionSettings } from '../../contracts'
 import { labelComponents } from './mask-regions'
@@ -208,11 +208,12 @@ export function placeCrop(source: Pixels, generated: Pixels, crop: MaskedCrop): 
 export async function protectMaskedOutput(
   sourceDataUrl: string,
   maskDataUrl: string,
-  originalSize?: { width: number; height: number },
-  crop?: MaskedCrop,
-  originalPrompt?: string,
+  request: PersistedSubmitRequest,
 ) {
-  const erase = originalPrompt === MASK_ERASE_INSTRUCTION
+  // 执行和核查恢复共用持久化请求。上游提示词还可能包含改写或坐标说明。
+  const { masked_original_size: originalSize, masked_crop: crop } = request
+  const erase =
+    (request.prompt_shaping?.original_prompt ?? request.prompt) === MASK_ERASE_INSTRUCTION
   const decode = (value: string) => Buffer.from(value.slice(value.indexOf(',') + 1), 'base64')
   const source = await pixels(decode(sourceDataUrl))
   const maskBytes = decode(maskDataUrl)
