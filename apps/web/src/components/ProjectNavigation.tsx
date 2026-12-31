@@ -59,7 +59,10 @@ export default function ProjectNavigation({ leading }: { leading?: ReactNode }) 
         if (visible && !document.hidden) {
           trackEvent({
             event: 'canvas_interaction',
-            properties: { action: 'project_menu', duration_ms: Math.round(performance.now() - start) },
+            properties: {
+              action: 'project_menu',
+              duration_ms: Math.round(performance.now() - start),
+            },
           })
         }
         void useCanvasProjectStore.getState().refreshCloud()

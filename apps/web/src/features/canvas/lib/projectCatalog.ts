@@ -2,14 +2,19 @@ import type { CloudProjectSummary, ProjectTotals } from '@image-playground/share
 import { type CanvasProject, projectExperience } from './projectRepository'
 
 function legacyConversation(project: CanvasProject) {
-  return project.id.startsWith('legacy:') && project.conversationId && projectExperience(project) === 'chat'
+  return project.id.startsWith('legacy:') &&
+    project.conversationId &&
+    projectExperience(project) === 'chat'
     ? project.conversationId
     : null
 }
 
 function cloudConversation(project: CanvasProject) {
-  return !project.id.startsWith('legacy:') && project.cloud && !project.cloud.deleted &&
-    project.conversationId && projectExperience(project) === 'chat'
+  return !project.id.startsWith('legacy:') &&
+    project.cloud &&
+    !project.cloud.deleted &&
+    project.conversationId &&
+    projectExperience(project) === 'chat'
     ? project.conversationId
     : null
 }
@@ -22,7 +27,9 @@ export function catalogProjectId(
   if (!project) return
   const conversation = legacyConversation(project)
   if (!conversation) return project.id
-  return projects.find((candidate) => cloudConversation(candidate) === conversation)?.id ?? project.id
+  return (
+    projects.find((candidate) => cloudConversation(candidate) === conversation)?.id ?? project.id
+  )
 }
 
 /** 云端目录负责显示新名称，本机未同步的改名优先。列表与快捷切换用同一份视图。 */

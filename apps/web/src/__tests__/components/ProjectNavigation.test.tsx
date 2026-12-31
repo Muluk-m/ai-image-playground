@@ -30,11 +30,25 @@ it('shows cached rows before refreshing and cancels a pending refresh on close',
     for (const callback of callbacks) callback(performance.now())
   }
   useCanvasProjectStore.setState({
-    projects: [{ id: 'p', name: 'Cached', customName: true, conversationId: null, sceneKey: 's', createdAt: 1, updatedAt: 1, kind: 'image', hasContent: true }],
+    projects: [
+      {
+        id: 'p',
+        name: 'Cached',
+        customName: true,
+        conversationId: null,
+        sceneKey: 's',
+        createdAt: 1,
+        updatedAt: 1,
+        kind: 'image',
+        hasContent: true,
+      },
+    ],
     activeId: 'p',
     cloudCatalog: {},
   })
-  const refresh = vi.spyOn(useCanvasProjectStore.getState(), 'refreshCloud').mockResolvedValue(undefined)
+  const refresh = vi
+    .spyOn(useCanvasProjectStore.getState(), 'refreshCloud')
+    .mockResolvedValue(undefined)
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)

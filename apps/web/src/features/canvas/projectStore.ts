@@ -155,7 +155,10 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
           const current = position === undefined ? undefined : projects[position]
           if (current !== before.get(project.id)) continue
           if (position === undefined) projects.push(project)
-          else projects[position] = current?.quotaRejected ? { ...project, quotaRejected: true } : project
+          else
+            projects[position] = current?.quotaRejected
+              ? { ...project, quotaRejected: true }
+              : project
           cloudCatalog[project.id] = {
             ...page.projects[index]!,
             name: project.name,
@@ -327,14 +330,13 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
   },
   updateListed(project) {
     set((state) => ({
-      cloudTotals:
-        state.cloudTotals
-          ? adjustProjectTotals(
-              state.cloudTotals,
-              state.projects.find((one) => one.id === project.id),
-              project,
-            )
-          : state.cloudTotals,
+      cloudTotals: state.cloudTotals
+        ? adjustProjectTotals(
+            state.cloudTotals,
+            state.projects.find((one) => one.id === project.id),
+            project,
+          )
+        : state.cloudTotals,
       projects: state.projects.some((one) => one.id === project.id)
         ? state.projects.map((one) =>
             // 被上限拒掉的那个只有 readmitRejected 能放回目录，别的回写不清这个标记。

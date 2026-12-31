@@ -106,7 +106,10 @@ it('导入同页其他项目期间的本地改名不会被旧摘要覆盖', asyn
   })
   try {
     await useCanvasProjectStore.getState().refreshCloud()
-    expect(useCanvasProjectStore.getState().projects.map((item) => item.name)).toEqual(['本地新名称', 'p2'])
+    expect(useCanvasProjectStore.getState().projects.map((item) => item.name)).toEqual([
+      '本地新名称',
+      'p2',
+    ])
   } finally {
     spy.mockRestore()
   }
