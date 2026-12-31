@@ -5,6 +5,7 @@ import {
   type TaskErrorType,
 } from '@image-playground/shared'
 import { Elysia, t } from 'elysia'
+import { attachDirectGenerationOutputs } from '../lib/directGenerationOutputs'
 import { durableMediaStore } from '../lib/durableMediaStore'
 import { extractMeta, resolveImageBytesRef } from '../lib/extractImages'
 import {
@@ -38,24 +39,28 @@ export const resultRoutes = new Elysia()
   // 1) 元信息端点：返回图片列表 + actual_params + raw_image_urls；不含像素字节
   .get(
     '/v1/queue/requests/:id',
-    async ({ params, status, request, authUser, serviceIdentity }) => {
+    async ({ params, status, request, authUser, serviceIdentity, query }) => {
       const task = await findAccessibleTaskResult(params.id, authUser?.id ?? null, serviceIdentity)
+      const completed = async (body: ResultResponse) => {
+        if (authUser && query.direct === '1' && body.images) {
+          await attachDirectGenerationOutputs(params.id, authUser.id, body.images)
+          return jsonResponse(body, request, { headers: { 'cache-control': 'private, no-store' } })
+        }
+        return jsonResponse(body, request)
+      }
 
       if (!task) {
         const generation = authUser && (await readGeneration(authUser.id, params.id))
         if (generation?.status === 'completed' && generation.outputs.length)
-          return jsonResponse(
-            {
-              request_id: generation.id,
-              status: 'completed',
-              actual_params: generation.actualParameters,
-              images: generation.outputs.map((image) => ({
-                index: image.index,
-                mime: image.contentType,
-              })),
-            },
-            request,
-          )
+          return completed({
+            request_id: generation.id,
+            status: 'completed',
+            actual_params: generation.actualParameters,
+            images: generation.outputs.map((image) => ({
+              index: image.index,
+              mime: image.contentType,
+            })),
+          })
         return status(404, { error: 'task_not_found' })
       }
 
@@ -76,7 +81,7 @@ export const resultRoutes = new Elysia()
           ...partialFailureField(task.result_payload),
           ...(degradeNotice ? { degrade_notice: degradeNotice } : {}),
         }
-        return jsonResponse(body, request)
+        return completed(body)
       }
       if (task.status === 'failed') {
         const body: ResultResponse = {
