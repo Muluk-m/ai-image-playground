@@ -487,8 +487,9 @@ describe('callImageApi', () => {
     const urls: string[] = fetchMock.mock.calls.map(([u]: [unknown, unknown]) => String(u))
     expect(urls.some((u: string) => u.endsWith('/submit'))).toBe(false)
     expect(urls.some((u: string) => u.includes('persisted-request-id-42/status'))).toBe(true)
-    expect(urls.some((u: string) => u.endsWith('/v1/queue/requests/persisted-request-id-42'))).toBe(
-      true,
-    )
+    const result = urls
+      .map((url) => new URL(url, 'https://app.example.com'))
+      .find((url) => url.pathname === '/v1/queue/requests/persisted-request-id-42')
+    expect(result?.searchParams.get('direct')).toBe('1')
   })
 })
