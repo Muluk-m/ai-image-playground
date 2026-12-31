@@ -1,3 +1,4 @@
+import { MASK_ERASE_INSTRUCTION } from '@image-playground/shared'
 import { describeError, i18next } from '../../../i18n'
 import { getActiveApiProfile } from '../../../lib/apiProfiles'
 import { modelSupportsNativeMask } from '../../../lib/channels/profileSelectors'
@@ -35,14 +36,6 @@ export function inpaintRefusal(
   const working = calculateMaskWorkingSize(dimensions.width, dimensions.height)
   return maskedEditSizeRefusal(working.width, working.height)
 }
-
-/**
- * 擦除发给模型的指令。**这段中文是数据不是文案**，不进语料、不随界面语言变（见 apps/web/CLAUDE.md）。
- * 擦除在协议上就是一次遮罩重绘，只是「改成什么」由我们替用户写死：把圈住的东西抹掉。
- */
-const ERASE_INSTRUCTION =
-  '移除选中区域内的全部内容，用与四周完全连续的背景自然填补，' +
-  '不要留下任何残影、轮廓、阴影或模糊痕迹；未选中的区域保持原样。'
 
 export interface InpaintSubmission {
   readonly imageId: string
@@ -84,7 +77,7 @@ export async function submitCanvasInpaint(
     // 占位框就盖在源图上：结果是就地替换这一张，旁边再开一个框只会出现两个「生成中」。
     const target = { x: element.x, y: element.y, w: element.width, h: element.height }
     const started = launchCanvasTask(editor, {
-      prompt: input.kind === 'erase' ? ERASE_INSTRUCTION : input.prompt.trim(),
+      prompt: input.kind === 'erase' ? MASK_ERASE_INSTRUCTION : input.prompt.trim(),
       annotated: false,
       inputImageDataUrls: [
         prepared.dataUrl,

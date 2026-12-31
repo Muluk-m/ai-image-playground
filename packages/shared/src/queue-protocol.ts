@@ -14,6 +14,11 @@ export type QueueProvider = 'openai-compat' | 'gemini'
 /** 普通生图与 Agent 共用的默认审核强度；上游仍会执行自身的内容安全策略。 */
 export const DEFAULT_IMAGE_MODERATION = 'low' as const
 
+/** 画布擦除和工作台移除快捷操作的固定生成指令。用户改写后按普通重绘处理。 */
+export const MASK_ERASE_INSTRUCTION =
+  '移除选中区域内的全部内容，用与四周完全连续的背景自然填补，' +
+  '不要留下任何残影、轮廓、阴影或模糊痕迹；未选中的区域保持原样。'
+
 export const TASK_STATUSES = [
   'queued',
   'in_progress',

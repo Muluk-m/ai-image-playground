@@ -214,8 +214,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       ? await maskedHooks!.protectMaskedOutput(
           hydratedRequest.input_images?.[0] ?? '',
           hydratedRequest.mask ?? '',
-          request.masked_original_size,
-          request.masked_crop,
+          request,
         )
       : undefined
     protectOutput = masked

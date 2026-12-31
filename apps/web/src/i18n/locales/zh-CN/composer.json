@@ -130,6 +130,7 @@
     "hintEraser": "擦除不需要修改的选区",
     "hintSelectionColor": "移除物体时，用蓝色盖住整个物体",
     "expand": "扩选 {{pixels}} px",
+    "eraseSelection": "移除选中内容",
     "remove": "移除遮罩",
     "saving": "保存中…",
     "loading": "正在载入图片…",

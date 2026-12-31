@@ -1,3 +1,4 @@
+import { MASK_ERASE_INSTRUCTION, type PersistedSubmitRequest } from '@image-playground/shared'
 import sharp from 'sharp'
 import { MaskedOutputError, selectionSettings } from '../../contracts'
 import { labelComponents } from './mask-regions'
@@ -207,9 +208,12 @@ export function placeCrop(source: Pixels, generated: Pixels, crop: MaskedCrop): 
 export async function protectMaskedOutput(
   sourceDataUrl: string,
   maskDataUrl: string,
-  originalSize?: { width: number; height: number },
-  crop?: MaskedCrop,
+  request: PersistedSubmitRequest,
 ) {
+  // 执行和核查恢复共用持久化请求。上游提示词还可能包含改写或坐标说明。
+  const { masked_original_size: originalSize, masked_crop: crop } = request
+  const erase =
+    (request.prompt_shaping?.original_prompt ?? request.prompt) === MASK_ERASE_INSTRUCTION
   const decode = (value: string) => Buffer.from(value.slice(value.indexOf(',') + 1), 'base64')
   const source = await pixels(decode(sourceDataUrl))
   const maskBytes = decode(maskDataUrl)
@@ -342,7 +346,7 @@ export async function protectMaskedOutput(
       const fitted = await fitCandidate(candidate)
       const { generated, alignment, translation, fit, candidateWidth, candidateHeight } = fitted
       let restoredFlatRegions = 0
-      if (boundary) {
+      if (erase && boundary) {
         for (const region of regions)
           if (restoreFlatFill(region, source, generated, boundary)) restoredFlatRegions++
       }
@@ -439,6 +443,6 @@ export async function protectMaskedOutput(
   const box = `(${minX - left},${minY - top}) 到 (${maxX - left},${maxY - top})`
   const selectionNote =
     `对第 1 张输入图做局部重绘。以该图左上角为像素原点，以下坐标无需换算。蒙版透明区位于 ${box}，仅以透明区为可编辑范围。` +
-    '保持构图、比例和位置，只改指定内容。移除物体时延续周围背景的颜色、光照和纹理，保持边缘连贯，避免白块、贴片和遮挡。'
+    '保持构图、比例和位置，只改指定内容。移除物体时，除非用户另有要求，延续周围背景的颜色、光照和纹理，保持边缘连贯，避免白块、贴片和遮挡。'
   return Object.assign(transform, { selectionNote })
 }

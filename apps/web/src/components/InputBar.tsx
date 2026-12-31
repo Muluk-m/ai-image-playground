@@ -3,6 +3,7 @@ import {
   gifSpriteExceedsLimit,
   isBlankPrompt,
   isGptImage26Model,
+  MASK_ERASE_INSTRUCTION,
   parseImageSize,
   SYNC_PROMPT_MAX_LENGTH,
   videoPromptRejection,
@@ -1933,6 +1934,16 @@ export default function InputBar({ inline = false }: { inline?: boolean } = {}) 
                 </span>
               ) : (
                 <>
+                  {maskDraft && promptBlank && !activeLook && !toCanvas && !isVideoMode && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => setPrompt(MASK_ERASE_INSTRUCTION)}
+                    >
+                      {t('mask.eraseSelection')}
+                    </Button>
+                  )}
                   {showPromptCount && (
                     <span
                       className={cn(

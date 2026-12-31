@@ -335,7 +335,7 @@ describe('BFF queue routes', () => {
       expect(prompt.indexOf('蒙版透明区位于')).toBeGreaterThan(prompt.indexOf('像素坐标减去'))
     } else expect(crop).toBeUndefined()
     expect(prompt).toContain(`(${x - (crop?.left ?? 0)},${y - (crop?.top ?? 0)})`)
-    expect(form.get('prompt')).toContain('延续周围背景')
+    expect(form.get('prompt')).toContain('除非用户另有要求，延续周围背景')
     const [executed] = await selectTestTasks(db).where(eq(schema.tasks.id, id))
     expect(executed?.request_payload.prompt).toBe('mask edit')
   })

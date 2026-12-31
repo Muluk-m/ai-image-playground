@@ -1,3 +1,5 @@
+import type { PersistedSubmitRequest } from '@image-playground/shared'
+
 export type TaskExecutionHookId = 'masked-edit' | 'agent-batch'
 
 export class MissingTaskExecutionHookError extends Error {
@@ -26,8 +28,7 @@ export interface MaskedEditExecutionHook {
   protectMaskedOutput(
     sourceDataUrl: string,
     maskDataUrl: string,
-    originalSize?: { readonly width: number; readonly height: number },
-    crop?: MaskedCropRegion,
+    request: PersistedSubmitRequest,
   ): Promise<MaskedOutputTransform & { readonly selectionNote: string }>
   cropMaskedUpstream(
     request: {

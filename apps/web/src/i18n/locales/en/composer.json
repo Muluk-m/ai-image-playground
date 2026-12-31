@@ -139,6 +139,7 @@
     "hintEraser": "Erase the parts of the selection you do not want changed",
     "hintSelectionColor": "Cover the whole object in blue to remove it",
     "expand": "Expand {{pixels}} px",
+    "eraseSelection": "Remove selected content",
     "remove": "Remove mask",
     "saving": "Saving...",
     "loading": "Loading the image...",
