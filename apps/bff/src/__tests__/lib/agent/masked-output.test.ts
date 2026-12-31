@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { MASK_ERASE_INSTRUCTION } from '@image-playground/shared'
 import sharp from 'sharp'
 import {
   inspectMaskedAlignment,
@@ -41,7 +42,9 @@ it('accepts fine texture changes on a flat background and only flags a different
     sharp(data, { raw: { width, height, channels: 4 } })
       .png()
       .toBuffer()
-  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)))
+  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)), {
+    prompt: 'edit',
+  })
   const result = await protect(await encode(candidate))
   expect(result.inspection.texturedRegions).toBe(0)
   const output = await sharp(result.bytes).raw().toBuffer()
@@ -84,7 +87,9 @@ it('accepts a product edit with regenerated fine texture and flags shifted prote
       .toBuffer()
   // 原逐像素相关性会被反相的细纹理击穿，即使商品轮廓仍在原位。
   expect(inspectMaskedAlignment(source, candidate, mask, width, height).accepted).toBe(true)
-  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)))
+  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)), {
+    prompt: 'edit',
+  })
   const result = await protect(
     await sharp(await encode(candidate))
       .jpeg({ quality: 85 })
@@ -104,7 +109,7 @@ it('accepts a product edit with regenerated fine texture and flags shifted prote
 })
 
 it('restores protected pixels exactly and confines feathering to the approved selection', async () => {
-  const protect = await protectMaskedOutput(url(source), url(mask))
+  const protect = await protectMaskedOutput(url(source), url(mask), { prompt: 'edit' })
   const result = await protect(await png([0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255]))
   const output = (await sharp(result.bytes).raw().toBuffer()).subarray(0, 12)
   expect([...output]).toEqual([0, 0, 255, 255, 0, 255, 0, 255, 128, 0, 127, 255])
@@ -113,7 +118,7 @@ it('restores protected pixels exactly and confines feathering to the approved se
 })
 
 it('resizes a candidate of any other size instead of refusing it', async () => {
-  const protect = await protectMaskedOutput(url(source), url(mask))
+  const protect = await protectMaskedOutput(url(source), url(mask), { prompt: 'edit' })
   const result = await protect(
     await sharp({ create: { width: 1, height: 1, channels: 4, background: 'blue' } })
       .png()
@@ -127,7 +132,7 @@ it('resizes a candidate of any other size instead of refusing it', async () => {
 })
 
 it('flags same-size candidates whose protected landmarks have shifted, still delivering them', async () => {
-  const protect = await protectMaskedOutput(url(source), url(mask))
+  const protect = await protectMaskedOutput(url(source), url(mask), { prompt: 'edit' })
   const shifted = await sharp(source)
     .extract({ left: 8, top: 0, width: 88, height: 96 })
     .extend({ left: 0, right: 8, top: 0, bottom: 0, background: '#fff' })
@@ -142,7 +147,7 @@ it('flags same-size candidates whose protected landmarks have shifted, still del
 it('preserves source alpha outside the selection and treats candidate alpha as opaque colour', async () => {
   const transparent = await png([80, 40, 20, 128, 0, 255, 0, 255])
   const selection = await png([0, 0, 0, 255, 0, 0, 0, 128], true)
-  const protect = await protectMaskedOutput(url(transparent), url(selection))
+  const protect = await protectMaskedOutput(url(transparent), url(selection), { prompt: 'edit' })
   // 上游回的透明度不进结果：选区里只取它的颜色，结果不会因此变成半透明。
   const result = await protect(await png([255, 255, 255, 255, 255, 0, 0, 0]))
   expect([...(await sharp(result.bytes).raw().toBuffer()).subarray(0, 8)]).toEqual([
@@ -176,7 +181,7 @@ it('corrects a small uniform scale and flags a candidate whose texture moved', a
   const m = await sharp(selection, { raw: { width, height, channels: 4 } })
     .png()
     .toBuffer()
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   const result = await protect(await sharp(original).resize(248, 248).png().toBuffer())
   expect(result.inspection.rescaled).toBe(1)
   expect(result.inspection.matchedQuadrants).toBe(4)
@@ -197,7 +202,7 @@ it('rescales over an untextured background too, protected pixels staying the ori
   const blank = await sharp({ create: { width: 96, height: 96, channels: 4, background: '#fff' } })
     .png()
     .toBuffer()
-  const protect = await protectMaskedOutput(url(blank), url(mask))
+  const protect = await protectMaskedOutput(url(blank), url(mask), { prompt: 'edit' })
   const result = await protect(await sharp(blank).resize(95, 95).png().toBuffer())
   expect(result.inspection).toMatchObject({
     rescaled: 1,
@@ -224,7 +229,9 @@ it('smooths only inward while retaining full edits in the interior and original 
     sharp(data, { raw: { width, height, channels: 4 } })
       .png()
       .toBuffer()
-  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)))
+  const protect = await protectMaskedOutput(url(await encode(source)), url(await encode(mask)), {
+    prompt: 'edit',
+  })
   const result = await protect(await encode(candidate))
   const output = await sharp(result.bytes).raw().toBuffer()
   const pixel = (x: number, y: number) => [
@@ -233,6 +240,71 @@ it('smooths only inward while retaining full edits in the interior and original 
   expect(pixel(49, 100)).toEqual([255, 0, 0, 255])
   expect(pixel(50, 100)).toEqual([191, 0, 64, 255])
   expect(pixel(100, 100)).toEqual([0, 0, 255, 255])
+})
+
+it('removes a tint left by erasing an object on a solid background, preserving new detail', async () => {
+  const width = 256
+  const encode = (data: Buffer) =>
+    sharp(data, { raw: { width, height: width, channels: 4 } })
+      .png()
+      .toBuffer()
+  const background = Buffer.alloc(width * width * 4, Buffer.from([35, 83, 106, 255]))
+  const raw = Buffer.from(background)
+  const selection = Buffer.alloc(raw.length, 255)
+  const fill = Buffer.alloc(raw.length, Buffer.from([29, 76, 101, 255]))
+  for (let y = 80; y < 220; y++) {
+    for (let x = 80; x < 220; x++) {
+      const i = (y * width + x) * 4
+      selection[i + 3] = 0
+      if (x > 120 && x < 180 && y > 120 && y < 180) raw.set([240, 130, 25], i)
+    }
+  }
+  const maskUrl = url(await encode(selection))
+  const original = url(await encode(raw))
+  const protect = await protectMaskedOutput(original, maskUrl, { prompt: MASK_ERASE_INSTRUCTION })
+  const render = async (candidate: Buffer) =>
+    sharp((await protect(await encode(candidate))).bytes)
+      .raw()
+      .toBuffer()
+  expect((await render(fill)).equals(background)).toBe(true)
+  const center = (150 * width + 150) * 4
+  for (const prompt of ['移除物体并调暗背景', MASK_ERASE_INSTRUCTION + '再调暗背景']) {
+    const edit = await protectMaskedOutput(original, maskUrl, { prompt })
+    const output = await sharp((await edit(await encode(fill))).bytes)
+      .raw()
+      .toBuffer()
+    expect([...output.subarray(center, center + 3)]).toEqual([29, 76, 101])
+  }
+  fill.set([35, 83, 118], center)
+  expect((await render(fill))[center + 2]).toBe(118)
+  const recolor = Buffer.from(background)
+  for (let i = 0; i < recolor.length; i += 4) if (!selection[i + 3]) recolor[i + 1] = 75
+  expect((await render(recolor))[center + 1]).toBe(75)
+  for (let i = 0; i < recolor.length; i += 4) if (!selection[i + 3]) recolor[i + 1] = 79
+  recolor[center + 1] = 75
+  const subtle = await render(recolor)
+  expect(subtle[center + 1]).toBe(75)
+  expect(subtle[center + 5]).toBe(79)
+  fill.set([29, 72, 101], center)
+  expect((await render(fill))[center + 1]).toBe(79)
+  fill.set([32, 79, 104], center)
+  const detail = await render(fill)
+  expect([...detail.subarray(center, center + 3)]).toEqual([38, 86, 109])
+  expect([...detail.subarray(center + 4, center + 7)]).toEqual([35, 83, 106])
+  fill.set([29, 76, 101], center)
+  const noisy = Buffer.alloc(raw.length, Buffer.from([29, 81, 105, 255]))
+  noisy.set([28, 79, 103], center)
+  noisy.set([32, 83, 107], center + 4)
+  noisy.set([33, 82, 107], center + 8)
+  const restored = await render(noisy)
+  expect([...restored.subarray(center, center + 12)]).toEqual([
+    34, 81, 104, 255, 38, 85, 108, 255, 39, 84, 108, 255,
+  ])
+  const noObject = await protectMaskedOutput(url(await encode(background)), maskUrl, {
+    prompt: MASK_ERASE_INSTRUCTION,
+  })
+  const tinted = await noObject(await encode(fill))
+  expect((await sharp(tinted.bytes).raw().toBuffer())[center]).toBe(29)
 })
 
 /** 256² 带纹理的原图，选区是两个 40×40 的方块（A 在左上、B 在右下）。 */
@@ -277,7 +349,9 @@ async function twoRegionFixture() {
 
 it('accepts a candidate whose every pixel is translucent and composites it opaque', async () => {
   const { raw, selection, inA, inB, encode, paint, width } = await twoRegionFixture()
-  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)))
+  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)), {
+    prompt: 'edit',
+  })
   const result = await protect(await paint([inA, inB], 200))
   expect(result.inspection.translucentPixels).toBe(width * width)
   const delivered = await sharp(result.bytes).raw().toBuffer()
@@ -290,7 +364,9 @@ it('accepts a candidate whose every pixel is translucent and composites it opaqu
 
 it('counts a subtle edit (a slight warm tint) as changed, measured against the redraw noise', async () => {
   const { width, raw, selection, inA, inB, encode } = await twoRegionFixture()
-  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)))
+  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)), {
+    prompt: 'edit',
+  })
   const copy = Buffer.from(raw)
   for (let y = 0; y < width; y++)
     for (let x = 0; x < width; x++) {
@@ -305,7 +381,9 @@ it('counts a subtle edit (a slight warm tint) as changed, measured against the r
 
 it('only reports unchanged regions: no second request to the upstream', async () => {
   const { raw, selection, inA, encode, paint } = await twoRegionFixture()
-  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)))
+  const protect = await protectMaskedOutput(url(await encode(raw)), url(await encode(selection)), {
+    prompt: 'edit',
+  })
   const result = await protect(await paint([inA]))
   expect(result.inspection).toMatchObject({ regions: 2, regionsUnchanged: 1 })
   expect(result.inspection).not.toHaveProperty('regionRetries')
@@ -350,7 +428,7 @@ function expectProtectedUnchanged(raw: Buffer, selection: Buffer, delivered: Buf
 it('accepts an upstream output at its own pixel tier when the aspect ratio matches (912→1254)', async () => {
   // 上游不按请求尺寸出图：方图一律回 1254×1254。缩回原尺寸后照常核对，蒙版外一个像素不变。
   const { raw, selection, original, mask: m } = await texturedCase(304, 304)
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   const result = await protect(await sharp(original).resize(418, 418).png().toBuffer())
   expect(result.inspection.rescaled).toBe(1)
   expect(result.inspection).toMatchObject({ width: 304, height: 304 })
@@ -359,7 +437,7 @@ it('accepts an upstream output at its own pixel tier when the aspect ratio match
 
 it('upscales an output 2× smaller than the original (a large upload) instead of refusing it', async () => {
   const { raw, selection, original, mask: m } = await texturedCase(480, 320)
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   const result = await protect(await sharp(original).resize(240, 160).png().toBuffer())
   expect(result.inspection).toMatchObject({ fit: 1, width: 480, height: 320, scaleX: 2 })
   expectProtectedUnchanged(raw, selection, await sharp(result.bytes).raw().toBuffer())
@@ -367,7 +445,7 @@ it('upscales an output 2× smaller than the original (a large upload) instead of
 
 it('accepts an output larger than requested at the known tiers and scales it down', async () => {
   const { raw, selection, original, mask: m } = await texturedCase(480, 320)
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   // 768×1024 → 1086×1448 那一档：1.41×。
   const result = await protect(await sharp(original).resize(679, 453).png().toBuffer())
   expect(result.inspection.rescaled).toBe(1)
@@ -376,7 +454,7 @@ it('accepts an output larger than requested at the known tiers and scales it dow
 
 it('tolerates rounding in the upstream size and crops around the selection for another aspect ratio', async () => {
   const { raw, selection, original, mask: m } = await texturedCase(304, 304)
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   // 418×419 只是取整差（0.24%），照常缩回。
   const rounded = await protect(await sharp(original).resize(418, 419).png().toBuffer())
   expect(rounded.inspection.rescaled).toBe(1)
@@ -395,7 +473,7 @@ it('tolerates rounding in the upstream size and crops around the selection for a
 
 it('flags (but delivers) a same-aspect output whose content moved after the rescale', async () => {
   const { original, mask: m } = await texturedCase(304, 304)
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   const moved = await sharp(original)
     .extract({ left: 24, top: 0, width: 280, height: 304 })
     .extend({ left: 0, top: 0, right: 24, bottom: 0, background: '#fff' })
@@ -512,7 +590,7 @@ async function smoothSubjectCase(size = 480) {
 
 it('accepts a rescaled background swap whose small smooth subject gives only local evidence', async () => {
   const { raw, selection, original, mask: m, candidate, size } = await smoothSubjectCase()
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   // 上游按自己的档位出图：480 → 483（0.6% 放大，宽高比一致）。
   const result = await protect(await sharp(candidate).resize(483, 483).png().toBuffer())
   expect(result.inspection.rescaled).toBe(1)
@@ -527,7 +605,7 @@ it('accepts a rescaled background swap whose small smooth subject gives only loc
 
 it('flags (but delivers) a background swap whose content moved, rescaled or not', async () => {
   const { original, mask: m, candidate, size } = await smoothSubjectCase()
-  const protect = await protectMaskedOutput(url(original), url(m))
+  const protect = await protectMaskedOutput(url(original), url(m), { prompt: 'edit' })
   for (const [dx, dy] of [
     [8, 0],
     [0, 8],

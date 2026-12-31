@@ -39,7 +39,10 @@ it('pads only right and bottom without resampling source pixels or moving the se
   expect(data[(390 * info.width + 500) * 4 + 3]).toBe(0)
   expect(data[(390 * info.width + 1004) * 4 + 3]).toBe(255)
   expect(data[(775 * info.width + 500) * 4 + 3]).toBe(255)
-  const protect = await protectMaskedOutput(prepared.source, prepared.mask, prepared.originalSize)
+  const protect = await protectMaskedOutput(prepared.source, prepared.mask, {
+    prompt: 'edit',
+    masked_original_size: prepared.originalSize,
+  })
   const delivered = await protect(decode(prepared.source))
   expect(await sharp(delivered.bytes).raw().toBuffer()).toEqual(
     await sharp(source).raw().toBuffer(),
@@ -215,12 +218,12 @@ describe('crop around the selection', () => {
     ).toBe(255)
 
     // 上游原样大小回一张全白的；再试一张缩小到 0.7 倍的。
-    const protect = await protectMaskedOutput(
-      prepared.source,
-      prepared.mask,
-      prepared.originalSize,
-      crop,
-    )
+    const protect = await protectMaskedOutput(prepared.source, prepared.mask, {
+      prompt: 'edit',
+      masked_original_size: prepared.originalSize,
+      masked_crop: crop,
+    })
+    expect(protect.selectionNote).toContain(`(${2000 - crop.left},${900 - crop.top})`)
     for (const scale of [1, 0.7]) {
       const candidate = await sharp({
         create: {

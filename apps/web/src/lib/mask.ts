@@ -1,5 +1,6 @@
 import { i18next, UserFacingError } from '../i18n'
 import type { InputImage } from '../types'
+import { dilateMask } from './maskDilation'
 import type { Point } from './viewportTransform'
 
 export type MaskCoverage = 'empty' | 'partial' | 'full'
@@ -59,6 +60,26 @@ export function fillMaskLasso(
   ctx.closePath()
   ctx.fill('evenodd')
   ctx.restore()
+  return true
+}
+
+/** 仅在用户主动扩选时改写编辑画布，半透明边沿与服务端一样算入选区。 */
+export function expandMaskSelection(
+  { data, width, height }: Pick<ImageData, 'data' | 'width' | 'height'>,
+  radius: number,
+): boolean {
+  const selected = new Uint8Array(width * height)
+  let count = 0
+  for (let i = 0; i < selected.length; i++) {
+    if (data[i * 4 + 3] === 255) continue
+    selected[i] = 1
+    count++
+  }
+  if (!count || count === selected.length) return false
+  const grown = dilateMask({ data: selected, width, height }, radius)
+  for (let i = 0; i < grown.data.length; i++) {
+    if (grown.data[i]) data[i * 4 + 3] = 0
+  }
   return true
 }
 

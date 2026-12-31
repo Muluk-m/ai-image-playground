@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assertUsableMaskCoverage,
   classifyMaskAlpha,
+  expandMaskSelection,
   maskPaintOperation,
   orderInputImagesForMask,
   validateMaskTarget,
@@ -61,6 +62,21 @@ describe('classifyMaskAlpha', () => {
   it('classifies mixed alpha values as partial', () => {
     expect(classifyMaskAlpha(alphaImageData([255, 0, 128]))).toBe('partial')
   })
+})
+
+it('expands only the requested margin, clipping at image edges without wrapping rows', () => {
+  const pixels = alphaImageData(new Array(7 * 4).fill(255))
+  pixels.data[3] = 0
+  pixels.data[6 * 4 + 3] = 128
+  expect(expandMaskSelection({ data: pixels.data, width: 7, height: 4 }, 2)).toBe(true)
+  const alpha = (x: number, y: number) => pixels.data[(y * 7 + x) * 4 + 3]
+  expect([alpha(2, 0), alpha(1, 1), alpha(0, 2), alpha(4, 0)]).toEqual([0, 0, 0, 0])
+  expect([alpha(2, 1), alpha(3, 0), alpha(0, 3)]).toEqual([255, 255, 255])
+})
+
+it('leaves an empty or fully selected mask alone', () => {
+  expect(expandMaskSelection(alphaImageData([255, 255]), 2)).toBe(false)
+  expect(expandMaskSelection(alphaImageData([0, 0]), 2)).toBe(false)
 })
 
 describe('assertUsableMaskCoverage', () => {

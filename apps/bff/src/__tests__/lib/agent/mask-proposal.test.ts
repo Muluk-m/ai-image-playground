@@ -540,7 +540,7 @@ describe('strict compositing at original resolution', () => {
       if (target[pixel]) candidate.set([235, 228, 210, 255], offset)
       else candidate[offset] = Math.min(255, candidate[offset]! + (pixel % 3 === 0 ? 1 : 0))
     }
-    const protect = await protectMaskedOutput(url(source), url(maskPng))
+    const protect = await protectMaskedOutput(url(source), url(maskPng), { prompt: 'edit' })
     const result = await protect(
       await sharp(candidate, { raw: { width, height, channels: 4 } })
         .png()

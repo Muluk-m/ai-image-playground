@@ -210,14 +210,14 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const known = new KnownMediaBytes()
     const hydratedRequest = await hydrateInputImages(request, { onObjectRead: known.rememberRead })
     // 老任务只有 preserve_outside_mask、没有 masked_original_size：那时不补边，交付时也不裁边。
-    protectOutput = request.preserve_outside_mask
+    const masked = request.preserve_outside_mask
       ? await maskedHooks!.protectMaskedOutput(
           hydratedRequest.input_images?.[0] ?? '',
           hydratedRequest.mask ?? '',
-          request.masked_original_size,
-          request.masked_crop,
+          request,
         )
       : undefined
+    protectOutput = masked
     if (archivePayload) {
       archivePayload = await spoolGenerationOutputs(
         id,
@@ -258,6 +258,18 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const gptMember = gptDirectConfigured(task.model)
       ? await isActiveMember(task.user_id)
       : undefined
+    // 截图说明只换算用户原文中的坐标。最后补充的选区坐标已在上游画幅内。
+    const upstreamRequest = request.masked_crop
+      ? {
+          ...hydratedRequest,
+          ...(await maskedHooks!.cropMaskedUpstream(
+            hydratedRequest,
+            request.masked_crop,
+            request.masked_original_size,
+          )),
+        }
+      : hydratedRequest
+    if (masked) upstreamRequest.prompt = `${upstreamRequest.prompt}\n\n${masked.selectionNote}`
     const upstreamCall: UpstreamCallParams = {
       reconciliationRequired: task.reconciliation_required,
       taskId: id,
@@ -274,17 +286,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       onImage26Degrade: (record) => execution.recordImage26Degrade(record),
       onGptKey: (fingerprint) => execution.recordGptKey(fingerprint),
       provider: task.provider,
-      // 截图模式：落库的是整张原图与选区，送上游的只是选区周围那一块。
-      request: request.masked_crop
-        ? {
-            ...hydratedRequest,
-            ...(await maskedHooks!.cropMaskedUpstream(
-              hydratedRequest,
-              request.masked_crop,
-              request.masked_original_size,
-            )),
-          }
-        : hydratedRequest,
+      request: upstreamRequest,
       signal,
       resume,
       ...(fallbackModel

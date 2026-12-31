@@ -6,7 +6,6 @@ import {
   cardMaskPlacement,
   cardMaskStroke,
   confirmedMaskSource,
-  dilateMask,
   editMaskRgba,
   invertInset,
   invertMask,
@@ -22,6 +21,7 @@ import {
   targetBounds,
 } from '../../../../features/agent/lib/maskProposal'
 import { paintMaskStroke } from '../../../../features/canvas/lib/inpaintMask'
+import { dilateMask } from '../../../../lib/maskDilation'
 
 /** 一个矩形的二值蒙版（测试夹具）。 */
 function rect(
@@ -50,6 +50,28 @@ describe('范围蒙版', () => {
     expect(grown.data[13 * 21 + 12]).toBe(1)
     expect(grown.data[13 * 21 + 13]).toBe(0)
     expect(dilateMask(single, 0)).toBe(single)
+  })
+
+  it('unions overlapping discs from fragmented selections in both directions', () => {
+    const width = 31,
+      height = 23
+    const data = new Uint8Array(width * height)
+    const points = [
+      [0, 0],
+      [18, 3],
+      [18, 9],
+      [19, 9],
+      [29, 21],
+      [5, 20],
+    ] as const
+    for (const [x, y] of points) data[y * width + x] = 1
+    const grown = dilateMask({ data, width, height }, 5)
+    const expected = data.map((_, i) =>
+      Number(
+        points.some(([x, y]) => (x - (i % width)) ** 2 + (y - Math.floor(i / width)) ** 2 <= 25),
+      ),
+    )
+    expect(grown.data).toEqual(expected)
   })
 
   it('writes the upstream mask format: opaque keeps, transparent edits', () => {

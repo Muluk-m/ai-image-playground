@@ -268,7 +268,12 @@ describe('BFF queue routes', () => {
     expect(form.getAll('image[]')).toHaveLength(1)
   })
 
-  it('POST submit with mask routes to /v1/images/edits with mask field', async () => {
+  it.each([
+    1024, 2048,
+  ])('POST submit with mask uses the final image coordinates at width %i', async (width) => {
+    const height = width === 1024 ? 768 : 2048
+    const x = width / 2,
+      y = height / 2
     const calls: Array<{ url: string; init: Parameters<TestFetch>[1] }> = []
     setUpstreamFetchForTesting(
       mock(async (input, init) => {
@@ -284,14 +289,14 @@ describe('BFF queue routes', () => {
     // 原图要过 minPixels，选区还得真有一块透明区域，否则提交会被判成 invalid_input_image。
     const url = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base64')}`
     const SOURCE = url(
-      await sharp({ create: { width: 1024, height: 768, channels: 4, background: '#6386a3' } })
+      await sharp({ create: { width, height, channels: 4, background: '#6386a3' } })
         .png()
         .toBuffer(),
     )
-    const selection = Buffer.alloc(1024 * 768 * 4, 255)
-    selection[(384 * 1024 + 512) * 4 + 3] = 0
+    const selection = Buffer.alloc(width * height * 4, 255)
+    selection[(y * width + x) * 4 + 3] = 0
     const MASK = url(
-      await sharp(selection, { raw: { width: 1024, height: 768, channels: 4 } })
+      await sharp(selection, { raw: { width, height, channels: 4 } })
         .png()
         .toBuffer(),
     )
@@ -318,6 +323,21 @@ describe('BFF queue routes', () => {
     }
     expect(form.getAll('image[]')).toHaveLength(1)
     expect(form.get('mask')).toBeDefined()
+    expect(form.get('prompt')).toContain('mask edit')
+    const prompt = String(form.get('prompt'))
+    const crop = storedTask?.request_payload.masked_crop as
+      | { left: number; top: number }
+      | undefined
+    if (width === 2048) {
+      expect(crop?.left).toBeGreaterThan(0)
+      expect(crop?.top).toBeGreaterThan(0)
+      expect(prompt.indexOf('像素坐标减去')).toBeGreaterThan(0)
+      expect(prompt.indexOf('蒙版透明区位于')).toBeGreaterThan(prompt.indexOf('像素坐标减去'))
+    } else expect(crop).toBeUndefined()
+    expect(prompt).toContain(`(${x - (crop?.left ?? 0)},${y - (crop?.top ?? 0)})`)
+    expect(form.get('prompt')).toContain('除非用户另有要求，延续周围背景')
+    const [executed] = await selectTestTasks(db).where(eq(schema.tasks.id, id))
+    expect(executed?.request_payload.prompt).toBe('mask edit')
   })
 
   it('archives output bytes and serves object references without retaining base64', async () => {

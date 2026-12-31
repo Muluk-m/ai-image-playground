@@ -10,10 +10,10 @@ const MASKED_OUTPUT_ERROR_TAG = Symbol.for('image-playground.masked-output-error
 let maskedOutputErrorClass: (abstract new (...args: never[]) => Error) | undefined
 
 const defaultMaskedEditExecutionHook: MaskedEditExecutionHook = {
-  async protectMaskedOutput(sourceDataUrl, maskDataUrl, originalSize, crop) {
+  async protectMaskedOutput(...args) {
     const mod = await import('../modules/agent/orchestration/masked/pure')
     maskedOutputErrorClass = mod.MaskedOutputError
-    return mod.protectMaskedOutput(sourceDataUrl, maskDataUrl, originalSize, crop)
+    return mod.protectMaskedOutput(...args)
   },
   async cropMaskedUpstream(request, crop, originalSize) {
     const { cropMaskedUpstream } = await import('../modules/agent/orchestration/masked/pure')

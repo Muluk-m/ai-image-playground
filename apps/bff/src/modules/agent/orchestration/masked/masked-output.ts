@@ -1,3 +1,4 @@
+import { MASK_ERASE_INSTRUCTION, type PersistedSubmitRequest } from '@image-playground/shared'
 import sharp from 'sharp'
 import { MaskedOutputError, selectionSettings } from '../../contracts'
 import { labelComponents } from './mask-regions'
@@ -39,6 +40,70 @@ interface EditRegion {
   readonly pixels: Int32Array
   /** 用来判断「改了没有」的像素：羽化带以内；块太细没有内部时就是全部。 */
   readonly core: Int32Array
+}
+
+/**
+ * 纯色底上移除物体时，模型有时把整片底色一起重画，圈外换回原图后就显出圈形色块。
+ * 只校正有明确证据的连通块：原图边缘是纯色、内部原有异色物体，候选内外都是同一片
+ * 轻微偏色的平涂。整体平移各通道，让底色与原图一致，同时保留浅色纹理的相对反差。
+ */
+function restoreFlatFill(
+  region: EditRegion,
+  source: Pixels,
+  generated: Pixels,
+  boundary: Uint8Array,
+) {
+  const { width } = source.info
+  const { pixels } = region
+  const edge = pixels.find((i) => boundary[i] === 1)
+  if (edge === undefined) return false
+  const base = source.data.readUInt32BE(edge * 4)
+  if ((base & 255) !== 255) return false
+  const nearby = (data: Buffer, index: number, reference: Buffer, tolerance: number) => {
+    for (let c = 0; c < 3; c++)
+      if (Math.abs(data[index * 4 + c]! - reference[edge * 4 + c]!) > tolerance) return false
+    return true
+  }
+  if (!nearby(generated.data, edge, source.data, 16)) return false
+  const inside = [0, 0, 0]
+  const outside = [0, 0, 0]
+  let samples = 0
+  let foreground = 0
+  for (const i of pixels) {
+    if (source.data[i * 4 + 3] !== 255 || !nearby(generated.data, i, generated.data, 8))
+      return false
+    for (let c = 0; c < 3; c++) inside[c] = inside[c]! + generated.data[i * 4 + c]!
+    if (boundary[i] !== 1) {
+      if (!nearby(source.data, i, source.data, maskedEditSettings.regions.changedDelta))
+        foreground++
+      continue
+    }
+    if (source.data.readUInt32BE(i * 4) !== base) return false
+    for (const n of [i - width, i + width, i - 1, i + 1]) {
+      if (boundary[n] !== 0 || Math.abs((n % width) - (i % width)) > 1) continue
+      if (source.data.readUInt32BE(n * 4) !== base || !nearby(generated.data, n, generated.data, 6))
+        return false
+      for (let c = 0; c < 3; c++) outside[c] = outside[c]! + generated.data[n * 4 + c]!
+      samples++
+    }
+  }
+  if (!samples || foreground < pixels.length * maskedEditSettings.regions.minChangedFraction)
+    return false
+  let drift = 0
+  for (let c = 0; c < 3; c++) {
+    const mean = outside[c]! / samples
+    if (Math.abs(inside[c]! / pixels.length - mean) > 1) return false
+    drift = Math.max(drift, Math.abs(mean - source.data[edge * 4 + c]!))
+    outside[c] = source.data[edge * 4 + c]! - Math.round(mean)
+  }
+  if (drift < 1 || drift > 16) return false
+  for (const i of pixels) {
+    for (let c = 0; c < 3; c++) {
+      const offset = i * 4 + c
+      generated.data[offset] = Math.max(0, Math.min(255, generated.data[offset]! + outside[c]!))
+    }
+  }
+  return true
 }
 
 /** 一组像素的变化量：颜色差超过阈值的比例，与每像素最大通道差的均值。 */
@@ -143,9 +208,12 @@ export function placeCrop(source: Pixels, generated: Pixels, crop: MaskedCrop): 
 export async function protectMaskedOutput(
   sourceDataUrl: string,
   maskDataUrl: string,
-  originalSize?: { width: number; height: number },
-  crop?: MaskedCrop,
+  request: PersistedSubmitRequest,
 ) {
+  // 执行和核查恢复共用持久化请求。上游提示词还可能包含改写或坐标说明。
+  const { masked_original_size: originalSize, masked_crop: crop } = request
+  const erase =
+    (request.prompt_shaping?.original_prompt ?? request.prompt) === MASK_ERASE_INSTRUCTION
   const decode = (value: string) => Buffer.from(value.slice(value.indexOf(',') + 1), 'base64')
   const source = await pixels(decode(sourceDataUrl))
   const maskBytes = decode(maskDataUrl)
@@ -277,6 +345,11 @@ export async function protectMaskedOutput(
     try {
       const fitted = await fitCandidate(candidate)
       const { generated, alignment, translation, fit, candidateWidth, candidateHeight } = fitted
+      let restoredFlatRegions = 0
+      if (erase && boundary) {
+        for (const region of regions)
+          if (restoreFlatFill(region, source, generated, boundary)) restoredFlatRegions++
+      }
       const regionCheck = inspectRegions(generated)
       const output = Buffer.from(source.data)
       let outsideChangedPixels = 0
@@ -350,6 +423,7 @@ export async function protectMaskedOutput(
           translucentPixels: fitted.translucentPixels,
           regions: regions.length,
           regionsUnchanged: regionCheck.unchanged,
+          restoredFlatRegions,
           protectedNoiseFraction: Number(regionCheck.noiseFraction.toFixed(4)),
           protectedNoiseMeanDelta: Number(regionCheck.noiseMeanDelta.toFixed(2)),
         },
@@ -363,5 +437,12 @@ export async function protectMaskedOutput(
     }
   }
 
-  return transform
+  // 复用合成时读出的选区；坐标始终对应上游实际收到的第一张图，含截图与补边。
+  const left = crop?.left ?? 0
+  const top = crop?.top ?? 0
+  const box = `(${minX - left},${minY - top}) 到 (${maxX - left},${maxY - top})`
+  const selectionNote =
+    `对第 1 张输入图做局部重绘。以该图左上角为像素原点，以下坐标无需换算。蒙版透明区位于 ${box}，仅以透明区为可编辑范围。` +
+    '保持构图、比例和位置，只改指定内容。移除物体时，除非用户另有要求，延续周围背景的颜色、光照和纹理，保持边缘连贯，避免白块、贴片和遮挡。'
+  return Object.assign(transform, { selectionNote })
 }

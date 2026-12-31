@@ -6,6 +6,7 @@ import { storeImage } from '../lib/db'
 import {
   assertUsableMaskCoverage,
   classifyMaskAlpha,
+  expandMaskSelection,
   fillMaskLasso,
   isUsableMaskLasso,
   maskPaintOperation,
@@ -1005,6 +1006,21 @@ export default function MaskEditorModal() {
     }
   }
 
+  const expandRadius = size ? Math.max(1, Math.round(Math.min(size.width, size.height) / 50)) : 0
+  const handleExpand = () => {
+    const canvas = maskCanvasRef.current
+    const ctx = canvas?.getContext('2d', { willReadFrequently: true })
+    if (!canvas || !ctx || !isReady || isSaving || activePointerIdRef.current !== null) return
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    if (!expandMaskSelection(pixels, expandRadius)) {
+      if (classifyMaskAlpha(pixels) === 'empty')
+        showToast(i18next.t('mask.emptySelection', { ns: 'lib' }), 'info')
+      return
+    }
+    pushUndoSnapshot()
+    restoreMask(pixels)
+  }
+
   const handleClear = () => {
     const canvas = maskCanvasRef.current
     if (!canvas || !isReady || isSaving) return
@@ -1160,17 +1176,24 @@ export default function MaskEditorModal() {
 
           {/* Workspace */}
           {!session?.keepSemantics && (
-            <p
-              className="m-0 border-b border-border px-4 py-2 text-center text-xs text-muted-foreground"
-              aria-live="polite"
-            >
-              {tool === 'lasso'
-                ? t('mask.hintLasso')
-                : tool === 'brush'
-                  ? t('mask.hintBrush')
-                  : t('mask.hintEraser')}{' '}
-              · {t('mask.hintSelectionColor')}
-            </p>
+            <div className="flex items-center justify-center gap-3 border-b border-border px-4 py-2">
+              <p className="m-0 text-xs text-muted-foreground" aria-live="polite">
+                {tool === 'lasso'
+                  ? t('mask.hintLasso')
+                  : tool === 'brush'
+                    ? t('mask.hintBrush')
+                    : t('mask.hintEraser')}{' '}
+                · {t('mask.hintSelectionColor')}
+              </p>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={handleExpand}
+                disabled={!isReady || isSaving}
+              >
+                {t('mask.expand', { pixels: expandRadius })}
+              </Button>
+            </div>
           )}
           <div
             ref={stageRef}
