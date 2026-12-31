@@ -68,7 +68,10 @@ export function arrangeNodes(snapshot: CanvasSnapshot): CanvasPlacement[] {
     const columns = new Map<number, typeof boxes>()
     for (const id of members) {
       const column = rank.get(id)!
-      columns.set(column, [...(columns.get(column) ?? []), byId.get(id)!])
+      const items = columns.get(column)
+      const item = byId.get(id)!
+      if (items) items.push(item)
+      else columns.set(column, [item])
     }
     const height = Math.max(
       ...[...columns.values()].map((column) =>
@@ -129,9 +132,12 @@ export function arrangeNodes(snapshot: CanvasSnapshot): CanvasPlacement[] {
     position.x += group.x - bounds.x
     position.y += group.y - bounds.y
   }
+  const groupById = new Map(groups.map((group) => [group.id, group]))
   for (const node of snapshot.nodes) {
-    const group = groups.find((g) => g.id === owner.get(node.id))
-    const position = group && placed.get(group.id)
+    const groupId = owner.get(node.id)
+    if (groupId === undefined) continue
+    const group = groupById.get(groupId)
+    const position = placed.get(groupId)
     if (group && position)
       placed.set(node.id, {
         id: node.id,
