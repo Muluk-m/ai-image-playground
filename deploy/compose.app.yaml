@@ -659,8 +659,9 @@ configs:
                 - delete_key(attributes, "span_id")
                 # Service from the container name when the line did not say (cloudflared, backups).
                 # Normalize before severity rules so cloudflared-only downgrades stay scoped to cloudflared.
+                # `-enterprise` is the second tunnel (cloudflared-enterprise), same service.
                 - set(attributes["service"], attributes["container_name"]) where attributes["service"] == nil and attributes["container_name"] != nil
-                - replace_pattern(attributes["service"], "^/?.*-(bff|worker|admin|cloudflared|host-collector|pg-backup|release-router|migrate|obs-proxy|openobserve|dependency-check)(-[0-9]+)?$$", "$$1")
+                - replace_pattern(attributes["service"], "^/?.*-(bff|worker|admin|cloudflared|host-collector|pg-backup|release-router|migrate|obs-proxy|openobserve|dependency-check)(-enterprise)?(-[0-9]+)?$$", "$$1")
                 # pino numeric levels, string levels (host-collector), cloudflared's INF/WRN/ERR.
                 - set(severity_number, SEVERITY_NUMBER_TRACE) where attributes["level"] == 10
                 - set(severity_number, SEVERITY_NUMBER_DEBUG) where attributes["level"] == 20

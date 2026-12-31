@@ -181,7 +181,7 @@ describe('deploy/compose.app.yaml otel-collector cloudflared log severity rules'
   it('downgrades routine cloudflared control-stream teardown and client cancel ERR lines to WARN', () => {
     const containers = [
       '/image-playground-paid-cloudflared-1',
-      'image-playground-enterprise-tunnel-cloudflared-1',
+      '/image-playground-paid-cloudflared-enterprise-1',
       'image-playground-test-cloudflared-1',
     ]
     const benignLines = [
@@ -216,6 +216,14 @@ describe('deploy/compose.app.yaml otel-collector cloudflared log severity rules'
         statements,
         '/image-playground-paid-cloudflared-1',
         '2026-10-08T03:01:40Z ERR Failed to serve tunnel connection',
+      ),
+    ).toEqual({ service: 'cloudflared', severity: 'ERROR' })
+
+    expect(
+      evaluatePlainTextSeverity(
+        statements,
+        '/image-playground-paid-cloudflared-enterprise-1',
+        '2026-12-31T10:05:00Z ERR failed to serve incoming request error="failed to proxy HTTP: unexpected EOF"',
       ),
     ).toEqual({ service: 'cloudflared', severity: 'ERROR' })
 
