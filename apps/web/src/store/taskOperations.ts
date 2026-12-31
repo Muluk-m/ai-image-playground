@@ -74,6 +74,7 @@ import {
   type WorkbenchVariant,
   workbenchSink,
 } from './generation'
+import { clearGenerationPreview } from './generationPreview'
 import {
   confirmDialogAsync,
   imageIdsInUse,
@@ -762,6 +763,7 @@ export async function removeMultipleTasks(
 
   setTasks(remaining)
   for (const id of toDelete) {
+    clearGenerationPreview(id)
     await dbDeleteTask(id)
   }
 
@@ -881,6 +883,7 @@ export async function removeTask(task: TaskRecord): Promise<boolean> {
   // 从列表移除
   const remaining = latest.filter((t) => t.id !== task.id)
   setLatest(remaining)
+  clearGenerationPreview(task.id)
   await dbDeleteTask(task.id)
 
   // 删库也要等：引用按此刻的最新列表算，期间新进来的任务用到的图不能被当成孤图删掉。

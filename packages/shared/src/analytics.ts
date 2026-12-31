@@ -20,6 +20,7 @@ const terminal = {
 const request = { generation_id: 'string', client_request_id: 'string', surface: 'string' } as const
 const work = { task_id: 'string', media_type: 'string' } as const
 const canvasTiming = { node_count: 'number', edge_count: 'number', duration_ms: 'number' } as const
+  bypass_count: 'number',
 export const ANALYTICS_EVENTS = {
   server: {
     cli_device_connected: { grant: 'string' },

@@ -547,6 +547,9 @@ export default function DetailModal() {
                 phase="failed"
                 label={blockedByContentPolicy ? t('detail.contentPolicy') : errorText}
               >
+                {task.deliveryStatus === 'retryable' && (
+                  <GenerationPreview task={task} surface="detail">{null}</GenerationPreview>
+                )}
                 {blockedByContentPolicy && (
                   <Button
                     type="button"

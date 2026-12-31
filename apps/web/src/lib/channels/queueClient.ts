@@ -289,6 +289,7 @@ async function fetchCompletedImages(
   const unsubscribe = onClientStorageScopeChange(() => downloadController.abort())
   const timeoutMs = timeoutSeconds * 1000
   const timer = setTimeout(() => downloadController.abort(), timeoutMs)
+  const metrics: MediaFetchMetrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
   // 即使持续收到零星数据，直下也只能占用一半期限，最长 12 秒。
   const directBudget = Math.min(timeoutMs / 2, 12_000)
   try {
@@ -299,8 +300,33 @@ async function fetchCompletedImages(
       throw new ImageDeliveryError(new Error('empty_completed_result'), 'unavailable')
     }
     if (onFirstImage) warmThumbnailWorker()
-    const metrics = { direct_count: 0, fallback_count: 0, output_bytes: 0 }
     const { signal } = downloadController
+    const candidate = onFirstImage && meta.images.find((image) => image.preview && image.direct &&
+      image.preview.bytes > 0 && image.preview.bytes <= 512 * 1024 && image.preview.bytes < image.direct.bytes)
+    const previewController = candidate ? new AbortController() : undefined
+    const offer = (image: DownloadedImage) => {
+      if (!onFirstImage || signal.aborted) return
+      const show = onFirstImage
+      onFirstImage = undefined
+      previewController?.abort()
+      show(image)
+    }
+    if (candidate?.preview && previewController) {
+      signal.throwIfAborted()
+      signal.addEventListener('abort', () => previewController.abort(), { once: true })
+      const previewSignal = previewController.signal
+      const preview = candidate.preview
+      const previewTimer = setTimeout(() => {
+        void fetchArchivedPreview(base, requestId, candidate.index, preview, previewSignal, metrics)
+          .then((image) => {
+            if (image && !previewSignal.aborted) offer(image)
+          })
+          .catch(() => {
+            if (!previewSignal.aborted) metrics.preview_source = 'failed'
+          })
+      }, 1200)
+      previewSignal.addEventListener('abort', () => clearTimeout(previewTimer), { once: true })
+    }
     const downloadedImages = await Promise.all(
       meta.images.map(async (image) => {
         let result: DownloadedImage | undefined
@@ -308,15 +334,13 @@ async function fetchCompletedImages(
           result = await downloadDirectImage(image.direct, image.mime, signal, directBudget)
           if (result) metrics.direct_count++
           else metrics.fallback_count++
+          signal.throwIfAborted()
         }
         result ??= await fetchImageBytes(base, requestId, image.index, image.mime, signal, {
           completedResult: true,
         })
         signal.throwIfAborted()
-        if (onFirstImage) {
-          onFirstImage(result)
-          onFirstImage = undefined
-        }
+        offer(result)
         metrics.output_bytes += result.bytes.byteLength
         return result
       }),
@@ -349,6 +373,33 @@ async function fetchCompletedImages(
   }
 }
 
+// 单批只争取一份首图。直连无响应时走独立的小图代理，不占原图重试次数。
+async function fetchArchivedPreview(
+  base: string,
+  requestId: string,
+  index: number,
+  preview: NonNullable<ResultImageMeta['preview']>,
+  signal: AbortSignal,
+  metrics: MediaFetchMetrics,
+) {
+  const started = performance.now()
+  const direct = metrics.direct_failure ? undefined : await downloadDirectImage(preview, 'image/webp', signal, 1200)
+  signal.throwIfAborted()
+  const image = direct ?? await withStallTimeout(4000, signal, async (inner, touch) => {
+    const response = await authenticatedBffFetch(`${base}/v1/queue/requests/${requestId}/preview/${index}`, { signal: inner })
+    if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0] !== 'image/webp') {
+      await response.body?.cancel()
+      return
+    }
+    touch()
+    const bytes = await readBodyWithProgress(response, touch, preview.bytes)
+    if (bytes.length === preview.bytes) return { bytes, mime: 'image/webp' }
+  }, 6000)
+  signal.throwIfAborted()
+  metrics.preview_ms = Math.round(performance.now() - started)
+  metrics.preview_source = image ? (direct ? 'direct' : 'proxy') : 'failed'
+  return image
+}
 /** 签名只用于本次匿名 GET。直连没有进展时尽早交还原取图路径，整个过程共用下载期限。 */
 async function downloadDirectImage(
   { url, bytes }: NonNullable<ResultImageMeta['direct']>,
@@ -1162,7 +1213,7 @@ async function readBodyWithProgress(
     Number.isSafeInteger(declared) &&
     declared > 0 &&
     declared <= IMAGE_PREALLOCATE_MAX_BYTES
-  let bytes = new Uint8Array(sized ? declared : 1024 * 1024)
+  let bytes = new Uint8Array(sized ? declared : Math.min(maxBytes, 1024 * 1024))
   let length = 0
   for (;;) {
     const { done, value } = await reader.read()
@@ -1172,6 +1223,7 @@ async function readBodyWithProgress(
       await reader.cancel().catch(() => undefined)
       throw tooLarge()
     }
+    if (value.byteLength) touch(length + value.byteLength)
     if (length + value.byteLength > bytes.byteLength) {
       const grown = new Uint8Array(Math.max(bytes.byteLength * 2, length + value.byteLength))
       grown.set(bytes.subarray(0, length))

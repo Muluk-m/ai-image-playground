@@ -655,6 +655,8 @@ it('多图作品只删一张：列表封面顺延、详情不再返回那张，�
   const status = await request(`/v1/queue/requests/${id}/status?direct=1`, deviceB)
   const { images } = (await status.json()).result
   expect(images[0].direct).toBeUndefined()
+  expect(images[0].preview).toBeUndefined()
+  expect((await request(`/v1/queue/requests/${id}/preview/0`, deviceB)).status).toBe(404)
   expect(images[1].direct.bytes).toBe(png.byteLength)
   expect(images[2].direct.bytes).toBe(png.byteLength)
   const [item] = (await (await request('/api/generations', deviceB)).json()).items
@@ -684,7 +686,7 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   const original = await sharp({
     create: { width: 8, height: 6, channels: 3, background: '#77aa44' },
   })
-    .png()
+    .png({ compressionLevel: 0 })
     .toBuffer()
   let calls = 0
   setUpstreamFetchForTesting((async () => {
@@ -704,7 +706,17 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   expect((await normal.json()).result.images[0].direct).toBeUndefined()
   const signed = await request(`${statusPath}?direct=1`, deviceB)
   expect(signed.headers.get('cache-control')).toContain('no-store')
-  const { direct } = (await signed.json()).result.images[0]
+  const { direct, preview } = (await signed.json()).result.images[0]
+  const previewPath = `/v1/queue/requests/${id}/preview/0`
+  const proxied = await request(previewPath, deviceB)
+  expect(proxied.headers.get('cache-control')).toContain('no-store')
+  expect(proxied.headers.get('content-type')).toBe('image/webp')
+  const small = new Uint8Array(await proxied.arrayBuffer())
+  expect((await sharp(small).metadata()).format).toBe('webp')
+  expect(preview.bytes).toBe(small.byteLength)
+  expect(await durable.read(new URL(preview.url).pathname.slice(1))).toEqual(small)
+  expect((await request(previewPath, stranger)).status).toBe(404)
+  expect((await request(`/v1/queue/requests/${id}/preview/1`, deviceA)).status).toBe(404)
   expect(direct.bytes).toBe(original.byteLength)
   expect(await durable.read(new URL(direct.url).pathname.slice(1))).toEqual(
     new Uint8Array(original),

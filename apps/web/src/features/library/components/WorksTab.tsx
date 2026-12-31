@@ -526,11 +526,13 @@ const WorkTile = memo(function WorkTile({
               <Icon name="loading" size="lg" className="animate-spin text-primary" />
             </GenerationPreview>
           ) : task.status === 'error' ? (
-            <Icon
-              name="error"
-              size="lg"
-              className={task.cancelled ? undefined : 'text-destructive'}
-            />
+            <GenerationPreview task={task} surface="library">
+              <Icon
+                name="error"
+                size="lg"
+                className={task.cancelled ? undefined : 'text-destructive'}
+              />
+            </GenerationPreview>
           ) : (
             <Icon name={videoTask ? 'video' : 'image'} size="lg" />
           )}

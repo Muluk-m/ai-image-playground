@@ -7,7 +7,11 @@ import {
 import { Elysia, t } from 'elysia'
 import { durableMediaStore } from '../lib/durableMediaStore'
 import { extractMeta, resolveImageBytesRef } from '../lib/extractImages'
-import { readCompletedGenerationOutputImage, readGeneration } from '../lib/generations'
+import {
+  readCompletedGenerationOutputImage,
+  readDirectGenerationOutputs,
+  readGeneration,
+} from '../lib/generations'
 import { jsonResponse } from '../lib/gzipResponse'
 import { isStoredImageRef } from '../lib/imageArchive'
 import { objectStore } from '../lib/objectStore'
@@ -104,6 +108,27 @@ export const resultRoutes = new Elysia()
     '/v1/queue/requests/:id/image/:index',
     ({ params, request, authUser, serviceIdentity }) =>
       serveOutput(params, request, authUser?.id ?? null, serviceIdentity),
+    outputRouteOptions,
+  )
+  // 直连不可达时只代理已归档的小图，绝不退回整份原件或重新处理图片。
+  .get(
+    '/v1/queue/requests/:id/preview/:index',
+    async ({ params, authUser, status }) => {
+      const index = Number(params.index)
+      if (!Number.isSafeInteger(index) || index < 0) return status(400, { error: 'bad_index' })
+      if (!authUser) return missingOutputImage()
+      const outputs = await readDirectGenerationOutputs(params.id, authUser.id)
+      const output = outputs.find((row) => row.position === index)
+      if (!output?.previewKey || !output.previewBytes) return missingOutputImage()
+      try {
+        const preview = await durableMediaStore().readUpTo(output.previewKey, output.previewBytes + 1)
+        if (preview.length !== output.previewBytes) return missingOutputImage()
+        return mediaResponse(preview, 'image/webp', 'private, no-store', null)
+      } catch (error) {
+        if (isMissingStoredImage('image/webp', error)) return missingOutputImage()
+        return status(502, { error: 'object_storage_error' })
+      }
+    },
     outputRouteOptions,
   )
   .get(

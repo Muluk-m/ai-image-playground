@@ -90,6 +90,12 @@ export const statusRoutes = new Elysia().use(requireUserOrService).get(
                 url: durableMediaStore().sign(output.key, 'GET'),
                 bytes: output.bytes,
               }
+              if (output.previewKey && output.previewBytes && output.previewBytes < output.bytes) {
+                image.preview = {
+                  url: durableMediaStore().sign(output.previewKey, 'GET'),
+                  bytes: output.previewBytes,
+                }
+              }
             }
           } catch {
             // 直下不可用时仍要交付终态。不要把包含签名或存储配置的异常写进日志。

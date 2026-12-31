@@ -380,6 +380,7 @@ export default function TaskCard({
               </GenerationPreview>
             )}
             {terminal && (
+              <GenerationPreview task={task} surface="history">
               <GenerationTerminalFace
                 layout="card"
                 phase={terminal}
@@ -391,6 +392,7 @@ export default function TaskCard({
                   }[terminal]
                 }
               />
+              </GenerationPreview>
             )}
             {task.status === 'done' && videoTask && videoUrl && (
               <>

@@ -152,6 +152,7 @@ export function recordThumbnailReady(taskId: string, started: number, worker: bo
   }
 }
 
+  bypass_count?: number
 export function mediaFetchStarted(taskId: string) {
   const delivery = deliveries.get(taskId)
   if (!delivery?.intent.current()) return

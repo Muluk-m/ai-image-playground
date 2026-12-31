@@ -14,7 +14,8 @@ export function GenerationPreview({
   children: ReactNode
 }) {
   const url = useGenerationPreview(task.id)
-  if (!url) return children
+  if (!url || (task.status !== 'running' && task.deliveryStatus !== 'retryable')) return children
+  const failed = task.status === 'error'
   return (
     <>
       <img
@@ -22,11 +23,13 @@ export function GenerationPreview({
         src={url}
         alt=""
         draggable={false}
-        className={`pointer-events-none size-full ${surface === 'detail' ? 'object-contain' : 'object-cover'}`}
+        className={failed && surface === 'detail' ? 'pointer-events-none mx-auto mb-2 max-h-32 max-w-full object-contain' : `pointer-events-none size-full ${surface === 'detail' ? 'object-contain' : 'object-cover'}`}
       />
-      <span className="pointer-events-none absolute bottom-2 right-2 rounded-sm bg-black/55 p-1 text-white">
-        <Icon name="loading" size="xs" className="animate-spin" />
-      </span>
+      {!(failed && surface === 'detail') && (
+        <span className="pointer-events-none absolute bottom-2 right-2 rounded-sm bg-black/55 p-1 text-white">
+          {failed ? <Icon name="error" size="xs" /> : <Icon name="loading" size="xs" className="animate-spin" />}
+        </span>
+      )}
     </>
   )
 }
