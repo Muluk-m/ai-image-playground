@@ -28,7 +28,7 @@ export interface MaskedEditExecutionHook {
     maskDataUrl: string,
     originalSize?: { readonly width: number; readonly height: number },
     crop?: MaskedCropRegion,
-  ): Promise<MaskedOutputTransform>
+  ): Promise<MaskedOutputTransform & { readonly selectionNote: string }>
   cropMaskedUpstream(
     request: {
       readonly input_images?: readonly string[]

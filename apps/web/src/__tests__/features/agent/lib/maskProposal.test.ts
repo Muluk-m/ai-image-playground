@@ -6,7 +6,6 @@ import {
   cardMaskPlacement,
   cardMaskStroke,
   confirmedMaskSource,
-  dilateMask,
   editMaskRgba,
   invertInset,
   invertMask,
@@ -22,6 +21,7 @@ import {
   targetBounds,
 } from '../../../../features/agent/lib/maskProposal'
 import { paintMaskStroke } from '../../../../features/canvas/lib/inpaintMask'
+import { dilateMask } from '../../../../lib/maskDilation'
 
 /** 一个矩形的二值蒙版（测试夹具）。 */
 function rect(

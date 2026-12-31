@@ -210,7 +210,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const known = new KnownMediaBytes()
     const hydratedRequest = await hydrateInputImages(request, { onObjectRead: known.rememberRead })
     // 老任务只有 preserve_outside_mask、没有 masked_original_size：那时不补边，交付时也不裁边。
-    protectOutput = request.preserve_outside_mask
+    const masked = request.preserve_outside_mask
       ? await maskedHooks!.protectMaskedOutput(
           hydratedRequest.input_images?.[0] ?? '',
           hydratedRequest.mask ?? '',
@@ -218,6 +218,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
           request.masked_crop,
         )
       : undefined
+    protectOutput = masked
     if (archivePayload) {
       archivePayload = await spoolGenerationOutputs(
         id,
@@ -251,6 +252,8 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       })
       return
     }
+    // 只补发往上游的指令，历史、复用与重试仍从用户原文开始。
+    if (masked) hydratedRequest.prompt = `${masked.selectionNote}\n\n${hydratedRequest.prompt}`
     // 原模型的总时限从提交算起（含排队与之前的重试），到点没出的几张改用回落模型。
     fallbackModel =
       task.provider === 'gemini' ? await rateLimitFallbackModel(task.model) : undefined

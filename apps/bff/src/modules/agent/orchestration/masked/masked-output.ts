@@ -363,5 +363,12 @@ export async function protectMaskedOutput(
     }
   }
 
-  return transform
+  // 复用合成时读出的选区；坐标始终对应上游实际收到的第一张图，含截图与补边。
+  const left = crop?.left ?? 0
+  const top = crop?.top ?? 0
+  const box = `(${minX - left},${minY - top}) 到 (${maxX - left},${maxY - top})`
+  const selectionNote =
+    `对第 1 张输入图做局部重绘。以该图左上角为像素原点，蒙版透明区位于 ${box}，仅以透明区为可编辑范围。` +
+    '保持构图、比例和位置，只改指定内容。移除物体时延续周围背景的颜色、光照和纹理，保持边缘连贯，避免白块、贴片和遮挡。'
+  return Object.assign(transform, { selectionNote })
 }

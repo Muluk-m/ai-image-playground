@@ -6,6 +6,7 @@ import type {
   AgentTurnReference,
 } from '@image-playground/shared'
 import { AGENT_REGION_NOTE_MAX_CHARS } from '@image-playground/shared'
+import { dilateMask, type TargetMask } from '../../../lib/maskDilation'
 import type { MaskPlacement, MaskStroke } from '../../canvas/lib/inpaintMask'
 
 /** 用户在卡片上加的标注。只进定位图与文字，不进原图像素。 */
@@ -22,50 +23,6 @@ export type MaskAnnotation =
 export interface Point {
   readonly x: number
   readonly y: number
-}
-
-/** 一张二值蒙版：1 = 要改的像素。 */
-export interface TargetMask {
-  readonly data: Uint8Array
-  readonly width: number
-  readonly height: number
-}
-
-/** 圆形结构元素的膨胀；半径按原图像素算。逐行扫描，原图尺寸上也只是几百毫秒。 */
-export function dilateMask(mask: TargetMask, radius: number): TargetMask {
-  if (radius <= 0) return mask
-  const { width, height } = mask
-  const offsets: number[] = []
-  for (let dy = -radius; dy <= radius; dy++)
-    offsets.push(Math.floor(Math.sqrt(radius * radius - dy * dy)))
-  // 先按行求「左右 r 以内有没有目标」的距离表，再按圆的每一行查。
-  const nearest = new Int32Array(width * height).fill(radius + 1)
-  for (let y = 0; y < height; y++) {
-    const row = y * width
-    let last = -Infinity
-    for (let x = 0; x < width; x++) {
-      if (mask.data[row + x]) last = x
-      nearest[row + x] = Math.min(radius + 1, x - last)
-    }
-    last = Infinity
-    for (let x = width - 1; x >= 0; x--) {
-      if (mask.data[row + x]) last = x
-      nearest[row + x] = Math.min(nearest[row + x]!, last - x)
-    }
-  }
-  const data = new Uint8Array(width * height)
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      for (let dy = -radius; dy <= radius; dy++) {
-        const sourceY = y + dy
-        if (sourceY < 0 || sourceY >= height) continue
-        if (nearest[sourceY * width + x]! <= offsets[dy + radius]!) {
-          data[y * width + x] = 1
-          break
-        }
-      }
-    }
-  return { data, width, height }
 }
 
 /**
