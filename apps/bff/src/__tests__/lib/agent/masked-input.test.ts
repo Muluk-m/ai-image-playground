@@ -221,6 +221,7 @@ describe('crop around the selection', () => {
       prepared.originalSize,
       crop,
     )
+    expect(protect.selectionNote).toContain(`(${2000 - crop.left},${900 - crop.top})`)
     for (const scale of [1, 0.7]) {
       const candidate = await sharp({
         create: {

@@ -318,6 +318,10 @@ describe('BFF queue routes', () => {
     }
     expect(form.getAll('image[]')).toHaveLength(1)
     expect(form.get('mask')).toBeDefined()
+    expect(form.get('prompt')).toContain('mask edit')
+    expect(form.get('prompt')).toContain('(512,384)')
+    expect(form.get('prompt')).toContain('延续周围背景')
+    expect(storedTask?.request_payload.prompt).not.toContain('延续周围背景')
   })
 
   it('archives output bytes and serves object references without retaining base64', async () => {

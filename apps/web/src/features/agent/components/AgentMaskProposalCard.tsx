@@ -8,6 +8,7 @@ import { Slider } from '../../../components/ui/slider'
 import { useTranslation } from '../../../i18n'
 import { resolveMediaSource } from '../../../lib/cloudMedia'
 import { fillMaskLasso, isUsableMaskLasso } from '../../../lib/mask'
+import type { TargetMask } from '../../../lib/maskDilation'
 import { useStore } from '../../../store'
 import { exportMaskCanvasDataUrl, paintMaskStroke } from '../../canvas/lib/inpaintMask'
 import { refineEditRegion } from '../lib/agentClient'
@@ -33,7 +34,6 @@ import {
   regionAnchor,
   regionForClick,
   storedRegionMask,
-  type TargetMask,
   targetBounds,
 } from '../lib/maskProposal'
 import { useAgentStore } from '../store'
