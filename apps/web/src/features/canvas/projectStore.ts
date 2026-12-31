@@ -58,7 +58,7 @@ interface ProjectState {
   activate(id: string, replaceRoute?: boolean): void
   resolve(id: string): Promise<CanvasProject>
   update(id: string, patch: Parameters<typeof projectRepository.update>[1]): Promise<void>
-  /** 目录里这一项换成新的（没有就补进去），云端摘要的名字与时间跟着走。 */
+  /** 目录里这一项换成新的（没有就补进去），云端摘要只跟随名称，保留封面时间。 */
   updateListed(project: CanvasProject): void
   markDeleted(ids: readonly string[]): Promise<void>
   remove(id: string): Promise<void>
@@ -128,6 +128,14 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
       const cursor = more ? get().cloudCursor : null
       // 翻页时游标没了就是已经到底：不能退回去重拉第一页。
       if (more && !cursor) return
+      const initial = get().projects
+      const before = new Map(initial.map((project) => [project.id, project]))
+      // 回收站恢复可能在请求或导入期间写入新摘要。落盘前和发布前都要核对。
+      const superseded = (summary: CloudProjectSummary) => {
+        const latest = get().cloudCatalog[summary.id]
+        if (!latest) return false
+        return latest.revision > summary.revision || latest.updatedAt > summary.updatedAt
+      }
       const page = await listCloudProjects(
         cursor ? { cursor } : { deletedSince: readDeletedThrough() },
       )
@@ -139,36 +147,45 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
           scopedStorageName(DELETED_THROUGH_KEY),
           String(page.deletedThrough),
         )
-      // 一页只发布一次。等待本机导入期间发生的改名、删除等更新优先。
-      const before = new Map(get().projects.map((project) => [project.id, project]))
-      const restored: CanvasProject[] = []
+      // 逐项恢复，单个会话补绑失败不影响同页其他项目。成功项一次发布。
+      const restored: { project: CanvasProject; summary: CloudProjectSummary }[] = []
+      let failed = false
       for (const summary of page.projects) {
-        restored.push(await restoreCloudProject(summary))
+        if (superseded(summary)) continue
+        if (get().projects !== initial) {
+          const current = get().projects.find((item) => item.id === summary.id)
+          if (current !== before.get(summary.id) && (!current || current.cloud?.deleted)) continue
+        }
+        try {
+          restored.push({ project: await restoreCloudProject(summary), summary })
+        } catch {
+          failed = true
+        }
         if (!isCurrent()) return
       }
       set((state) => {
         const projects = [...state.projects]
         const positions = new Map(projects.map((project, index) => [project.id, index]))
         const cloudCatalog = { ...state.cloudCatalog }
-        for (const [index, project] of restored.entries()) {
+        for (const { project, summary } of restored) {
+          if (superseded(summary)) continue
           const position = positions.get(project.id)
           const current = position === undefined ? undefined : projects[position]
-          if (current !== before.get(project.id)) continue
-          if (position === undefined) projects.push(project)
-          else
-            projects[position] = current?.quotaRejected
-              ? { ...project, quotaRejected: true }
-              : project
-          cloudCatalog[project.id] = {
-            ...page.projects[index]!,
-            name: project.name,
-            updatedAt: project.updatedAt,
-          }
+          const previous = before.get(project.id)
+          let name = project.name
+          if (current !== previous) {
+            if (!current || current.cloud?.deleted || current.quotaRejected) continue
+            if (current.name !== previous?.name || current.cloud?.nameDirty) name = current.name
+          } else if (position === undefined) projects.push(project)
+          else if (!current?.quotaRejected) projects[position] = project
+          // 本机保存或改名不能改变远端封面的时间，否则旧封面会盖住新封面。
+          cloudCatalog[project.id] = name === summary.name ? summary : { ...summary, name }
         }
         return {
           projects,
           cloudCatalog,
-          cloudCursor: page.nextCursor,
+          cloudCursor: failed ? cursor : page.nextCursor,
+          cloudError: failed ? i18next.t('project.cloudListFailed', { ns: 'canvas' }) : null,
           ...(page.totals ? { cloudTotals: page.totals } : {}),
         }
       })
@@ -353,7 +370,6 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
             [project.id]: {
               ...state.cloudCatalog[project.id],
               name: project.name,
-              updatedAt: project.updatedAt,
             },
           }
         : state.cloudCatalog,
