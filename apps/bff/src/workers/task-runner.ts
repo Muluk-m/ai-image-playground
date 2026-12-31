@@ -252,8 +252,6 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       })
       return
     }
-    // 只补发往上游的指令，历史、复用与重试仍从用户原文开始。
-    if (masked) hydratedRequest.prompt = `${masked.selectionNote}\n\n${hydratedRequest.prompt}`
     // 原模型的总时限从提交算起（含排队与之前的重试），到点没出的几张改用回落模型。
     fallbackModel =
       task.provider === 'gemini' ? await rateLimitFallbackModel(task.model) : undefined
@@ -261,6 +259,18 @@ async function executeTask(execution: TaskExecution): Promise<void> {
     const gptMember = gptDirectConfigured(task.model)
       ? await isActiveMember(task.user_id)
       : undefined
+    // 截图说明只换算用户原文中的坐标。最后补充的选区坐标已在上游画幅内。
+    const upstreamRequest = request.masked_crop
+      ? {
+          ...hydratedRequest,
+          ...(await maskedHooks!.cropMaskedUpstream(
+            hydratedRequest,
+            request.masked_crop,
+            request.masked_original_size,
+          )),
+        }
+      : hydratedRequest
+    if (masked) upstreamRequest.prompt = `${upstreamRequest.prompt}\n\n${masked.selectionNote}`
     const upstreamCall: UpstreamCallParams = {
       reconciliationRequired: task.reconciliation_required,
       taskId: id,
@@ -277,17 +287,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
       onImage26Degrade: (record) => execution.recordImage26Degrade(record),
       onGptKey: (fingerprint) => execution.recordGptKey(fingerprint),
       provider: task.provider,
-      // 截图模式：落库的是整张原图与选区，送上游的只是选区周围那一块。
-      request: request.masked_crop
-        ? {
-            ...hydratedRequest,
-            ...(await maskedHooks!.cropMaskedUpstream(
-              hydratedRequest,
-              request.masked_crop,
-              request.masked_original_size,
-            )),
-          }
-        : hydratedRequest,
+      request: upstreamRequest,
       signal,
       resume,
       ...(fallbackModel
