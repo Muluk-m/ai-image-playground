@@ -5,10 +5,9 @@ import {
   type TaskErrorType,
 } from '@image-playground/shared'
 import { Elysia, t } from 'elysia'
-import { durableMediaStore } from '../lib/durableMediaStore'
+import { attachDirectGenerationOutputs } from '../lib/directGenerationOutputs'
 import { extractMeta } from '../lib/extractImages'
-import { readDirectGenerationOutputs, readGeneration } from '../lib/generations'
-import { log } from '../lib/logger'
+import { readGeneration } from '../lib/generations'
 import { publicTaskErrorMessage } from '../lib/public-task-error'
 import { asQueueProvider } from '../lib/queueProvider'
 import { taskProgressPhase } from '../lib/task-progress'
@@ -31,7 +30,7 @@ export const statusRoutes = new Elysia().use(requireUserOrService).get(
     if (!task) {
       const generation = authUser && (await readGeneration(authUser.id, params.id))
       if (!generation) return status(404, { error: 'task_not_found' })
-      return {
+      const archived: StatusResponse = {
         request_id: generation.id,
         status: generation.status,
         submitted_at: generation.createdAt,
@@ -48,7 +47,12 @@ export const statusRoutes = new Elysia().use(requireUserOrService).get(
               },
             }
           : {}),
-      } satisfies StatusResponse
+      }
+      if (archived.result && authUser && query.direct === '1') {
+        set.headers['cache-control'] = 'private, no-store'
+        await attachDirectGenerationOutputs(generation.id, authUser.id, archived.result.images)
+      }
+      return archived
     }
 
     const base: StatusResponse = {
@@ -73,37 +77,9 @@ export const statusRoutes = new Elysia().use(requireUserOrService).get(
       const provider = asQueueProvider(task.provider)
       if (provider) {
         const meta = extractMeta(provider, task.result_payload)
-        // 只签发当前用户已归档的输出。队列载荷里的对象名、上游 URL 均不能用作签名输入。
-        if (
-          authUser &&
-          query.direct === '1' &&
-          meta.images.some((image) => image.mime.startsWith('image/'))
-        ) {
+        if (authUser && query.direct === '1') {
           set.headers['cache-control'] = 'private, no-store'
-          try {
-            const outputs = await readDirectGenerationOutputs(task.id, authUser.id)
-            for (const output of outputs) {
-              const image = meta.images[output.position]
-              if (!output.key || image?.index !== output.position || image.mime !== output.mime)
-                continue
-              image.direct = {
-                url: durableMediaStore().sign(output.key, 'GET'),
-                bytes: output.bytes,
-              }
-              if (output.previewKey && output.previewBytes && output.previewBytes < output.bytes) {
-                image.preview = {
-                  url: durableMediaStore().sign(output.previewKey, 'GET'),
-                  bytes: output.previewBytes,
-                }
-              }
-            }
-          } catch {
-            // 直下不可用时仍要交付终态。不要把包含签名或存储配置的异常写进日志。
-            log.warn(
-              { event: 'queue.direct_download_unavailable', taskId: task.id },
-              'Serving result via queue',
-            )
-          }
+          await attachDirectGenerationOutputs(task.id, authUser.id, meta.images)
         }
         const degrade = task.request_payload.image26_degrade?.kind
         const degradeNotice = (IMAGE26_DEGRADE_KINDS as readonly string[]).includes(degrade ?? '')

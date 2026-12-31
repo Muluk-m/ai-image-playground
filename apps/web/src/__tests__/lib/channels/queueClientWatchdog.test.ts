@@ -153,6 +153,8 @@ describe('队列轮询与取图的超时、兜底', () => {
       if (url.pathname.endsWith('/submit')) return json({ request_id: 'rid-1', status: 'queued' })
       if (url.pathname.endsWith('/status'))
         return json({ ...completed, result: { images: [{ ...directImage, preview }] } })
+      if (url.pathname.endsWith('/rid-1') && url.searchParams.get('direct') === '1')
+        return json({ ...resultCompleted, images: [{ ...directImage, preview }] })
       paths.push(url.pathname)
       if (init?.signal) signals.push(init.signal)
       if (url.pathname === '/preview.webp') return small()
@@ -192,6 +194,23 @@ describe('队列轮询与取图的超时、兜底', () => {
     else
       expect(onFirstImage).toHaveBeenCalledWith({ bytes: Uint8Array.of(8, 9), mime: 'image/webp' })
     expect(paths.includes('/v1/queue/requests/rid-1/preview/0')).toBe(source !== 'direct')
+    release(imageResponse())
+    await vi.runAllTimersAsync()
+    expect((await done).images).toEqual(['data:image/png;base64,AQID'])
+    expect(onFirstImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('刷新后重取已完成任务，内存无预览时先显示归档小图，再交付原件', async () => {
+    const { reloadQueueImages } = await load()
+    let release!: (response: Response) => void
+    const slow = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    previewRoutes(() => slow, smallImage)
+    const onFirstImage = vi.fn()
+    const done = reloadQueueImages('rid-1', onFirstImage)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(onFirstImage).toHaveBeenCalledWith({ bytes: Uint8Array.of(8, 9), mime: 'image/webp' })
     release(imageResponse())
     await vi.runAllTimersAsync()
     expect((await done).images).toEqual(['data:image/png;base64,AQID'])

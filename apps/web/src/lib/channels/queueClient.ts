@@ -1224,7 +1224,7 @@ async function poll(
         now - startedAt >= WATCHDOG_ELAPSED_MS
       if (stalled && now - lastProbeAt >= WATCHDOG_REPEAT_MS) {
         lastProbeAt = now
-        const probe = new PollRequest()
+        const probe = new PollRequest(directImages)
         const meta = await probeResultMeta(base, requestId, probe)
         if (meta) {
           reportQueueStall('watchdog-result', requestId, {
@@ -1265,7 +1265,8 @@ async function fetchResultMeta(
   signal?: AbortSignal,
   completedImageResult = false,
 ): Promise<ResultResponse> {
-  const url = `${base}/v1/queue/requests/${requestId}`
+  const direct = completedImageResult ? '?direct=1' : ''
+  const url = `${base}/v1/queue/requests/${requestId}${direct}`
   const res = await authenticatedBffFetch(url, { signal })
   if (!res.ok) {
     if (completedImageResult && (await isMissingQueueResult(res, 'task_not_found'))) {

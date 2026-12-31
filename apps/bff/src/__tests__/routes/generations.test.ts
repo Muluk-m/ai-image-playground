@@ -722,6 +722,16 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
     new Uint8Array(original),
   )
   expect((await request(`${statusPath}?direct=1`, stranger)).status).toBe(404)
+  const retryPath = `/v1/queue/requests/${id}?direct=1`
+  const checkRetry = async () => {
+    const response = await request(retryPath, deviceB)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const [image] = (await response.json()).images
+    expect(await durable.read(new URL(image.preview.url).pathname.slice(1))).toEqual(small)
+    expect(image.direct.bytes).toBe(original.byteLength)
+    expect((await request(retryPath, stranger)).status).toBe(404)
+  }
+  await checkRetry()
   const sign = spyOn(durable, 'sign').mockImplementationOnce(() => {
     throw new Error('unavailable')
   })
@@ -746,6 +756,10 @@ it('没有项目的生成原件在临时任务清理后仍可跨设备读取', a
   expect((await request(`/v1/queue/requests/${id}/output/0`, deviceB)).status).toBe(200)
   const { purgeOldTasks } = await import('../../lib/maintenance')
   expect(await purgeOldTasks(-1)).toBe(1)
+  await checkRetry()
+  const archived = await request(`${statusPath}?direct=1`, deviceB)
+  expect(archived.headers.get('cache-control')).toContain('no-store')
+  expect((await archived.json()).result.images[0].preview.bytes).toBe(small.byteLength)
   const resumed = await request(`/v1/queue/requests/${id}/status`, deviceB)
   expect(resumed.status).toBe(200)
   expect(await resumed.json()).toMatchObject({
