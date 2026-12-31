@@ -94,7 +94,10 @@ it('一次刷新只发布完整的一页，列表不会逐行跳动', async () =
 })
 
 it('导入同页其他项目期间的本地改名不会被旧摘要覆盖', async () => {
-  const page = [{ ...summary(1), coverMediaId: 'video', coverIsVideo: true }, summary(2)]
+  const page: CloudProjectSummary[] = [
+    { ...summary(1), coverMediaId: 'video', coverIsVideo: true },
+    summary(2),
+  ]
   listCloudProjects.mockResolvedValueOnce({ projects: page, nextCursor: null })
   const original = projectRepository.importCloud.bind(projectRepository)
   const first = await original(page[0]!)
@@ -165,6 +168,46 @@ it('中间一条导入失败仍显示前后项目，重试同页能补齐且不�
       'p2',
       'p3',
     ])
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('列表返回前和同页导入期间恢复的云端项目都保留最新封面和名称', async () => {
+  const page = [summary(1), summary(2), summary(3)]
+  const original = projectRepository.importCloud.bind(projectRepository)
+  const restore = async (index: number) => {
+    const latest = {
+      ...summary(index),
+      name: `恢复${index}`,
+      updatedAt: 20000,
+      revision: 2,
+      coverMediaId: `cover${index}`,
+    }
+    const project = await original(latest)
+    useCanvasProjectStore.getState().updateListed(project)
+    useCanvasProjectStore.setState((state) => ({
+      cloudCatalog: { ...state.cloudCatalog, [latest.id]: latest },
+    }))
+  }
+  listCloudProjects.mockImplementationOnce(async () => {
+    await restore(1)
+    return { projects: page, nextCursor: null }
+  })
+  const spy = vi.spyOn(projectRepository, 'importCloud').mockImplementation(async (item) => {
+    if (item.id === page[2]!.id) await restore(2)
+    return original(item)
+  })
+  try {
+    await useCanvasProjectStore.getState().refreshCloud()
+    const state = useCanvasProjectStore.getState()
+    expect(projectCatalog(state.projects, state.cloudCatalog)).toMatchObject([
+      { name: '恢复1', cover: 'aip-media:cover1' },
+      { name: '恢复2', cover: 'aip-media:cover2' },
+      { name: 'p3' },
+    ])
+    const persisted = await projectRepository.list()
+    expect(persisted).toContainEqual(expect.objectContaining({ name: '恢复1' }))
   } finally {
     spy.mockRestore()
   }

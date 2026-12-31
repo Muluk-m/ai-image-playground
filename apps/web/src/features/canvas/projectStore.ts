@@ -128,7 +128,14 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
       const cursor = more ? get().cloudCursor : null
       // 翻页时游标没了就是已经到底：不能退回去重拉第一页。
       if (more && !cursor) return
-      const before = new Map(get().projects.map((project) => [project.id, project]))
+      const initial = get().projects
+      const before = new Map(initial.map((project) => [project.id, project]))
+      // 回收站恢复可能在请求或导入期间写入新摘要。落盘前和发布前都要核对。
+      const superseded = (summary: CloudProjectSummary) => {
+        const latest = get().cloudCatalog[summary.id]
+        if (!latest) return false
+        return latest.revision > summary.revision || latest.updatedAt > summary.updatedAt
+      }
       const page = await listCloudProjects(
         cursor ? { cursor } : { deletedSince: readDeletedThrough() },
       )
@@ -144,6 +151,11 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
       const restored: { project: CanvasProject; summary: CloudProjectSummary }[] = []
       let failed = false
       for (const summary of page.projects) {
+        if (superseded(summary)) continue
+        if (get().projects !== initial) {
+          const current = get().projects.find((item) => item.id === summary.id)
+          if (current !== before.get(summary.id) && (!current || current.cloud?.deleted)) continue
+        }
         try {
           restored.push({ project: await restoreCloudProject(summary), summary })
         } catch {
@@ -156,6 +168,7 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
         const positions = new Map(projects.map((project, index) => [project.id, index]))
         const cloudCatalog = { ...state.cloudCatalog }
         for (const { project, summary } of restored) {
+          if (superseded(summary)) continue
           const position = positions.get(project.id)
           const current = position === undefined ? undefined : projects[position]
           const previous = before.get(project.id)
