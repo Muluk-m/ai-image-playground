@@ -2437,14 +2437,23 @@ function Flow({
                         }
                         onFit={fit}
                         minimap={minimap}
-                        onMinimap={() => setMinimap(!minimap)}
+                        onMinimap={() => {
+                          timing.measure(minimap ? 'minimap_hide' : 'minimap_show')
+                          setMinimap(!minimap)
+                        }}
                         connections={connections}
                         onConnections={() => setConnections(!connections)}
-                        onArrange={arrange}
+                        onArrange={() => {
+                          timing.measure(arrangementActive ? 'arrange_revert' : 'arrange')
+                          arrange()
+                        }}
                         canArrange={snapshot.nodes.length > 1}
                         arranging={arrangementActive}
                         onKeepArrangement={keepArrangement}
-                        onRevertArrangement={revertArrangement}
+                        onRevertArrangement={() => {
+                          timing.measure('arrange_revert')
+                          revertArrangement()
+                        }}
                         onUndo={() => canvas.undo.undo()}
                         onRedo={() => canvas.undo.redo()}
                         canUndo={history.undo}

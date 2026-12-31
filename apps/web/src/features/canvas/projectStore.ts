@@ -58,8 +58,8 @@ interface ProjectState {
   activate(id: string, replaceRoute?: boolean): void
   resolve(id: string): Promise<CanvasProject>
   update(id: string, patch: Parameters<typeof projectRepository.update>[1]): Promise<void>
-  /** 目录里这一项换成新的（没有就补进去），云端摘要的名字与时间跟着走。 */
-  updateListed(project: CanvasProject, options?: { fromServerList?: boolean }): void
+  /** 目录里这一项换成新的（没有就补进去），云端摘要只跟随名称，保留封面时间。 */
+  updateListed(project: CanvasProject): void
   markDeleted(ids: readonly string[]): Promise<void>
   remove(id: string): Promise<void>
   /** 从没上过云端的项目第一次建就被项目数上限拒了：删掉本机那条，目录不列（BUG-54）。 */
@@ -128,6 +128,14 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
       const cursor = more ? get().cloudCursor : null
       // 翻页时游标没了就是已经到底：不能退回去重拉第一页。
       if (more && !cursor) return
+      const initial = get().projects
+      const before = new Map(initial.map((project) => [project.id, project]))
+      // 回收站恢复可能在请求或导入期间写入新摘要。落盘前和发布前都要核对。
+      const superseded = (summary: CloudProjectSummary) => {
+        const latest = get().cloudCatalog[summary.id]
+        if (!latest) return false
+        return latest.revision > summary.revision || latest.updatedAt > summary.updatedAt
+      }
       const page = await listCloudProjects(
         cursor ? { cursor } : { deletedSince: readDeletedThrough() },
       )
@@ -139,20 +147,48 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
           scopedStorageName(DELETED_THROUGH_KEY),
           String(page.deletedThrough),
         )
-      set((state) => ({
-        cloudCatalog: {
-          ...state.cloudCatalog,
-          ...Object.fromEntries(page.projects.map((one) => [one.id, one])),
-        },
-      }))
+      // 逐项恢复，单个会话补绑失败不影响同页其他项目。成功项一次发布。
+      const restored: { project: CanvasProject; summary: CloudProjectSummary }[] = []
+      let failed = false
       for (const summary of page.projects) {
-        const project = await restoreCloudProject(summary)
+        if (superseded(summary)) continue
+        if (get().projects !== initial) {
+          const current = get().projects.find((item) => item.id === summary.id)
+          if (current !== before.get(summary.id) && (!current || current.cloud?.deleted)) continue
+        }
+        try {
+          restored.push({ project: await restoreCloudProject(summary), summary })
+        } catch {
+          failed = true
+        }
         if (!isCurrent()) return
-        // 列表里读到的本来就在服务端总数里：翻页落下来的不能再加一遍。
-        get().updateListed(project, { fromServerList: true })
       }
-      // 总数最后落：上面删除、恢复回写时的增减已经包含在服务端这次的数里。
-      set({ cloudCursor: page.nextCursor, ...(page.totals ? { cloudTotals: page.totals } : {}) })
+      set((state) => {
+        const projects = [...state.projects]
+        const positions = new Map(projects.map((project, index) => [project.id, index]))
+        const cloudCatalog = { ...state.cloudCatalog }
+        for (const { project, summary } of restored) {
+          if (superseded(summary)) continue
+          const position = positions.get(project.id)
+          const current = position === undefined ? undefined : projects[position]
+          const previous = before.get(project.id)
+          let name = project.name
+          if (current !== previous) {
+            if (!current || current.cloud?.deleted || current.quotaRejected) continue
+            if (current.name !== previous?.name || current.cloud?.nameDirty) name = current.name
+          } else if (position === undefined) projects.push(project)
+          else if (!current?.quotaRejected) projects[position] = project
+          // 本机保存或改名不能改变远端封面的时间，否则旧封面会盖住新封面。
+          cloudCatalog[project.id] = name === summary.name ? summary : { ...summary, name }
+        }
+        return {
+          projects,
+          cloudCatalog,
+          cloudCursor: failed ? cursor : page.nextCursor,
+          cloudError: failed ? i18next.t('project.cloudListFailed', { ns: 'canvas' }) : null,
+          ...(page.totals ? { cloudTotals: page.totals } : {}),
+        }
+      })
     } catch {
       if (isCurrent()) set({ cloudError: i18next.t('project.cloudListFailed', { ns: 'canvas' }) })
     } finally {
@@ -309,16 +345,15 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
       }),
     )
   },
-  updateListed(project, options) {
+  updateListed(project) {
     set((state) => ({
-      cloudTotals:
-        state.cloudTotals && !options?.fromServerList
-          ? adjustProjectTotals(
-              state.cloudTotals,
-              state.projects.find((one) => one.id === project.id),
-              project,
-            )
-          : state.cloudTotals,
+      cloudTotals: state.cloudTotals
+        ? adjustProjectTotals(
+            state.cloudTotals,
+            state.projects.find((one) => one.id === project.id),
+            project,
+          )
+        : state.cloudTotals,
       projects: state.projects.some((one) => one.id === project.id)
         ? state.projects.map((one) =>
             // 被上限拒掉的那个只有 readmitRejected 能放回目录，别的回写不清这个标记。
@@ -335,7 +370,6 @@ export const useCanvasProjectStore = create<ProjectState>((set, get) => ({
             [project.id]: {
               ...state.cloudCatalog[project.id],
               name: project.name,
-              updatedAt: project.updatedAt,
             },
           }
         : state.cloudCatalog,
