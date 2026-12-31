@@ -558,6 +558,25 @@ it('does not resurrect a model removed while another creation mode is selected',
   })
 })
 
+it('offers removal only with an empty masked draft and lets the user edit the instruction', () => {
+  const shortcut = () =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent === '移除选中内容')
+  expect(shortcut()).toBeUndefined()
+  act(() =>
+    useStore.setState({
+      inputImages: [{ id: 'target', dataUrl: 'data:image/png;base64,AA' }],
+      maskDraft: { targetImageId: 'target', maskDataUrl: 'data:image/png;base64,AA', updatedAt: 1 },
+    }),
+  )
+  act(() => shortcut()!.click())
+  expect(getContentEditablePlainText(editor())).toContain('用与四周完全连续的背景自然填补')
+  expect(shortcut()).toBeUndefined()
+  type('移除物体并调暗背景')
+  expect(shortcut()).toBeUndefined()
+  expect(useStore.getState().prompt).toBe('移除物体并调暗背景')
+  act(() => useStore.setState({ inputImages: [], maskDraft: null, prompt: '' }))
+})
+
 it('removes a masked reference from the expanded stack', () => {
   act(() =>
     useStore.setState({

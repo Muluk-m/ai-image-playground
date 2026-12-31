@@ -216,6 +216,7 @@ async function executeTask(execution: TaskExecution): Promise<void> {
           hydratedRequest.mask ?? '',
           request.masked_original_size,
           request.masked_crop,
+          request.prompt_shaping?.original_prompt ?? request.prompt,
         )
       : undefined
     protectOutput = masked

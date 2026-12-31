@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { MASK_ERASE_INSTRUCTION } from '@image-playground/shared'
 import sharp from 'sharp'
 import {
   inspectMaskedAlignment,
@@ -253,13 +254,27 @@ it('removes a tint left by erasing an object on a solid background, preserving n
     }
   }
   const maskUrl = url(await encode(selection))
-  const protect = await protectMaskedOutput(url(await encode(raw)), maskUrl)
+  const original = url(await encode(raw))
+  const protect = await protectMaskedOutput(
+    original,
+    maskUrl,
+    undefined,
+    undefined,
+    MASK_ERASE_INSTRUCTION,
+  )
   const render = async (candidate: Buffer) =>
     sharp((await protect(await encode(candidate))).bytes)
       .raw()
       .toBuffer()
   expect((await render(fill)).equals(background)).toBe(true)
   const center = (150 * width + 150) * 4
+  for (const prompt of [undefined, '移除物体并调暗背景', MASK_ERASE_INSTRUCTION + '再调暗背景']) {
+    const edit = await protectMaskedOutput(original, maskUrl, undefined, undefined, prompt)
+    const output = await sharp((await edit(await encode(fill))).bytes)
+      .raw()
+      .toBuffer()
+    expect([...output.subarray(center, center + 3)]).toEqual([29, 76, 101])
+  }
   fill.set([35, 83, 118], center)
   expect((await render(fill))[center + 2]).toBe(118)
   const recolor = Buffer.from(background)
@@ -285,7 +300,13 @@ it('removes a tint left by erasing an object on a solid background, preserving n
   expect([...restored.subarray(center, center + 12)]).toEqual([
     34, 81, 104, 255, 38, 85, 108, 255, 39, 84, 108, 255,
   ])
-  const noObject = await protectMaskedOutput(url(await encode(background)), maskUrl)
+  const noObject = await protectMaskedOutput(
+    url(await encode(background)),
+    maskUrl,
+    undefined,
+    undefined,
+    MASK_ERASE_INSTRUCTION,
+  )
   const tinted = await noObject(await encode(fill))
   expect((await sharp(tinted.bytes).raw().toBuffer())[center]).toBe(29)
 })
