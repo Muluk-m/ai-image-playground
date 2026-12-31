@@ -235,6 +235,42 @@ it('smooths only inward while retaining full edits in the interior and original 
   expect(pixel(100, 100)).toEqual([0, 0, 255, 255])
 })
 
+it('removes a tint left by erasing an object on a solid background, preserving new detail', async () => {
+  const width = 256
+  const encode = (data: Buffer) =>
+    sharp(data, { raw: { width, height: width, channels: 4 } })
+      .png()
+      .toBuffer()
+  const background = Buffer.alloc(width * width * 4, Buffer.from([35, 83, 106, 255]))
+  const raw = Buffer.from(background)
+  const selection = Buffer.alloc(raw.length, 255)
+  const fill = Buffer.alloc(raw.length, Buffer.from([29, 76, 101, 255]))
+  for (let y = 80; y < 220; y++) {
+    for (let x = 80; x < 220; x++) {
+      const i = (y * width + x) * 4
+      selection[i + 3] = 0
+      if (x > 120 && x < 180 && y > 120 && y < 180) raw.set([240, 130, 25], i)
+    }
+  }
+  const maskUrl = url(await encode(selection))
+  const protect = await protectMaskedOutput(url(await encode(raw)), maskUrl)
+  const render = async (candidate: Buffer) =>
+    sharp((await protect(await encode(candidate))).bytes)
+      .raw()
+      .toBuffer()
+  expect((await render(fill)).equals(background)).toBe(true)
+  const center = (150 * width + 150) * 4
+  fill.set([35, 83, 118], center)
+  expect((await render(fill))[center + 2]).toBe(118)
+  const recolor = Buffer.from(background)
+  for (let i = 0; i < recolor.length; i += 4) if (!selection[i + 3]) recolor[i + 1] = 75
+  expect((await render(recolor))[center + 1]).toBe(75)
+  fill.set([29, 76, 101], center)
+  const noObject = await protectMaskedOutput(url(await encode(background)), maskUrl)
+  const tinted = await noObject(await encode(fill))
+  expect((await sharp(tinted.bytes).raw().toBuffer())[center]).toBe(29)
+})
+
 /** 256² 带纹理的原图，选区是两个 40×40 的方块（A 在左上、B 在右下）。 */
 async function twoRegionFixture() {
   const width = 256,

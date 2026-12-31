@@ -41,6 +41,50 @@ interface EditRegion {
   readonly core: Int32Array
 }
 
+/**
+ * 纯色底上移除物体时，模型有时把整片底色一起重画，圈外换回原图后就显出圈形色块。
+ * 只校正有明确证据的连通块：原图边缘是纯色、内部原有异色物体，候选内外都是同一片
+ * 轻微偏色的平涂。任何纹理、新细节或只在圈内发生的调色都保留。
+ */
+function restoreFlatFill(
+  region: EditRegion,
+  source: Pixels,
+  generated: Pixels,
+  boundary: Uint8Array,
+) {
+  const { width } = source.info
+  const { pixels } = region
+  const edge = pixels.find((i) => boundary[i] === 1)
+  if (edge === undefined) return false
+  const base = source.data.readUInt32BE(edge * 4)
+  if ((base & 255) !== 255) return false
+  const nearby = (data: Buffer, index: number, reference: Buffer, tolerance: number) => {
+    for (let c = 0; c < 3; c++)
+      if (Math.abs(data[index * 4 + c]! - reference[edge * 4 + c]!) > tolerance) return false
+    return true
+  }
+  if (!nearby(generated.data, edge, source.data, 16)) return false
+  let foreground = 0
+  for (const i of pixels) {
+    if (source.data[i * 4 + 3] !== 255 || !nearby(generated.data, i, generated.data, 4))
+      return false
+    if (boundary[i] !== 1) {
+      if (!nearby(source.data, i, source.data, maskedEditSettings.regions.changedDelta))
+        foreground++
+      continue
+    }
+    if (source.data.readUInt32BE(i * 4) !== base) return false
+    for (const n of [i - width, i + width, i - 1, i + 1]) {
+      if (boundary[n] !== 0 || Math.abs((n % width) - (i % width)) > 1) continue
+      if (source.data.readUInt32BE(n * 4) !== base || !nearby(generated.data, n, generated.data, 4))
+        return false
+    }
+  }
+  if (foreground < pixels.length * maskedEditSettings.regions.minChangedFraction) return false
+  for (const i of pixels) generated.data.writeUInt32BE(base, i * 4)
+  return true
+}
+
 /** 一组像素的变化量：颜色差超过阈值的比例，与每像素最大通道差的均值。 */
 interface ChangeStats {
   readonly fraction: number
@@ -277,6 +321,11 @@ export async function protectMaskedOutput(
     try {
       const fitted = await fitCandidate(candidate)
       const { generated, alignment, translation, fit, candidateWidth, candidateHeight } = fitted
+      let restoredFlatRegions = 0
+      if (boundary) {
+        for (const region of regions)
+          if (restoreFlatFill(region, source, generated, boundary)) restoredFlatRegions++
+      }
       const regionCheck = inspectRegions(generated)
       const output = Buffer.from(source.data)
       let outsideChangedPixels = 0
@@ -350,6 +399,7 @@ export async function protectMaskedOutput(
           translucentPixels: fitted.translucentPixels,
           regions: regions.length,
           regionsUnchanged: regionCheck.unchanged,
+          restoredFlatRegions,
           protectedNoiseFraction: Number(regionCheck.noiseFraction.toFixed(4)),
           protectedNoiseMeanDelta: Number(regionCheck.noiseMeanDelta.toFixed(2)),
         },
