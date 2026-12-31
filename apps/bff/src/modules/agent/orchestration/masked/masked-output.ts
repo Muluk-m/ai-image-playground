@@ -44,7 +44,7 @@ interface EditRegion {
 /**
  * 纯色底上移除物体时，模型有时把整片底色一起重画，圈外换回原图后就显出圈形色块。
  * 只校正有明确证据的连通块：原图边缘是纯色、内部原有异色物体，候选内外都是同一片
- * 轻微偏色的平涂。按圈外均色判断偏色，逐像素保留偏离底色的细节。
+ * 轻微偏色的平涂。整体平移各通道，让底色与原图一致，同时保留浅色纹理的相对反差。
  */
 function restoreFlatFill(
   region: EditRegion,
@@ -93,18 +93,14 @@ function restoreFlatFill(
     const mean = outside[c]! / samples
     if (Math.abs(inside[c]! / pixels.length - mean) > 1) return false
     drift = Math.max(drift, Math.abs(mean - source.data[edge * 4 + c]!))
-    outside[c] = Math.round(mean)
+    outside[c] = source.data[edge * 4 + c]! - Math.round(mean)
   }
   if (drift < 1 || drift > 16) return false
-  // 编码噪声不应导致整块跳过校正。偏离底色超过 3 级的像素保留模型输出。
   for (const i of pixels) {
-    const offset = i * 4
-    if (
-      Math.abs(generated.data[offset]! - outside[0]!) <= 3 &&
-      Math.abs(generated.data[offset + 1]! - outside[1]!) <= 3 &&
-      Math.abs(generated.data[offset + 2]! - outside[2]!) <= 3
-    )
-      generated.data.writeUInt32BE(base, offset)
+    for (let c = 0; c < 3; c++) {
+      const offset = i * 4 + c
+      generated.data[offset] = Math.max(0, Math.min(255, generated.data[offset]! + outside[c]!))
+    }
   }
   return true
 }
@@ -442,7 +438,7 @@ export async function protectMaskedOutput(
   const top = crop?.top ?? 0
   const box = `(${minX - left},${minY - top}) 到 (${maxX - left},${maxY - top})`
   const selectionNote =
-    `对第 1 张输入图做局部重绘。以该图左上角为像素原点，蒙版透明区位于 ${box}，仅以透明区为可编辑范围。` +
+    `对第 1 张输入图做局部重绘。以该图左上角为像素原点，以下坐标无需换算。蒙版透明区位于 ${box}，仅以透明区为可编辑范围。` +
     '保持构图、比例和位置，只改指定内容。移除物体时延续周围背景的颜色、光照和纹理，保持边缘连贯，避免白块、贴片和遮挡。'
   return Object.assign(transform, { selectionNote })
 }
