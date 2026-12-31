@@ -1189,7 +1189,7 @@ export default function MaskEditorModal() {
                 variant="outline"
                 size="xs"
                 onClick={handleExpand}
-                disabled={!isReady || isSaving || (!canUndo && !session?.maskDataUrl)}
+                disabled={!isReady || isSaving}
               >
                 {t('mask.expand', { pixels: expandRadius })}
               </Button>

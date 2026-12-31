@@ -44,7 +44,7 @@ interface EditRegion {
 /**
  * 纯色底上移除物体时，模型有时把整片底色一起重画，圈外换回原图后就显出圈形色块。
  * 只校正有明确证据的连通块：原图边缘是纯色、内部原有异色物体，候选内外都是同一片
- * 轻微偏色的平涂。任何纹理、新细节或只在圈内发生的调色都保留。
+ * 轻微偏色的平涂。候选圈内的色域不能超出紧邻的圈外底色，避免抹掉低对比度细节。
  */
 function restoreFlatFill(
   region: EditRegion,
@@ -64,6 +64,8 @@ function restoreFlatFill(
     return true
   }
   if (!nearby(generated.data, edge, source.data, 16)) return false
+  const low = [255, 255, 255]
+  const high = [0, 0, 0]
   let foreground = 0
   for (const i of pixels) {
     if (source.data[i * 4 + 3] !== 255 || !nearby(generated.data, i, generated.data, 4))
@@ -76,11 +78,26 @@ function restoreFlatFill(
     if (source.data.readUInt32BE(i * 4) !== base) return false
     for (const n of [i - width, i + width, i - 1, i + 1]) {
       if (boundary[n] !== 0 || Math.abs((n % width) - (i % width)) > 1) continue
-      if (source.data.readUInt32BE(n * 4) !== base || !nearby(generated.data, n, generated.data, 4))
+      if (
+        source.data.readUInt32BE(n * 4) !== base ||
+        generated.data.readUInt32BE(n * 4) === base ||
+        !nearby(generated.data, n, generated.data, 4)
+      )
         return false
+      for (let c = 0; c < 3; c++) {
+        const value = generated.data[n * 4 + c]!
+        low[c] = Math.min(low[c]!, value)
+        high[c] = Math.max(high[c]!, value)
+      }
     }
   }
   if (foreground < pixels.length * maskedEditSettings.regions.minChangedFraction) return false
+  for (const i of pixels) {
+    for (let c = 0; c < 3; c++) {
+      const value = generated.data[i * 4 + c]!
+      if (value < low[c]! || value > high[c]!) return false
+    }
+  }
   for (const i of pixels) generated.data.writeUInt32BE(base, i * 4)
   return true
 }

@@ -265,6 +265,13 @@ it('removes a tint left by erasing an object on a solid background, preserving n
   const recolor = Buffer.from(background)
   for (let i = 0; i < recolor.length; i += 4) if (!selection[i + 3]) recolor[i + 1] = 75
   expect((await render(recolor))[center + 1]).toBe(75)
+  for (let i = 0; i < recolor.length; i += 4) if (!selection[i + 3]) recolor[i + 1] = 79
+  recolor[center + 1] = 75
+  const subtle = await render(recolor)
+  expect(subtle[center + 1]).toBe(75)
+  expect(subtle[center + 5]).toBe(79)
+  fill.set([29, 72, 101], center)
+  expect((await render(fill))[center + 1]).toBe(72)
   fill.set([29, 76, 101], center)
   const noObject = await protectMaskedOutput(url(await encode(background)), maskUrl)
   const tinted = await noObject(await encode(fill))

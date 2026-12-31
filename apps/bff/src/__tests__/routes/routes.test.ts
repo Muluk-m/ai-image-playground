@@ -321,7 +321,8 @@ describe('BFF queue routes', () => {
     expect(form.get('prompt')).toContain('mask edit')
     expect(form.get('prompt')).toContain('(512,384)')
     expect(form.get('prompt')).toContain('延续周围背景')
-    expect(storedTask?.request_payload.prompt).not.toContain('延续周围背景')
+    const [executed] = await selectTestTasks(db).where(eq(schema.tasks.id, id))
+    expect(executed?.request_payload.prompt).toBe('mask edit')
   })
 
   it('archives output bytes and serves object references without retaining base64', async () => {
