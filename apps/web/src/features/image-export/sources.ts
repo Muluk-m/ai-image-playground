@@ -1,6 +1,6 @@
 import { authenticatedBffFetch } from '../../lib/authClient'
 import { fetchImageDataUrl, queueOutputUrl } from '../../lib/channels/queueClient'
-import { resolveMediaSource } from '../../lib/cloudMedia'
+import { mediaIdentity, resolveMediaBlob } from '../../lib/cloudMedia'
 import { loadImageOriginal } from '../../lib/imageSource'
 import { bffBaseUrl } from '../../lib/runtimeConfig'
 import { isVideoTask, taskVideoOutputUrl } from '../../lib/taskVideo'
@@ -13,8 +13,8 @@ import type { ExportSource } from './export'
 
 export async function originalBlob(source: string, signal?: AbortSignal): Promise<Blob> {
   signal?.throwIfAborted()
-  const resolved = await resolveMediaSource(source, 'original', true)
-  const response = await fetch(resolved, { signal })
+  if (mediaIdentity(source)) return resolveMediaBlob(source, 'original', true, signal)
+  const response = await fetch(source, { signal })
   if (!response.ok) throw new Error('Original image unavailable')
   return response.blob()
 }
@@ -46,7 +46,8 @@ export function taskExportSources(tasks: readonly TaskRecord[]): ExportSource[] 
       media: 'image' as const,
       load: async (signal?: AbortSignal) => {
         signal?.throwIfAborted()
-        const source = await loadImageOriginal(ref)
+        // 云原图交给 originalBlob 订阅，避免先做一次不可取消的 Base64 解析。
+        const source = mediaIdentity(ref) ? ref : await loadImageOriginal(ref)
         if (!source) throw new Error('Original image unavailable')
         return originalBlob(source, signal)
       },

@@ -1,3 +1,4 @@
+import { cancellable } from '../cancellable'
 import { inspectImage } from './header'
 import {
   IMAGE_PREPROCESSING,
@@ -24,27 +25,6 @@ function encode(canvas: Surface, type: string, quality?: number): Promise<Blob> 
           quality,
         ),
       )
-}
-function cancellable<T>(work: Promise<T>, signal?: AbortSignal, cancel?: () => void): Promise<T> {
-  if (!signal) return work
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      cancel?.()
-      reject(signal.reason)
-    }
-    signal.addEventListener('abort', abort, { once: true })
-    work.then(
-      (value) => {
-        signal.removeEventListener('abort', abort)
-        resolve(value)
-      },
-      (error) => {
-        signal.removeEventListener('abort', abort)
-        reject(error)
-      },
-    )
-    if (signal.aborted) abort()
-  })
 }
 async function decode(
   blob: Blob,

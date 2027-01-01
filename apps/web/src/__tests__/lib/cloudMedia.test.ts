@@ -11,6 +11,7 @@ const id = (n: number) => `aip-media:${String(n).padStart(8, '0')}-1111-4111-811
 let release: Array<() => void>
 let holding: boolean
 let accessed: string[]
+let pending: Promise<unknown>[]
 
 it('shares original pixels between viewers without encoding until a string consumer requests them', async () => {
   holding = false
@@ -30,10 +31,38 @@ it('shares original pixels between viewers without encoding until a string consu
   }
 })
 
+it('stops waiting for shared Base64 conversion without interrupting the other reader', async () => {
+  holding = false
+  const ref = id(91874)
+  await resolveMediaBlob(ref)
+  const read = FileReader.prototype.readAsDataURL
+  let finish!: () => void
+  const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
+    this: FileReader,
+    blob: Blob,
+  ) {
+    finish = () => read.call(this, blob)
+  })
+  const gone = new AbortController()
+  try {
+    const first = resolveMediaSource(ref, 'original', true, gone.signal)
+    const other = resolveMediaSource(ref)
+    await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1))
+    gone.abort()
+    await expect(first).rejects.toBe(gone.signal.reason)
+    finish()
+    await expect(other).resolves.toContain('data:')
+    expect(reader).toHaveBeenCalledTimes(1)
+  } finally {
+    reader.mockRestore()
+  }
+})
+
 beforeEach(() => {
   release = []
   holding = true
   accessed = []
+  pending = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -55,6 +84,8 @@ beforeEach(() => {
 afterEach(async () => {
   holding = false
   for (const resume of release) resume()
+  // 即使取消断言失败，也先放完被拦住的请求，别让它们用到下一个用例的 fetch。
+  await Promise.allSettled(pending)
   vi.unstubAllGlobals()
 })
 
@@ -120,12 +151,13 @@ it('滑走的预览不再占队：先取眼前的；滑回来能重新取，还�
   const shared = resolveMediaSource(id(48), 'preview', false, gone.signal)
   const sharedElsewhere = resolveMediaSource(id(48), 'preview')
   const visible = resolveMediaSource(id(49), 'preview')
+  pending = [...running, abandoned, shared, sharedElsewhere, visible]
   await new Promise((resolve) => setTimeout(resolve, 20))
   gone.abort()
-  const rejected = expect(abandoned).rejects.toThrow('no longer needed')
+  // 不等空位；同一信号上的两处都应退出，另一处对 48 的订阅保留。
+  await Promise.all([abandoned, shared].map((p) => expect(p).rejects.toBe(gone.signal.reason)))
 
   release.shift()?.()
-  await rejected
   await vi.waitFor(() => expect(accessed).toHaveLength(7))
   expect(accessed[6]).toContain('00000048')
 
@@ -133,7 +165,7 @@ it('滑走的预览不再占队：先取眼前的；滑回来能重新取，还�
   holding = false
   for (const resume of release) resume()
   await expect(again).resolves.toContain('data:')
-  await Promise.all([...running, shared, sharedElsewhere, visible])
+  await Promise.all([...running, sharedElsewhere, visible])
   expect(accessed.filter((url) => url.includes('00000047'))).toHaveLength(1)
 })
 
@@ -148,7 +180,7 @@ it('原图最多两路同时下载', async () => {
   expect(accessed).toHaveLength(3)
 })
 
-it('还在排队时滑走又滑回，沿用原来的请求，不被放弃', async () => {
+it('还在排队时滑走又滑回，原调用立即退出，新调用只回源一次', async () => {
   const running = [71, 72, 73, 74, 75, 76].map((n) => resolveMediaSource(id(n), 'preview'))
   await vi.waitFor(() => expect(accessed).toHaveLength(6))
   const gone = new AbortController()
@@ -156,9 +188,31 @@ it('还在排队时滑走又滑回，沿用原来的请求，不被放弃', asyn
   await new Promise((resolve) => setTimeout(resolve, 20))
   gone.abort()
   const back = resolveMediaSource(id(77), 'preview')
+  pending = [...running, first, back]
+  await expect(first).rejects.toBe(gone.signal.reason)
   holding = false
   for (const resume of release) resume()
   await expect(back).resolves.toContain('data:')
-  await Promise.all([...running, first])
+  await Promise.all(running)
   expect(accessed.filter((url) => url.includes('00000077'))).toHaveLength(1)
+})
+
+it('取消排队中的紧急原图不会占用下一席，也不会让重试继承插队资格', async () => {
+  const running = [81, 82].map((n) => resolveMediaBlob(id(n)))
+  await vi.waitFor(() => expect(accessed).toHaveLength(2))
+  const next = resolveMediaBlob(id(83))
+  const gone = new AbortController()
+  const queued = resolveMediaBlob(id(84), 'original', true, gone.signal)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  gone.abort()
+  const retry = resolveMediaBlob(id(84))
+  pending = [...running, next, queued, retry]
+  await expect(queued).rejects.toBe(gone.signal.reason)
+  release.shift()?.()
+  await vi.waitFor(() => expect(accessed).toHaveLength(3))
+  expect(accessed[2]).toContain('00000083')
+  holding = false
+  for (const resume of release) resume()
+  await Promise.all([...running, next, retry])
+  expect(accessed.filter((url) => url.includes('00000084'))).toHaveLength(1)
 })
