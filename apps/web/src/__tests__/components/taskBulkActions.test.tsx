@@ -119,6 +119,17 @@ it('展示已选数量、Esc 退出选择，且批量收藏无需弹窗确认直
   expect(useStore.getState().selectedTaskIds).toEqual([])
 })
 
+it('可见作品全在生成中时不出现「全选 0 条」', () => {
+  useStore.setState({
+    tasks: [task('a', { status: 'running' }), task('b', { status: 'running' })],
+    platformGenerations: [],
+    selectedTaskIds: [],
+  })
+  act(() => root.render(<TaskBulkActions visibleTaskIds={['a', 'b']} selecting toolbar={host} />))
+  expect(host.textContent).not.toContain('全选 0 条')
+  expect(host.querySelector('[aria-label="全选当前可见"]')).toBeNull()
+})
+
 it('全选不带生成中的作品', () => {
   useStore.setState({
     tasks: [task('a', { status: 'done' }), task('b', { status: 'running' }), task('c')],

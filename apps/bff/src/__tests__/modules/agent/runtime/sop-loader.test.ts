@@ -9,7 +9,10 @@ process.env.OPERATOR_CONFIG_FILE = resolve(
   '../../../agent-video-operator-config.json',
 )
 
-const { agentSkills, ensureAgentSkills } = await import('../../../../lib/agent/skills')
+const { agentSkills, ensureAgentSkills, imagePresetSkillContent } = await import(
+  '../../../../lib/agent/skills'
+)
+const { IMAGE_PRESETS, imagePreset } = await import('@image-playground/shared')
 const { buildSopSystemPrompt, loadSkillSopBundle } = await import(
   '../../../../modules/agent/runtime/sop-loader'
 )
@@ -30,6 +33,25 @@ describe('sop-loader', () => {
     expect(bundle.title).toBe(shipped!.title)
     expect(bundle.body.length).toBeGreaterThan(0)
     expect(bundle.body.startsWith('---')).toBe(false)
+  })
+
+  it('appends the same image preset constraints the canvas agent uses', async () => {
+    await ensureAgentSkills()
+    const preset = IMAGE_PRESETS[0]!
+    const skill = agentSkills('image').find((one) => one.name === preset.skillName)
+    expect(skill).toBeDefined()
+
+    const bundle = await loadSkillSopBundle({
+      mode: 'image',
+      skillName: preset.skillName,
+    })
+
+    expect(bundle.found).toBe(true)
+    expect(bundle.body).toContain('## 默认出图约束')
+    expect(bundle.body).toContain(preset.instruction)
+    const stripped = skill!.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim()
+    expect(bundle.body).toBe(imagePresetSkillContent(skill!.name, stripped))
+    expect(imagePreset(preset.skillName)?.instruction).toBe(preset.instruction)
   })
 
   it('returns found=false cleanly for unknown skills without throwing', async () => {

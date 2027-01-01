@@ -122,15 +122,16 @@ export default function TaskBulkActions({
     return selectableIds.every((id) => selected.has(id))
   }, [selectableIds, selectedTaskIds])
   const allSelected = matching ? Boolean(everything) : loadedSelected
+  const canSelectAll = matching ? matching.count > 0 : selectableIds.length > 0
 
   const handleSelectAllToggle = useCallback(() => {
     if (allSelected) clearSelection()
-    else {
+    else if (canSelectAll) {
       const ids = [...selectableIds]
       setSelectedTaskIds(ids)
       setMatchingAll(matching ? { key: matching.key, ids } : null)
     }
-  }, [allSelected, selectableIds, clearSelection, setSelectedTaskIds, matching])
+  }, [allSelected, canSelectAll, selectableIds, clearSelection, setSelectedTaskIds, matching])
 
   const handleToggleFavorite = useCallback(() => {
     if (selectedTasks.length === 0) return
@@ -226,31 +227,32 @@ export default function TaskBulkActions({
           {t('bulk.selectedCount', { count: animatedCount ?? selectedCount })}
         </span>
         <div className="mx-1 h-5 w-px bg-muted" />
-        {matching && !everything ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            type="button"
-            onClick={handleSelectAllToggle}
-            className="rounded-full text-primary hover:text-primary"
-          >
-            {t('bulk.selectAllMatching', { count: matching.count })}
-          </Button>
-        ) : (
-          <Hint tooltip={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}>
+        {(canSelectAll || allSelected) &&
+          (matching && !everything ? (
             <Button
-              autoTooltip={false}
               variant="ghost"
-              size="icon-sm"
+              size="xs"
               type="button"
               onClick={handleSelectAllToggle}
-              className="text-primary transition-colors hover:text-primary"
-              aria-label={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}
+              className="rounded-full text-primary hover:text-primary"
             >
-              <Icon name={allSelected ? 'check' : 'selectRectangle'} filled={allSelected} />
+              {t('bulk.selectAllMatching', { count: matching.count })}
             </Button>
-          </Hint>
-        )}
+          ) : (
+            <Hint tooltip={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}>
+              <Button
+                autoTooltip={false}
+                variant="ghost"
+                size="icon-sm"
+                type="button"
+                onClick={handleSelectAllToggle}
+                className="text-primary transition-colors hover:text-primary"
+                aria-label={allSelected ? t('bulk.deselectAll') : t('bulk.selectAllVisible')}
+              >
+                <Icon name={allSelected ? 'check' : 'selectRectangle'} filled={allSelected} />
+              </Button>
+            </Hint>
+          ))}
         {!everything && selectedCount > 0 && (
           <>
             <div className="mx-1 h-5 w-px bg-muted" />
@@ -314,9 +316,11 @@ export default function TaskBulkActions({
       {toolbar &&
         createPortal(
           <>
-            <Button type="button" variant="outline" size="xs" onClick={handleSelectAllToggle}>
-              {selectAllLabel}
-            </Button>
+            {(canSelectAll || allSelected) && (
+              <Button type="button" variant="outline" size="xs" onClick={handleSelectAllToggle}>
+                {selectAllLabel}
+              </Button>
+            )}
             <Button
               type="button"
               variant="destructive"

@@ -34,9 +34,12 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetcher)
 })
 
-afterEach(() => {
+afterEach(async () => {
+  const { setClientStorageScope } = await import('../../lib/authScope')
+  setClientStorageScope(null)
   vi.unstubAllGlobals()
   vi.resetModules()
+  vi.doUnmock('../../lib/db')
 })
 
 it('刷新之后同一张图直接读本机，不再回源', async () => {
@@ -107,6 +110,42 @@ it('a cold display fetches only the small preview', async () => {
   expect(fetcher.mock.calls.map(([url]) => String(url))).not.toContain(
     'https://media.example/original',
   )
+})
+
+it('排队落盘期间换账号，不会把旧账号的图写进新账号缓存', async () => {
+  vi.resetModules()
+  const { setClientStorageScope } = await import('../../lib/authScope')
+  setClientStorageScope('alice')
+
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let pruneCalls = 0
+  vi.doMock('../../lib/db', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../lib/db')>()
+    return {
+      ...actual,
+      pruneCachedMedia: async (budget: number) => {
+        pruneCalls += 1
+        if (pruneCalls === 1) await held
+        return actual.pruneCachedMedia(budget)
+      },
+    }
+  })
+
+  const media = await import('../../lib/cloudMedia')
+  const first = media.resolveMediaSource(ref(31), 'preview')
+  await vi.waitFor(() => expect(pruneCalls).toBe(1))
+  const second = media.resolveMediaSource(ref(32), 'preview')
+  await vi.waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(4))
+  setClientStorageScope('bob')
+  release()
+  await Promise.all([first, second])
+
+  const { getCachedMedia } = await import('../../lib/db')
+  expect(await getCachedMedia(`${ref(31).slice(10)}:preview`)).toBeUndefined()
+  expect(await getCachedMedia(`${ref(32).slice(10)}:preview`)).toBeUndefined()
 })
 
 it('没超上限时一个会话只扫一次缓存表，不随每张图重扫', async () => {
