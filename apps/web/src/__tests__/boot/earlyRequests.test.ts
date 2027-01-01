@@ -5,7 +5,9 @@ import { EARLY_REQUESTS_KEY, LAST_USER_KEY } from '../../boot/constants'
 import { takeEarlyCapabilities, takeEarlyUser } from '../../boot/earlyRequests'
 import * as inline from '../../boot/earlyRequestsPlugin'
 import {
+  accessRefreshDue,
   discardStartupUser,
+  noteBrowserSession,
   preloadCurrentUser,
   shouldProbeSession,
   takeStartupUser,
@@ -46,12 +48,15 @@ beforeEach(() => {
 
 afterEach(async () => {
   discardStartupUser()
+  noteBrowserSession(null)
   Reflect.deleteProperty(window, EARLY_REQUESTS_KEY)
   localStorage.clear()
   document.cookie = `${USER_SESSION_HINT_COOKIE}=; max-age=0`
   history.replaceState(null, '', '/')
   await bootstrapClientCapabilities(false, '')
+  vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 it('starts config, capabilities and the session lookup once, and the app reuses all three', async () => {
@@ -134,6 +139,40 @@ it('times out a hanging config request without AbortSignal.timeout', async () =>
   }
 })
 
+it.each([
+  [
+    'network failure',
+    () => {
+      throw new TypeError('offline')
+    },
+  ],
+  ['server error', () => Response.json({ error: 'unavailable' }, { status: 503 })],
+])('retries capabilities immediately when the early request hits a %s', async (_name, fail) => {
+  vi.useFakeTimers()
+  try {
+    let attempts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.endsWith('/runtime-config.json')) return config()
+        if (input.endsWith('/api/capabilities')) {
+          attempts++
+          if (attempts === 1) return fail()
+          return Response.json({ ...allCapabilitiesOff(), 'accounts:login': true })
+        }
+        return me()
+      }),
+    )
+    run()
+    await loadRuntimeConfig()
+    await bootstrapClientCapabilities(true, BASE, true)
+    expect(attempts).toBe(2)
+    expect(isClientCapabilityEnabled('accounts:login')).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('cancels a hanging early capability request once a retry answers', async () => {
   vi.useFakeTimers()
   try {
@@ -184,12 +223,65 @@ it('asks for the user again after a network failure but keeps an unauthorized an
 })
 
 it('drops the early user when another tab switched accounts before the app started', async () => {
+  const farExpiry = Date.now() + 7 * 24 * 60 * 60 * 1000
+  const soonExpiry = Date.now() + 60_000
+  const other = { id: 'someone-else', username: 'other' }
   localStorage.setItem(LAST_USER_KEY, JSON.stringify(USER.id))
+  me = async () => Response.json({ user: USER, access_expires_at: soonExpiry })
   run()
   await loadRuntimeConfig()
-  localStorage.setItem(LAST_USER_KEY, JSON.stringify('someone-else'))
+  await vi.waitFor(() => expect(count('/api/auth/me')).toBe(1))
+  localStorage.setItem(LAST_USER_KEY, JSON.stringify(other.id))
+  me = async () => Response.json({ user: other, access_expires_at: farExpiry })
   preloadCurrentUser()
-  expect(takeStartupUser()).toBeNull()
+  await vi.waitFor(() => expect(count('/api/auth/me')).toBe(2))
+  expect(accessRefreshDue()).toBe(false)
+  await expect(takeStartupUser()).resolves.toEqual(other)
+  expect(count('/api/auth/me')).toBe(2)
+})
+
+it('ignores an early user older than five seconds and reuses the fresh lookup', async () => {
+  const farExpiry = Date.now() + 7 * 24 * 60 * 60 * 1000
+  const soonExpiry = Date.now() + 60_000
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  localStorage.setItem(LAST_USER_KEY, JSON.stringify(USER.id))
+  me = async () => Response.json({ user: USER, access_expires_at: soonExpiry })
+  run()
+  await loadRuntimeConfig()
+  await vi.waitFor(() => expect(count('/api/auth/me')).toBe(1))
+  now += 5_001
+  me = async () => Response.json({ user: USER, access_expires_at: farExpiry })
+  preloadCurrentUser()
+  await vi.waitFor(() => expect(count('/api/auth/me')).toBe(2))
+  expect(accessRefreshDue()).toBe(false)
+  await expect(takeStartupUser()).resolves.toEqual(USER)
+  expect(count('/api/auth/me')).toBe(2)
+})
+
+it('reuses the fallback user lookup after the early request fails later', async () => {
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
+  localStorage.setItem(LAST_USER_KEY, JSON.stringify(USER.id))
+  let rejectEarly: (error: Error) => void = () => {}
+  const pending = new Promise<Response>((_resolve, reject) => {
+    rejectEarly = reject
+  })
+  let meCalls = 0
+  me = async () => {
+    meCalls++
+    if (meCalls === 1) return pending
+    return Response.json({ user: USER })
+  }
+  run()
+  await loadRuntimeConfig()
+  now += 4_000
+  preloadCurrentUser()
+  now += 2_000
+  rejectEarly(new TypeError('offline'))
+  await vi.waitFor(() => expect(count('/api/auth/me')).toBe(2))
+  await expect(takeStartupUser()).resolves.toEqual(USER)
+  expect(count('/api/auth/me')).toBe(2)
 })
 
 it('only talks to the API origin configured for this site', async () => {

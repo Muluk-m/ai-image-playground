@@ -184,6 +184,7 @@ async function requestManifest(
         pending++
         if (delay !== undefined) retryTimer = setTimeout(start, delay)
         // Keep earlier requests alive: cancelling at 5/10/15s discards every 16s response.
+        const usedEarly = early !== undefined
         void (async () => {
           const first = early?.response
           early = undefined
@@ -215,6 +216,12 @@ async function requestManifest(
           (error: unknown) => {
             pending--
             if (settled) return
+            // 提前请求已经失败时立刻发正式请求，不要按第 0 次尝试干等 5 秒。
+            if (usedEarly && retryable && started === 1) {
+              clearTimeout(retryTimer)
+              start()
+              return
+            }
             if (pending === 0 && (!retryable || started > CAPABILITY_RETRY_DELAYS_MS.length))
               finish(() => reject(error))
           },
