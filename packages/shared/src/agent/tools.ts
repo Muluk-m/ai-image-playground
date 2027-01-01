@@ -90,6 +90,7 @@ export type AgentToolStatus =
  * - `result_unknown`：执行者中途丢了，或上游的结局查不到；上游可能已经出图、已经计费，
  *   不能原样重试（ADR 0009），不给出路。
  * - `insufficient_credits` / `quota_exceeded`：钱或额度不够，出路是充值。
+ * - `storage_full`：用户云端存储空间已满，生成结果存不下；出路是清理作品或素材，原样重试仍会失败。
  * - `authentication_required`：没登录，出路是登录。
  * - `invalid_params`：模型给的参数本身不成立（图片 id 不存在、违反选区约束、张数越界），
  *   出路是让智能体换个做法重新处理。
@@ -110,6 +111,7 @@ export type AgentToolErrorCode =
   | 'result_unknown'
   | 'insufficient_credits'
   | 'quota_exceeded'
+  | 'storage_full'
   | 'authentication_required'
   | 'invalid_params'
   | 'source_unavailable'
@@ -126,6 +128,7 @@ export const AGENT_TOOL_ERROR_CODES: readonly AgentToolErrorCode[] = [
   'result_unknown',
   'insufficient_credits',
   'quota_exceeded',
+  'storage_full',
   'authentication_required',
   'invalid_params',
   'source_unavailable',
@@ -153,6 +156,8 @@ export function taskFailureCode(errorType: TaskErrorType | null | undefined): Ag
       return 'invalid_params'
     case 'content_policy':
       return 'content_policy'
+    case 'storage_quota_exceeded':
+      return 'storage_full'
     case 'model_unavailable':
       return 'model_unavailable'
     case 'upstream_no_image':

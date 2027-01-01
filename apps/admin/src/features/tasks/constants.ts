@@ -62,6 +62,7 @@ export const ERROR_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'rate_limited', label: '上游限流' },
   { value: 'content_policy', label: '内容审核拒绝' },
   { value: 'model_unavailable', label: '模型不可用' },
+  { value: 'storage_quota_exceeded', label: '云端存储已满' },
   { value: 'upstream_result_unknown', label: '结果未确认' },
   { value: 'unknown', label: '未分类' },
 ]
