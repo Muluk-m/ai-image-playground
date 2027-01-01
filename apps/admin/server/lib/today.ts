@@ -3,7 +3,6 @@ import {
   exportGenerationTasks as readExportGenerationTasks,
   getGenerationOverview as readGenerationOverview,
   getGenerationTasks as readGenerationTasks,
-  getGenerationUsers as readGenerationUsers,
   getOverviewActivity as readOverviewActivity,
   getTodayOverview as readTodayOverview,
   TaskQueryError,
@@ -13,7 +12,6 @@ import type {
   GenerationTaskFilters,
   GenerationTaskItem,
   GenerationTasksResult,
-  GenerationUsersOverview,
   OverviewActivityResult,
   TimeWindow,
   TodayOverviewResult,
@@ -35,10 +33,6 @@ export function getTodayOverview(now = Date.now()): Promise<TodayOverviewResult>
 
 export function getGenerationOverview(window: TimeWindow): Promise<TodayOverviewResult> {
   return readGenerationOverview(getDbHandle(), window)
-}
-
-export function getGenerationUsers(window: TimeWindow): Promise<GenerationUsersOverview> {
-  return readGenerationUsers(getDbHandle(), window)
 }
 
 async function readOverviewServerErrors(
