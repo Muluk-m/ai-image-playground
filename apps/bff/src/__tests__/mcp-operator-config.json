@@ -1,0 +1,8 @@
+{
+  "capabilities": {
+    "accounts:login": true,
+    "accounts:sync": true,
+    "cli:api": true
+  },
+  "quotas": { "sync:user-projects": 30 }
+}

@@ -1,4 +1,5 @@
 import {
+  canvasNodeSourceData,
   canvasOrigin,
   connectCanvasNodes,
   createCanvasGroup,
@@ -12,12 +13,13 @@ import {
 import { expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
+  applyCanvasRunFixChoice,
   buildNodeBatch,
   executeNodeBatch,
   type NodeBatchInput,
   stageAuthorizedImageInputs,
 } from '../../../../features/canvas/lib/nodeBatch'
-import { INITIAL_VIDEO_DRAFT } from '../../../../features/video/store'
+import { INITIAL_VIDEO_DRAFT, useVideoStore } from '../../../../features/video/store'
 import { DEFAULT_SETTINGS, normalizeSettings } from '../../../../lib/apiProfiles'
 import { setChannels } from '../../../../lib/channels/channelStore'
 import { composerImageRate } from '../../../../lib/imageCharge'
@@ -525,4 +527,167 @@ it.each([
     setChannels([])
     doc.destroy()
   }
+})
+
+it('assembles run review warnings and video_spec fix choices', () => {
+  const { doc, input } = setup()
+  const support = VIDEO_MODEL_SUPPORT['grok-imagine-video']!
+  const options = [{ modelId: 'grok-imagine-video', channelId: 'test', label: 'Grok', support }]
+  updateCanvasNode(
+    doc,
+    'b',
+    {
+      data: {
+        meta: {
+          nodeKind: 'video',
+          nodePrompt: 'walk',
+          nodeVideoMode: 'first',
+          nodeVideoDraft: JSON.stringify({
+            model: 'grok-imagine-video',
+            duration: 7,
+            resolution: '720p',
+            aspectRatio: '16:9',
+          }),
+        },
+      },
+    },
+    origin,
+  )
+  const blocked = buildNodeBatch({ ...input(), options })
+  const videoJob = blocked.jobs.find((job) => job.id === 'b')
+  expect(blocked.review?.rows.find((row) => row.id === 'b')).toMatchObject({
+    state: 'blocked',
+    reason: 'video_spec',
+  })
+  expect(videoJob?.blocked).toBe('model_unavailable')
+  expect(videoJob?.fixChoices?.some((choice) => choice.kind === 'video_spec')).toBe(true)
+  expect(blocked.error).toBe('model')
+  expect(blocked.review?.rows.map((row) => row.id).sort()).toEqual(['a', 'b'])
+  expect(blocked.reusableCount).toBe(0)
+
+  insertCanvasNode(
+    doc,
+    {
+      id: 'ref-video',
+      type: 'image',
+      x: 0,
+      y: 300,
+      width: 300,
+      height: 200,
+      data: {
+        meta: {
+          nodeKind: 'video',
+          nodePrompt: 'ref walk',
+          nodeVideoMode: 'reference',
+          nodeVideoDraft: JSON.stringify({
+            model: 'grok-imagine-video',
+            duration: 5,
+            resolution: '720p',
+            aspectRatio: '9:16',
+          }),
+        },
+      },
+    },
+    origin,
+  )
+  const warned = buildNodeBatch({ ...input(), ids: ['a', 'b', 'ref-video'], options })
+  expect(warned.review?.warnings.map((issue) => issue.code).sort()).toEqual([
+    'aspect_ratio_mismatch',
+    'missing_reference_image',
+  ])
+})
+
+it('applies video mode and spec fix choices onto stored node meta', () => {
+  const { doc } = setup()
+  updateCanvasNode(
+    doc,
+    'b',
+    {
+      data: {
+        meta: {
+          nodeKind: 'video',
+          nodePrompt: 'walk',
+          nodeVideoMode: 'frames',
+          nodeVideoDraft: JSON.stringify({
+            model: 'grok-imagine-video',
+            duration: 7,
+            resolution: '480p',
+            aspectRatio: '16:9',
+            voices: ['voice-a'],
+          }),
+        },
+      },
+    },
+    origin,
+  )
+  expect(
+    applyCanvasRunFixChoice(doc, 'note-missing', { kind: 'video_mode', mode: 'text' }, origin),
+  ).toBe(false)
+  insertCanvasNode(
+    doc,
+    {
+      id: 'note',
+      type: 'text',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 80,
+      data: { text: 'caption', fontSize: 16, fill: '#fff' },
+    },
+    origin,
+  )
+  expect(applyCanvasRunFixChoice(doc, 'note', { kind: 'video_mode', mode: 'text' }, origin)).toBe(
+    false,
+  )
+  expect(applyCanvasRunFixChoice(doc, 'b', { kind: 'video_mode', mode: 'first' }, origin)).toBe(
+    true,
+  )
+  const afterMode = canvasNodeSourceData(doc, 'b')
+  expect(afterMode && 'meta' in afterMode ? afterMode.meta?.nodeVideoMode : undefined).toBe('first')
+
+  expect(
+    applyCanvasRunFixChoice(
+      doc,
+      'b',
+      { kind: 'video_spec', duration: 8, resolution: '720p', aspectRatio: '9:16' },
+      origin,
+    ),
+  ).toBe(true)
+  const afterSpec = canvasNodeSourceData(doc, 'b')
+  expect(
+    JSON.parse(
+      (afterSpec && 'meta' in afterSpec ? afterSpec.meta?.nodeVideoDraft : undefined) ?? '{}',
+    ),
+  ).toEqual({
+    model: 'grok-imagine-video',
+    duration: 8,
+    resolution: '720p',
+    aspectRatio: '9:16',
+    voices: ['voice-a'],
+  })
+
+  updateCanvasNode(doc, 'b', { data: { meta: { nodeKind: 'video', nodePrompt: 'walk' } } }, origin)
+  useVideoStore.setState({
+    draft: {
+      model: 'grok-imagine-video',
+      duration: 5,
+      resolution: '720p',
+      aspectRatio: '16:9',
+      voices: ['fallback-voice'],
+    },
+  })
+  expect(applyCanvasRunFixChoice(doc, 'b', { kind: 'video_spec', duration: 10 }, origin)).toBe(true)
+  const afterFallback = canvasNodeSourceData(doc, 'b')
+  expect(
+    JSON.parse(
+      (afterFallback && 'meta' in afterFallback ? afterFallback.meta?.nodeVideoDraft : undefined) ??
+        '{}',
+    ),
+  ).toEqual({
+    model: 'grok-imagine-video',
+    duration: 10,
+    resolution: '720p',
+    aspectRatio: '16:9',
+    voices: ['fallback-voice'],
+  })
 })
