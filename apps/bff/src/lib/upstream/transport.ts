@@ -326,7 +326,7 @@ export function createUpstreamSession(
       const result =
         imageResponses && res.ok
           ? { payload: await readImageResponses(res.body, deadline.signal) }
-          : await parseUpstreamResponse(res)
+          : await parseUpstreamResponse(res, style)
       read = true
       attempt.onResponse?.()
       return result
