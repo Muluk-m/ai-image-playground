@@ -26,9 +26,12 @@ const { app } = await import('../../app')
 const { close, db, schema } = await import('../../db/client')
 const { _setChannelsForTesting } = await import('../../lib/channels')
 const { callUpstream, setUpstreamFetchForTesting } = await import('../../lib/upstream')
-const { channelGateCountForTesting, channelSlotStateForTesting } = await import(
-  '../../lib/upstream/concurrency'
-)
+const {
+  channelGateCountForTesting,
+  channelSlotStateForTesting,
+  InMemoryConcurrencyGate,
+  setConcurrencyGateForTesting,
+} = await import('../../lib/upstream/concurrency')
 const { _resetGeminiBudgetCacheForTesting, estimateGeminiCostMicroUsd, readGeminiUsage } =
   await import('../../lib/upstream/gemini-budget')
 const { _resetGeminiDirectAdminCacheForTesting, refreshGeminiDirectKeys } = await import(
@@ -121,7 +124,21 @@ function okVertexResponse() {
   )
 }
 
+/** 选钥要读写数据库，耗时不定：等到目标状态出现，不按固定时长猜。 */
+async function waitUntil(what: string, ready: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+const slotsOf = (project: string) =>
+  channelSlotStateForTesting(`vertex-images/gemini-nano-banana-3@project:${project}`)
+
 beforeEach(async () => {
+  // 每个用例一个新闸：某个用例失败时没放行的请求，不会占住后面用例的槽位。
+  setConcurrencyGateForTesting(new InMemoryConcurrencyGate())
   registerAppAlertScan()
   await db.delete(schema.model_availability)
   setUpstreamFetchForTesting(undefined)
@@ -140,6 +157,7 @@ beforeEach(async () => {
 afterAll(async () => {
   setUpstreamFetchForTesting(undefined)
   setVertexRateLimitBackoffForTesting(undefined)
+  setConcurrencyGateForTesting(undefined)
   await close()
 })
 
@@ -620,10 +638,6 @@ describe('Gemini direct key pool & stats', () => {
     const activeByProject = new Map<string, number>()
     const peakByProject = new Map<string, number>()
     const releases: Array<() => void> = []
-    let notifyFourInFlight: (() => void) | undefined
-    const fourInFlight = new Promise<void>((resolve) => {
-      notifyFourInFlight = resolve
-    })
 
     setUpstreamFetchForTesting(async (url) => {
       const match = /\/projects\/([^/]+)\//.exec(new URL(String(url)).pathname)
@@ -633,7 +647,6 @@ describe('Gemini direct key pool & stats', () => {
       const projActive = (activeByProject.get(project) ?? 0) + 1
       activeByProject.set(project, projActive)
       peakByProject.set(project, Math.max(peakByProject.get(project) ?? 0, projActive))
-      if (active === 4) notifyFourInFlight?.()
       await new Promise<void>((resolve) => {
         releases.push(resolve)
       })
@@ -648,15 +661,7 @@ describe('Gemini direct key pool & stats', () => {
       request: { prompt: 'four parallel images', n: 4, image_size: '1K' },
     })
 
-    await Promise.race([
-      fourInFlight,
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`expected 4 concurrent calls, saw peak ${peakActive}`)),
-          2000,
-        ),
-      ),
-    ])
+    await waitUntil('4 concurrent calls', () => active === 4)
     expect(peakActive).toBe(4)
     expect(peakByProject.get('proj-alpha')).toBe(2)
     expect(peakByProject.get('proj-beta')).toBe(2)
@@ -697,12 +702,14 @@ describe('Gemini direct key pool & stats', () => {
       model: 'gemini-nano-banana-3',
       request: { prompt: 'three images same project', n: 3, image_size: '1K' },
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await waitUntil(
+      '2 calls in flight and the third queued',
+      () => deferred.length === 2 && slotsOf('p').waiting === 1,
+    )
     expect(peakActive).toBe(2)
     expect(deferred).toHaveLength(2)
     deferred.shift()!()
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    expect(deferred).toHaveLength(2)
+    await waitUntil('the third call to start', () => deferred.length === 2)
     while (deferred.length) deferred.shift()!()
     await sameProjectRun
     expect(peakActive).toBe(2)
@@ -724,11 +731,14 @@ describe('Gemini direct key pool & stats', () => {
       model: 'gemini-nano-banana-3',
       request: { prompt: 'three express images without projectId', n: 3, image_size: '1K' },
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await waitUntil(
+      '2 calls in flight and the third queued',
+      () => deferred.length === 2 && slotsOf('default').waiting === 1,
+    )
     expect(peakActive).toBe(2)
     expect(deferred).toHaveLength(2)
     deferred.shift()!()
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await waitUntil('the third call to start', () => deferred.length === 2)
     while (deferred.length) deferred.shift()!()
     await unknownProjectRun
     expect(peakActive).toBe(2)
@@ -751,14 +761,9 @@ describe('Gemini direct key pool & stats', () => {
 
     active = 0
     peakActive = 0
-    let notifyFour: (() => void) | undefined
-    const allFour = new Promise<void>((resolve) => {
-      notifyFour = resolve
-    })
     setUpstreamFetchForTesting(async () => {
       active += 1
       peakActive = Math.max(peakActive, active)
-      if (active === 4) notifyFour?.()
       await new Promise<void>((resolve) => {
         deferred.push(resolve)
       })
@@ -771,15 +776,7 @@ describe('Gemini direct key pool & stats', () => {
       model: 'gemini-nano-banana-3',
       request: { prompt: 'four express images with explicit projects', n: 4, image_size: '1K' },
     })
-    await Promise.race([
-      allFour,
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`expected 4 express calls, saw peak ${peakActive}`)),
-          2000,
-        ),
-      ),
-    ])
+    await waitUntil('4 concurrent calls', () => active === 4)
     expect(peakActive).toBe(4)
     while (deferred.length) deferred.shift()!()
     await explicitExpressRun
@@ -837,10 +834,13 @@ describe('Gemini direct key pool & stats', () => {
       model: 'gemini-nano-banana-3',
       request: { prompt: 'budget exhausted on beta', n: 3, image_size: '1K' },
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await waitUntil(
+      '2 calls in flight and the third queued',
+      () => deferred.length === 2 && slotsOf('proj-alpha').waiting === 1,
+    )
     expect(peakActive).toBe(2)
     deferred.shift()!()
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await waitUntil('the third call to start', () => deferred.length === 2)
     while (deferred.length) deferred.shift()!()
     await run
 
@@ -868,17 +868,12 @@ describe('Gemini direct key pool & stats', () => {
       ['proj-beta', []],
     ])
     let active = 0
-    let notifyFour: (() => void) | undefined
-    const fourRunning = new Promise<void>((resolve) => {
-      notifyFour = resolve
-    })
 
     setUpstreamFetchForTesting(async (url) => {
       const match = /\/projects\/([^/]+)\//.exec(new URL(String(url)).pathname)
       const project = match?.[1] ?? 'unknown'
       totalByProject.set(project, (totalByProject.get(project) ?? 0) + 1)
       active += 1
-      if (active === 4) notifyFour?.()
       await new Promise<void>((resolve) => {
         deferredByProject.get(project)!.push(resolve)
       })
@@ -892,24 +887,18 @@ describe('Gemini direct key pool & stats', () => {
       request: { prompt: 'six burst images', n: 6, image_size: '1K' },
     })
 
-    await Promise.race([
-      fourRunning,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`expected 4 active calls, got ${active}`)), 2000),
-      ),
-    ])
+    await waitUntil('4 concurrent calls', () => active === 4)
     // 等溢出进 Pass 2 的 2 条请求全部完成选桶排队后，先核对两项目各自 active=2、waiting=1，再放行。
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(
-      channelSlotStateForTesting('vertex-images/gemini-nano-banana-3@project:proj-alpha'),
-    ).toEqual({ active: 2, waiting: 1 })
-    expect(
-      channelSlotStateForTesting('vertex-images/gemini-nano-banana-3@project:proj-beta'),
-    ).toEqual({ active: 2, waiting: 1 })
-    for (const project of ['proj-alpha', 'proj-beta']) {
-      while (deferredByProject.get(project)!.length) {
-        deferredByProject.get(project)!.shift()!()
-        await new Promise((resolve) => setTimeout(resolve, 30))
+    await waitUntil(
+      '2 overflow calls to queue',
+      () => slotsOf('proj-alpha').waiting + slotsOf('proj-beta').waiting === 2,
+    )
+    expect(slotsOf('proj-alpha')).toEqual({ active: 2, waiting: 1 })
+    expect(slotsOf('proj-beta')).toEqual({ active: 2, waiting: 1 })
+    for (const [project, deferred] of deferredByProject) {
+      for (let call = 1; call <= 3; call++) {
+        await waitUntil(`${project} call ${call}`, () => deferred.length > 0)
+        deferred.shift()!()
       }
     }
     await run

@@ -23,6 +23,8 @@ function press(target: Element, key: string) {
 
 it('lists every creation route in one picker and keeps the shared draft when switching', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // 「批量生图」的 NEW 提示按日期到期，固定在上线窗口内。
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 10, 24) })
   Element.prototype.scrollIntoView = vi.fn()
   Element.prototype.hasPointerCapture = vi.fn(() => false)
   Element.prototype.releasePointerCapture = vi.fn()
@@ -71,6 +73,7 @@ it('lists every creation route in one picker and keeps the shared draft when swi
     host.remove()
     resetSeenFeatures()
     useStore.setState(previous)
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })
