@@ -61,3 +61,47 @@ describe('loadAdminCapabilities', () => {
     }
   })
 })
+
+describe('config.posthogProjectUrl', () => {
+  const withProjectUrl = (value: string | undefined): string => {
+    const previous = process.env.POSTHOG_PROJECT_URL
+    if (value === undefined) delete process.env.POSTHOG_PROJECT_URL
+    else process.env.POSTHOG_PROJECT_URL = value
+    try {
+      return config.posthogProjectUrl
+    } finally {
+      if (previous === undefined) delete process.env.POSTHOG_PROJECT_URL
+      else process.env.POSTHOG_PROJECT_URL = previous
+    }
+  }
+
+  it('is empty when unset, so the errors page hides the PostHog links', () => {
+    expect(withProjectUrl(undefined)).toBe('')
+    expect(withProjectUrl('   ')).toBe('')
+  })
+
+  it('keeps an http(s) project URL and strips trailing slashes', () => {
+    expect(withProjectUrl('https://us.posthog.com/project/797563')).toBe(
+      'https://us.posthog.com/project/797563',
+    )
+    expect(withProjectUrl('https://us.posthog.com/project/797563///')).toBe(
+      'https://us.posthog.com/project/797563',
+    )
+    expect(withProjectUrl('http://localhost:8010/project/1/')).toBe(
+      'http://localhost:8010/project/1',
+    )
+  })
+
+  it('drops credentials, query and hash instead of passing them into links', () => {
+    expect(withProjectUrl('https://user:pw@us.posthog.com/project/1?x=1#y')).toBe(
+      'https://us.posthog.com/project/1',
+    )
+  })
+
+  it('rejects non-http(s) schemes and unparseable values', () => {
+    expect(withProjectUrl('javascript:alert(1)')).toBe('')
+    expect(withProjectUrl('ftp://us.posthog.com/project/1')).toBe('')
+    expect(withProjectUrl('us.posthog.com/project/1')).toBe('')
+    expect(withProjectUrl('not a url')).toBe('')
+  })
+})
